@@ -316,6 +316,7 @@ function makeReadabilityStage(): StageConfig {
     SNIPER_ENEMY: '错焦放映机',
     REAL_ENEMY: '徘徊空风衣',
     PHANTOM_ENEMY: '徘徊空风衣',
+    BOSS_MIRROR: '三面穿衣镜',
   };
 
   const stages = [

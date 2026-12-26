@@ -23,6 +23,18 @@ export interface UnitVisualDesc {
   movesLeft?: number;
   skillUsesLeft?: number;
   incomingDamage?: number;
+  bossPhase?: 1 | 2;
+  mirrorShieldActive?: boolean;
+}
+
+export interface BossCrossRayVisualDesc {
+  fromCol: number;
+  fromRow: number;
+  rayPath: Array<{ col: number; row: number }>;
+  targetCol: number;
+  targetRow: number;
+  hitsEnemy: boolean;
+  hasHitTarget: boolean;
 }
 
 export interface IntentVisualDesc {
@@ -30,10 +42,14 @@ export interface IntentVisualDesc {
   kind: EnemyIntentKind;
   fromCol: number;
   fromRow: number;
+  fireFromCol?: number;
+  fireFromRow?: number;
   movePath: Array<{ col: number; row: number }>;
   targetCol: number;
   targetRow: number;
   rayPath?: Array<{ col: number; row: number }>;
+  crossRays?: BossCrossRayVisualDesc[];
+  swapLink?: { fromCol: number; fromRow: number; toCol: number; toRow: number };
   hitsEnemy?: boolean;
   hasHitTarget?: boolean;
 }
@@ -50,7 +66,10 @@ export type BurstKind =
   | 'PUSH_SPARK'
   | 'ANCHOR_BREAK'
   | 'UNFOCUS_MARK'
-  | 'SNIPER_SHOT';
+  | 'SNIPER_SHOT'
+  | 'MIRROR_SHATTER'
+  | 'BOSS_PHASE'
+  | 'BOSS_SWAP';
 
 export interface TacticalUnitsViewHandle {
   group: THREE.Group;
@@ -69,6 +88,13 @@ export interface TacticalUnitsViewHandle {
     toCol: number,
     toRow: number,
     isFriendlyFire: boolean,
+    colorOverride?: string,
+  ) => void;
+  playBossSwapFlash: (
+    fromCol: number,
+    fromRow: number,
+    toCol: number,
+    toRow: number,
   ) => void;
   playWeaverCast: (
     enemyId: string,
@@ -107,6 +133,7 @@ interface StandeeNode {
   team: 'ALLY' | 'ENEMY';
   role: UnitRole;
   persona: PusherPersonaId;
+  bossPhase?: 1 | 2;
   isPhantom: boolean;
   hidePhantomTell: boolean;
   root: THREE.Group;
@@ -119,6 +146,8 @@ interface StandeeNode {
   contactDisc: THREE.Mesh | null;
   selectRing: THREE.Mesh;
   anchorRing: THREE.Group;
+  bossHalo: THREE.Mesh | null;
+  bossShieldRing: THREE.Mesh | null;
   unfocusedMark: THREE.Group;
   hpGroup: THREE.Group;
   hpPips: THREE.Mesh[];
@@ -531,6 +560,57 @@ export function createTacticalUnitsView(
     side: THREE.DoubleSide,
   });
 
+  // Phase 12 Boss「三面穿衣镜」halos, shield ring & ray materials
+  const bossHaloGeo = new THREE.RingGeometry(0.46, 0.56, 16);
+  bossHaloGeo.rotateX(-Math.PI / 2);
+  const bossHaloMat = new THREE.MeshBasicMaterial({
+    color: '#cfa4ff',
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const bossShieldGeo = new THREE.RingGeometry(0.56, 0.63, 12);
+  bossShieldGeo.rotateX(-Math.PI / 2);
+  const bossShieldMat = new THREE.MeshBasicMaterial({
+    color: '#7ce8ff',
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const bossRayLineMat = new THREE.LineDashedMaterial({
+    color: '#df7fb8',
+    dashSize: 0.2,
+    gapSize: 0.1,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const bossRayGroundMat = new THREE.LineDashedMaterial({
+    color: '#df7fb8',
+    dashSize: 0.16,
+    gapSize: 0.12,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+  });
+  const bossSwapLineMat = new THREE.LineDashedMaterial({
+    color: '#c896ff',
+    dashSize: 0.16,
+    gapSize: 0.1,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const bossSwapFrameMat = new THREE.MeshBasicMaterial({
+    color: '#c896ff',
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
   // Sub-groups
   const tileGroup = new THREE.Group();
   const intentGroup = new THREE.Group();
@@ -665,19 +745,28 @@ export function createTacticalUnitsView(
     return mg;
   };
 
-  const getSpriteForRole = (role: UnitRole, persona?: PusherPersonaId): THREE.CanvasTexture => {
+  const getSpriteForRole = (
+    role: UnitRole,
+    persona?: PusherPersonaId,
+    bossPhase?: 1 | 2,
+  ): THREE.CanvasTexture => {
     if (role === 'PUSHER') {
       return persona === 'CONDUCTOR' ? textures.conductorSprite : textures.pusherSprite;
     }
     if (role === 'ANCHOR_ENEMY') return textures.anchorEnemySprite;
     if (role === 'WEAVER_ENEMY') return textures.weaverEnemySprite;
     if (role === 'SNIPER_ENEMY') return textures.sniperEnemySprite;
+    if (role === 'BOSS_MIRROR') {
+      return bossPhase === 2 ? textures.bossMirrorCrackedSprite : textures.bossMirrorSprite;
+    }
     return textures.enemySprite;
   };
 
   const createStandeeNode = (desc: UnitVisualDesc): StandeeNode => {
     const persona: PusherPersonaId = desc.persona ?? 'DEFAULT';
-    const baseTex = getSpriteForRole(desc.role, persona);
+    const isBoss = desc.role === 'BOSS_MIRROR';
+    const bossPhase: 1 | 2 | undefined = isBoss ? (desc.bossPhase ?? 1) : undefined;
+    const baseTex = getSpriteForRole(desc.role, persona, bossPhase);
     const spriteTex = baseTex.clone();
     spriteTex.magFilter = THREE.NearestFilter;
     spriteTex.minFilter = THREE.NearestFilter;
@@ -687,7 +776,7 @@ export function createTacticalUnitsView(
     spriteTex.wrapT = THREE.ClampToEdgeWrapping;
     spriteTex.needsUpdate = true;
 
-    const baseEmissive = desc.dimmed ? 0.1 : 0.24;
+    const baseEmissive = desc.dimmed ? 0.1 : isBoss ? 0.3 : 0.24;
     const mat = new THREE.MeshStandardMaterial({
       map: spriteTex,
       emissive: new THREE.Color('#ffffff'),
@@ -702,7 +791,12 @@ export function createTacticalUnitsView(
 
     const hideTell = Boolean(desc.isPhantom && desc.hidePhantomTell);
     const mesh = new THREE.Mesh(standeeGeo, mat);
-    mesh.position.y = CHAR_HEIGHT * 0.5;
+    if (isBoss) {
+      mesh.scale.setScalar(1.28);
+      mesh.position.y = CHAR_HEIGHT * 0.5 * 1.28;
+    } else {
+      mesh.position.y = CHAR_HEIGHT * 0.5;
+    }
     mesh.castShadow = !desc.isPhantom || hideTell;
     mesh.receiveShadow = true;
 
@@ -715,6 +809,7 @@ export function createTacticalUnitsView(
     const contactDisc = new THREE.Mesh(contactGeo, contactMat);
     contactDisc.position.y = 0.004;
     contactDisc.visible = !desc.isPhantom || hideTell;
+    if (isBoss) contactDisc.scale.setScalar(1.32);
     root.add(contactDisc);
 
     let ghostMesh: THREE.Mesh | null = null;
@@ -752,15 +847,30 @@ export function createTacticalUnitsView(
     const innerAnchor = new THREE.Mesh(anchorInnerGeo, anchorInnerMat);
     innerAnchor.position.y = 0.002;
     anchorRing.add(outerAnchor, innerAnchor);
+    if (isBoss) anchorRing.scale.setScalar(1.18);
     anchorRing.visible = desc.anchored;
     root.add(anchorRing);
 
+    let bossHalo: THREE.Mesh | null = null;
+    let bossShieldRing: THREE.Mesh | null = null;
+    if (isBoss) {
+      bossHalo = new THREE.Mesh(bossHaloGeo, bossHaloMat);
+      bossHalo.position.y = 0.015;
+      root.add(bossHalo);
+
+      bossShieldRing = new THREE.Mesh(bossShieldGeo, bossShieldMat);
+      bossShieldRing.position.y = 0.028;
+      bossShieldRing.visible = Boolean(desc.mirrorShieldActive);
+      root.add(bossShieldRing);
+    }
+
     const unfocusedMark = buildUnfocusedMark();
+    if (isBoss) unfocusedMark.position.y = 0.22;
     unfocusedMark.visible = desc.unfocused;
     root.add(unfocusedMark);
 
     const hpGroup = new THREE.Group();
-    hpGroup.position.y = 1.14;
+    hpGroup.position.y = isBoss ? 1.48 : 1.14;
     root.add(hpGroup);
     const hpPips: THREE.Mesh[] = [];
     let movePip: THREE.Mesh | null = null;
@@ -816,6 +926,7 @@ export function createTacticalUnitsView(
       team: desc.team,
       role: desc.role,
       persona,
+      bossPhase,
       isPhantom: desc.isPhantom,
       hidePhantomTell: hideTell,
       root,
@@ -828,6 +939,8 @@ export function createTacticalUnitsView(
       contactDisc,
       selectRing,
       anchorRing,
+      bossHalo,
+      bossShieldRing,
       unfocusedMark,
       hpGroup,
       hpPips,
@@ -859,7 +972,7 @@ export function createTacticalUnitsView(
     const signature = intents
       .map(
         (it) =>
-          `${it.enemyId}:${it.kind}:${it.hitsEnemy ? 1 : 0}:${it.hasHitTarget ? 1 : 0}:${it.fromCol},${it.fromRow}:${it.movePath.map((p) => `${p.col},${p.row}`).join('>')}:${it.targetCol},${it.targetRow}:${(it.rayPath ?? []).map((p) => `${p.col},${p.row}`).join('~')}`,
+          `${it.enemyId}:${it.kind}:${it.hitsEnemy ? 1 : 0}:${it.hasHitTarget ? 1 : 0}:${it.fromCol},${it.fromRow}:${it.fireFromCol ?? ''},${it.fireFromRow ?? ''}:${it.swapLink ? `${it.swapLink.fromCol},${it.swapLink.fromRow}>${it.swapLink.toCol},${it.swapLink.toRow}` : ''}:${it.movePath.map((p) => `${p.col},${p.row}`).join('>')}:${it.targetCol},${it.targetRow}:${(it.rayPath ?? []).map((p) => `${p.col},${p.row}`).join('~')}:${(it.crossRays ?? []).map((b) => `${b.targetCol},${b.targetRow}:${b.hitsEnemy ? 1 : 0}:${b.hasHitTarget ? 1 : 0}:${b.rayPath.length}`).join(';')}`,
       )
       .join('|');
     if (signature === lastIntentSignature) return;
@@ -869,6 +982,175 @@ export function createTacticalUnitsView(
     for (const it of intents) {
       const startW = cellToWorld(it.fromCol, it.fromRow);
       const endW = cellToWorld(it.targetCol, it.targetRow);
+
+      if (it.kind === 'BOSS_CROSS_RAY') {
+        const chargeDot = new THREE.Mesh(sniperChargeGeo, sniperChargeMat);
+        chargeDot.scale.setScalar(1.3);
+        chargeDot.position.set(startW.x, 0.62, startW.z);
+        intentGroup.add(chargeDot);
+
+        for (const branch of it.crossRays ?? []) {
+          if (branch.rayPath.length === 0) continue;
+          const bEnd = cellToWorld(branch.targetCol, branch.targetRow);
+          const beamGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(startW.x, 0.62, startW.z),
+            new THREE.Vector3(bEnd.x, 0.62, bEnd.z),
+          ]);
+          intentDisposables.push(beamGeo);
+          const beamLine = new THREE.Line(
+            beamGeo,
+            branch.hitsEnemy ? sniperFfLineMat : bossRayLineMat,
+          );
+          beamLine.computeLineDistances();
+          intentGroup.add(beamLine);
+
+          const groundGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(startW.x, 0.025, startW.z),
+            new THREE.Vector3(bEnd.x, 0.025, bEnd.z),
+          ]);
+          intentDisposables.push(groundGeo);
+          const groundLine = new THREE.Line(groundGeo, bossRayGroundMat);
+          groundLine.computeLineDistances();
+          intentGroup.add(groundLine);
+
+          const frame = new THREE.Mesh(
+            intentFrameGeo,
+            branch.hitsEnemy ? sniperFfFrameMat : intentFrameMat,
+          );
+          frame.position.set(bEnd.x, 0.0175, bEnd.z);
+          intentGroup.add(frame);
+
+          const fill = new THREE.Mesh(
+            intentFillGeo,
+            branch.hitsEnemy ? sniperFfFillMat : intentFillMat,
+          );
+          fill.position.set(bEnd.x, 0.016, bEnd.z);
+          intentGroup.add(fill);
+
+          if (branch.hasHitTarget) {
+            const retMat = branch.hitsEnemy ? sniperReticleFfMat : sniperReticleMat;
+            const reticle = new THREE.Group();
+            reticle.position.set(bEnd.x, 0.024, bEnd.z);
+            reticle.add(new THREE.Mesh(sniperReticleOuterGeo, retMat));
+            const dirs: Array<[number, number, number]> = [
+              [-0.36, 0, 0],
+              [0.36, 0, 0],
+              [0, -0.36, Math.PI * 0.5],
+              [0, 0.36, Math.PI * 0.5],
+            ];
+            for (const [tx, tz, rotY] of dirs) {
+              const tick = new THREE.Mesh(sniperReticleTickGeo, retMat);
+              tick.position.set(tx, 0.002, tz);
+              tick.rotation.y = rotY;
+              reticle.add(tick);
+            }
+            intentGroup.add(reticle);
+          }
+        }
+        continue;
+      }
+
+      if (it.kind === 'BOSS_SWAP_RAY') {
+        const fireW =
+          it.fireFromCol !== undefined && it.fireFromRow !== undefined
+            ? cellToWorld(it.fireFromCol, it.fireFromRow)
+            : startW;
+
+        if (it.swapLink) {
+          const fromW = cellToWorld(it.swapLink.fromCol, it.swapLink.fromRow);
+          const toW = cellToWorld(it.swapLink.toCol, it.swapLink.toRow);
+          const midX = (fromW.x + toW.x) * 0.5;
+          const midZ = (fromW.z + toW.z) * 0.5;
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(fromW.x, 0.65, fromW.z),
+            new THREE.Vector3(midX, 1.35, midZ),
+            new THREE.Vector3(toW.x, 0.65, toW.z),
+          ]);
+          const swapGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(24));
+          intentDisposables.push(swapGeo);
+          const swapLine = new THREE.Line(swapGeo, bossSwapLineMat);
+          swapLine.computeLineDistances();
+          intentGroup.add(swapLine);
+
+          const swapRing = new THREE.Mesh(intentFrameGeo, bossSwapFrameMat);
+          swapRing.position.set(toW.x, 0.032, toW.z);
+          intentGroup.add(swapRing);
+        }
+
+        const chargeDot = new THREE.Mesh(
+          sniperChargeGeo,
+          it.hitsEnemy ? sniperChargeFfMat : sniperChargeMat,
+        );
+        chargeDot.scale.setScalar(1.2);
+        chargeDot.position.set(fireW.x, 0.62, fireW.z);
+        intentGroup.add(chargeDot);
+
+        const rayEndW =
+          it.rayPath && it.rayPath.length > 0
+            ? cellToWorld(
+                it.rayPath[it.rayPath.length - 1].col,
+                it.rayPath[it.rayPath.length - 1].row,
+              )
+            : endW;
+
+        if (it.rayPath && it.rayPath.length > 0) {
+          const beamGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(fireW.x, 0.62, fireW.z),
+            new THREE.Vector3(rayEndW.x, 0.62, rayEndW.z),
+          ]);
+          intentDisposables.push(beamGeo);
+          const beamLine = new THREE.Line(
+            beamGeo,
+            it.hitsEnemy ? sniperFfLineMat : bossRayLineMat,
+          );
+          beamLine.computeLineDistances();
+          intentGroup.add(beamLine);
+
+          const groundGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(fireW.x, 0.025, fireW.z),
+            new THREE.Vector3(rayEndW.x, 0.025, rayEndW.z),
+          ]);
+          intentDisposables.push(groundGeo);
+          const groundLine = new THREE.Line(groundGeo, bossRayGroundMat);
+          groundLine.computeLineDistances();
+          intentGroup.add(groundLine);
+
+          const frame = new THREE.Mesh(
+            intentFrameGeo,
+            it.hitsEnemy ? sniperFfFrameMat : intentFrameMat,
+          );
+          frame.position.set(rayEndW.x, 0.0175, rayEndW.z);
+          intentGroup.add(frame);
+
+          const fill = new THREE.Mesh(
+            intentFillGeo,
+            it.hitsEnemy ? sniperFfFillMat : intentFillMat,
+          );
+          fill.position.set(rayEndW.x, 0.016, rayEndW.z);
+          intentGroup.add(fill);
+
+          if (it.hasHitTarget) {
+            const retMat = it.hitsEnemy ? sniperReticleFfMat : sniperReticleMat;
+            const reticle = new THREE.Group();
+            reticle.position.set(rayEndW.x, 0.024, rayEndW.z);
+            reticle.add(new THREE.Mesh(sniperReticleOuterGeo, retMat));
+            const dirs: Array<[number, number, number]> = [
+              [-0.36, 0, 0],
+              [0.36, 0, 0],
+              [0, -0.36, Math.PI * 0.5],
+              [0, 0.36, Math.PI * 0.5],
+            ];
+            for (const [tx, tz, rotY] of dirs) {
+              const tick = new THREE.Mesh(sniperReticleTickGeo, retMat);
+              tick.position.set(tx, 0.002, tz);
+              tick.rotation.y = rotY;
+              reticle.add(tick);
+            }
+            intentGroup.add(reticle);
+          }
+        }
+        continue;
+      }
 
       if (it.kind === 'SNIPER_RAY') {
         // Ground dashed movement segment if sniper steps before shooting
@@ -1208,8 +1490,15 @@ export function createTacticalUnitsView(
 
         aliveIds.add(desc.id);
         const desiredPersona: PusherPersonaId = desc.persona ?? 'DEFAULT';
+        const desiredBossPhase: 1 | 2 | undefined =
+          desc.role === 'BOSS_MIRROR' ? (desc.bossPhase ?? 1) : undefined;
         let node = standees.get(desc.id);
-        if (node && node.persona !== desiredPersona) {
+        if (
+          node &&
+          (node.persona !== desiredPersona ||
+            (desc.role === 'BOSS_MIRROR' && node.bossPhase !== desiredBossPhase))
+        ) {
+          const prevPos = node.root.position.clone();
           unitsGroup.remove(node.root);
           if (node.fakeShadow) tileGroup.remove(node.fakeShadow);
           node.mat.dispose();
@@ -1217,7 +1506,9 @@ export function createTacticalUnitsView(
           node.ghostMat?.dispose();
           node.dangerBadgeMat?.dispose();
           standees.delete(desc.id);
-          node = undefined;
+          node = createStandeeNode(desc);
+          node.root.position.copy(prevPos);
+          standees.set(desc.id, node);
         }
         if (!node) {
           node = createStandeeNode(desc);
@@ -1226,8 +1517,11 @@ export function createTacticalUnitsView(
         node.targetPos.copy(cellToWorld(desc.col, desc.row));
         node.selectRing.visible = desc.selected;
         node.anchorRing.visible = desc.anchored;
+        if (node.bossShieldRing) {
+          node.bossShieldRing.visible = Boolean(desc.mirrorShieldActive);
+        }
         node.unfocusedMark.visible = desc.unfocused;
-        node.baseEmissive = desc.dimmed ? 0.1 : 0.24;
+        node.baseEmissive = desc.dimmed ? 0.1 : desc.role === 'BOSS_MIRROR' ? 0.3 : 0.24;
         if (node.castGlowAge <= 0) {
           node.mat.emissiveIntensity = node.baseEmissive;
         }
@@ -1306,7 +1600,7 @@ export function createTacticalUnitsView(
         const speed = 0.7 + Math.random() * 1.9;
         velocities[i * 3] = Math.cos(angle) * speed;
         velocities[i * 3 + 1] =
-          kind === 'PHANTOM_DISSOLVE'
+          kind === 'PHANTOM_DISSOLVE' || kind === 'BOSS_SWAP'
             ? 1.4 + Math.random() * 1.8
             : 0.9 + Math.random() * 1.6;
         velocities[i * 3 + 2] = Math.sin(angle) * speed;
@@ -1326,7 +1620,13 @@ export function createTacticalUnitsView(
                 ? '#ffbd5c'
                 : kind === 'SNIPER_SHOT'
                   ? '#e06a6a'
-                  : '#ffaa44';
+                  : kind === 'MIRROR_SHATTER'
+                    ? '#7ce8ff'
+                    : kind === 'BOSS_PHASE'
+                      ? '#d9a7ff'
+                      : kind === 'BOSS_SWAP'
+                        ? '#c896ff'
+                        : '#ffaa44';
 
       const mat = new THREE.PointsMaterial({
         color,
@@ -1371,6 +1671,7 @@ export function createTacticalUnitsView(
       toCol: number,
       toRow: number,
       isFriendlyFire: boolean,
+      colorOverride?: string,
     ) {
       const fromW = cellToWorld(fromCol, fromRow);
       const toW = cellToWorld(toCol, toRow);
@@ -1378,7 +1679,7 @@ export function createTacticalUnitsView(
       const end = new THREE.Vector3(toW.x, 0.56, toW.z);
       const dir = end.clone().sub(start);
       const len = Math.max(dir.length(), 0.1);
-      const color = isFriendlyFire ? '#ffaa55' : '#ff4d4d';
+      const color = colorOverride ?? (isFriendlyFire ? '#ffaa55' : '#ff4d4d');
 
       const holder = new THREE.Group();
       const beamGeo = new THREE.CylinderGeometry(0.048, 0.048, len, 8);
@@ -1396,7 +1697,7 @@ export function createTacticalUnitsView(
 
       const muzzleGeo = new THREE.SphereGeometry(0.14, 10, 10);
       const muzzleMat = new THREE.MeshBasicMaterial({
-        color: isFriendlyFire ? '#ffd699' : '#ffb3b3',
+        color: isFriendlyFire ? '#ffd699' : colorOverride ? '#f2dcff' : '#ffb3b3',
         transparent: true,
         opacity: 0.95,
         blending: THREE.AdditiveBlending,
@@ -1413,6 +1714,66 @@ export function createTacticalUnitsView(
         materials: [beamMat, muzzleMat],
         age: 0,
         duration: 0.32,
+        kind: 'beam',
+      });
+    },
+
+    playBossSwapFlash(
+      fromCol: number,
+      fromRow: number,
+      toCol: number,
+      toRow: number,
+    ) {
+      const fromW = cellToWorld(fromCol, fromRow);
+      const toW = cellToWorld(toCol, toRow);
+
+      for (const pos of [fromW, toW]) {
+        const ringGeo = new THREE.RingGeometry(0.22, 0.42, 16);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#d9a7ff',
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.set(pos.x, 0.08, pos.z);
+        burstGroup.add(ring);
+        flashEffects.push({
+          group: ring,
+          geometries: [ringGeo],
+          materials: [ringMat],
+          age: 0,
+          duration: 0.36,
+          kind: 'ring',
+        });
+      }
+
+      const midX = (fromW.x + toW.x) * 0.5;
+      const midZ = (fromW.z + toW.z) * 0.5;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(fromW.x, 0.72, fromW.z),
+        new THREE.Vector3(midX, 1.45, midZ),
+        new THREE.Vector3(toW.x, 0.72, toW.z),
+      ]);
+      const arcGeo = new THREE.TubeGeometry(curve, 18, 0.045, 6, false);
+      const arcMat = new THREE.MeshBasicMaterial({
+        color: '#e6c2ff',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+      burstGroup.add(arcMesh);
+      flashEffects.push({
+        group: arcMesh,
+        geometries: [arcGeo],
+        materials: [arcMat],
+        age: 0,
+        duration: 0.34,
         kind: 'beam',
       });
     },
@@ -1517,9 +1878,10 @@ export function createTacticalUnitsView(
           dirtyShadowFrames = Math.max(dirtyShadowFrames, 1);
         }
 
+        const baseYCenter = node.role === 'BOSS_MIRROR' ? CHAR_HEIGHT * 0.5 * 1.28 : CHAR_HEIGHT * 0.5;
         if (moveDist > 0.025) {
           const hop = Math.abs(Math.sin(elapsed * 16));
-          node.mesh.position.y = CHAR_HEIGHT * 0.5 + hop * 0.07;
+          node.mesh.position.y = baseYCenter + hop * 0.07;
           if (Math.abs(nextBaseX - baseX) > 0.002) {
             node.facingLeft = nextBaseX < baseX;
             node.spriteTex.repeat.x = node.facingLeft ? -1 : 1;
@@ -1527,10 +1889,20 @@ export function createTacticalUnitsView(
           }
         } else if (node.role === 'WEAVER_ENEMY') {
           const hover = 0.065 + Math.sin(elapsed * 2.1 + node.root.position.x) * 0.045;
-          node.mesh.position.y = CHAR_HEIGHT * 0.5 + hover;
+          node.mesh.position.y = baseYCenter + hover;
         } else {
           const breath = Math.sin(elapsed * 2.4 + node.root.position.x);
-          node.mesh.position.y = CHAR_HEIGHT * 0.5 + breath * 0.012;
+          node.mesh.position.y = baseYCenter + breath * 0.012;
+        }
+
+        if (node.bossHalo) {
+          const hp = 0.97 + Math.sin(elapsed * 2.6) * 0.04;
+          node.bossHalo.scale.setScalar(hp);
+        }
+        if (node.bossShieldRing && node.bossShieldRing.visible) {
+          node.bossShieldRing.rotation.z = elapsed * 0.5;
+          const sp = 0.98 + Math.sin(elapsed * 4.2) * 0.035;
+          node.bossShieldRing.scale.setScalar(sp);
         }
 
         if (node.castGlowAge > 0) {
@@ -1676,6 +2048,14 @@ export function createTacticalUnitsView(
       repositionLineMat.dispose();
       repositionFrameMat.dispose();
       repositionFillMat.dispose();
+      bossHaloGeo.dispose();
+      bossHaloMat.dispose();
+      bossShieldGeo.dispose();
+      bossShieldMat.dispose();
+      bossRayLineMat.dispose();
+      bossRayGroundMat.dispose();
+      bossSwapLineMat.dispose();
+      bossSwapFrameMat.dispose();
       standeeGeo.dispose();
       contactGeo.dispose();
       contactMat.dispose();

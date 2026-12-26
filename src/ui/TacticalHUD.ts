@@ -28,7 +28,17 @@ export interface ApGainVisualEvent {
   screenY?: number;
 }
 
-export type WorldFloatTone = 'damage' | 'friendly' | 'ap' | 'weaver';
+export interface BossBarState {
+  name: string;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+  shieldActive: boolean;
+  shieldBrokenThisTurn: boolean;
+  anchored: boolean;
+}
+
+export type WorldFloatTone = 'damage' | 'friendly' | 'ap' | 'weaver' | 'shield' | 'boss';
 
 export interface WorldFloatEvent {
   text: string;
@@ -61,6 +71,7 @@ export interface TacticalHUDState {
   consumableUsedThisTurn?: boolean;
   activeConsumableId?: ConsumableId | null;
   victoryGoldGained?: number;
+  bossBar?: BossBarState | null;
 }
 
 export interface TacticalHUDCallbacks {
@@ -89,6 +100,33 @@ export function mountTacticalHUD(
   const root = document.createElement('div');
   root.className = 'tactical-hud';
   root.style.display = 'none';
+
+  // 0. Compact Boss top HP bar (shown only when a living BOSS_MIRROR is present)
+  const bossBarEl = document.createElement('div');
+  bossBarEl.className = 'boss-hp-bar';
+  bossBarEl.style.display = 'none';
+  bossBarEl.setAttribute('role', 'status');
+  bossBarEl.setAttribute('aria-label', '首领状态');
+
+  const bossHead = document.createElement('div');
+  bossHead.className = 'boss-hp-head';
+  const bossNameEl = document.createElement('span');
+  bossNameEl.className = 'boss-hp-name';
+  const bossPhaseEl = document.createElement('span');
+  bossPhaseEl.className = 'boss-hp-phase';
+  const bossBadgeEl = document.createElement('span');
+  bossBadgeEl.className = 'boss-hp-badge';
+  bossHead.append(bossNameEl, bossPhaseEl, bossBadgeEl);
+
+  const bossBarRow = document.createElement('div');
+  bossBarRow.className = 'boss-hp-segments-row';
+  const bossSegmentsEl = document.createElement('div');
+  bossSegmentsEl.className = 'boss-hp-segments';
+  const bossCountEl = document.createElement('span');
+  bossCountEl.className = 'boss-hp-count';
+  bossBarRow.append(bossSegmentsEl, bossCountEl);
+  bossBarEl.append(bossHead, bossBarRow);
+  root.appendChild(bossBarEl);
 
   // 1. First-turn one-sentence micro-guide (top center)
   const guideEl = document.createElement('div');
@@ -316,6 +354,34 @@ export function mountTacticalHUD(
         bagTrayOpen = false;
       }
       updatePill();
+
+      // Boss compact top HP bar (hidden outside Boss fights or when defeated)
+      if (state.bossBar && state.status === 'PLAYING') {
+        const bb = state.bossBar;
+        bossBarEl.style.display = 'flex';
+        bossBarEl.classList.toggle('is-phase-2', bb.phase === 2);
+        bossNameEl.textContent = bb.name;
+        bossPhaseEl.textContent = bb.phase === 2 ? '二阶段 · 裂镜重映' : '一阶段 · 完整镜面';
+        if (bb.phase === 2) {
+          bossBadgeEl.className = 'boss-hp-badge is-pushable';
+          bossBadgeEl.textContent = '可推拉';
+        } else if (bb.shieldActive) {
+          bossBadgeEl.className = 'boss-hp-badge is-shield-active';
+          bossBadgeEl.textContent = '镜盾激活';
+        } else {
+          bossBadgeEl.className = 'boss-hp-badge is-shield-broken';
+          bossBadgeEl.textContent = '镜盾已碎';
+        }
+        bossSegmentsEl.innerHTML = '';
+        for (let i = 0; i < bb.maxHp; i++) {
+          const seg = document.createElement('span');
+          seg.className = `boss-hp-seg${i < bb.hp ? ' is-filled' : ''}${bb.phase === 2 && i < bb.hp ? ' is-phase-2' : ''}`;
+          bossSegmentsEl.appendChild(seg);
+        }
+        bossCountEl.textContent = `HP ${bb.hp}/${bb.maxHp}`;
+      } else {
+        bossBarEl.style.display = 'none';
+      }
 
       // Micro-guide
       guideEl.classList.toggle(

@@ -1,6 +1,6 @@
 export interface EnemyTraitInfo {
   label: string;
-  tone: 'anchor' | 'unfocus';
+  tone: 'anchor' | 'unfocus' | 'shield' | 'boss';
   desc: string;
 }
 
@@ -12,11 +12,14 @@ export interface EnemyInspectData {
   traits: EnemyTraitInfo[];
   intentTitle: string;
   intentSummary: string;
-  intentTone: 'attack' | 'sniper' | 'weaver' | 'idle';
+  intentTone: 'attack' | 'sniper' | 'weaver' | 'idle' | 'boss';
 }
 
 export interface EnemyInspectorHandle {
-  render: (data: EnemyInspectData | null, options?: { roguelikeOffset?: boolean }) => void;
+  render: (
+    data: EnemyInspectData | null,
+    options?: { roguelikeOffset?: boolean; bossOffset?: boolean },
+  ) => void;
   dispose: () => void;
 }
 
@@ -68,13 +71,17 @@ export function mountEnemyInspector(
   container.appendChild(card);
 
   return {
-    render(data: EnemyInspectData | null, options?: { roguelikeOffset?: boolean }) {
+    render(
+      data: EnemyInspectData | null,
+      options?: { roguelikeOffset?: boolean; bossOffset?: boolean },
+    ) {
       if (!data) {
         card.style.display = 'none';
         return;
       }
 
       card.classList.toggle('is-roguelike-offset', Boolean(options?.roguelikeOffset));
+      card.classList.toggle('is-boss-offset', Boolean(options?.bossOffset));
       card.style.display = 'flex';
       titleEl.textContent = `${data.name} · HP ${data.hp}/${data.maxHp}`;
 

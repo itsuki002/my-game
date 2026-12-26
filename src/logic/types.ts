@@ -9,7 +9,8 @@ export type UnitRole =
   | 'PHANTOM_ENEMY'
   | 'ANCHOR_ENEMY'
   | 'WEAVER_ENEMY'
-  | 'SNIPER_ENEMY';
+  | 'SNIPER_ENEMY'
+  | 'BOSS_MIRROR';
 
 export type GameStatus = 'PLAYING' | 'VICTORY' | 'DEFEAT';
 
@@ -23,11 +24,22 @@ export type EnemyIntentKind =
   | 'SNIPER_RAY'
   | 'WEAVER_RIFT'
   | 'WEAVER_PHANTOM'
-  | 'REPOSITION';
+  | 'REPOSITION'
+  | 'BOSS_CROSS_RAY'
+  | 'BOSS_SWAP_RAY';
 
 export interface GridPos {
   x: number;
   y: number;
+}
+
+export interface BossCrossRayBranch {
+  rayDx: number;
+  rayDy: number;
+  rayPath: GridPos[];
+  targetX: number;
+  targetY: number;
+  hitUnitId?: string;
 }
 
 export interface Unit {
@@ -48,6 +60,8 @@ export interface Unit {
   maxSkillUses?: number;
   anchored?: boolean;
   unfocused?: boolean;
+  bossPhase?: 1 | 2;
+  mirrorShieldBrokenThisTurn?: boolean;
 }
 
 export interface EnemyIntent {
@@ -63,6 +77,11 @@ export interface EnemyIntent {
   rayDy?: number;
   rayPath?: GridPos[];
   hitUnitId?: string;
+  crossRays?: BossCrossRayBranch[];
+  swapTargetId?: string;
+  swapPlanned?: boolean;
+  swapToX?: number;
+  swapToY?: number;
 }
 
 export interface FriendlyFirePreview {
@@ -179,6 +198,8 @@ export interface PushPreviewResult {
   dominoToX?: number;
   dominoToY?: number;
   breaksAnchor: boolean;
+  shieldReduced?: boolean;
+  breaksMirrorShield?: boolean;
   symbiosisReduced?: boolean;
   aftershockDamage?: number;
   springTriggered?: boolean;
@@ -216,6 +237,19 @@ export interface ActionPreview {
   friendlyFire?: FriendlyFirePreview;
 }
 
+export interface BossCrossRayStepResult {
+  fromX: number;
+  fromY: number;
+  endX: number;
+  endY: number;
+  hitUnitId?: string;
+  hitX?: number;
+  hitY?: number;
+  damageDealt: number;
+  isFriendlyFire: boolean;
+  targetKilled?: boolean;
+}
+
 export interface EnemyTurnStep {
   enemyId: string;
   kind: EnemyIntentKind;
@@ -233,7 +267,16 @@ export interface EnemyTurnStep {
   damageDealt: number;
   isFriendlyFire: boolean;
   targetKilled?: boolean;
-  spawnedKind?: 'FAKE_RIFT' | 'PHANTOM_ENEMY';
+  spawnedKind?: 'FAKE_RIFT' | 'PHANTOM_ENEMY' | 'REAL_ENEMY';
+  spawnedX?: number;
+  spawnedY?: number;
+  swapTargetId?: string;
+  swapFromX?: number;
+  swapFromY?: number;
+  swapToX?: number;
+  swapToY?: number;
+  crossRays?: BossCrossRayStepResult[];
+  bossPhaseChangedTo?: 2;
 }
 
 export type ActionFeedbackKind =
@@ -260,6 +303,10 @@ export interface ActionFeedbackEvent {
   message?: string;
   triggerJuice?: boolean;
   brokeAnchor?: boolean;
+  shieldBroken?: boolean;
+  shieldBrokenPos?: GridPos;
+  bossPhaseChangedTo?: 2;
+  bossPhasePos?: GridPos;
   appliedUnfocused?: boolean;
   apGained?: number;
   splashHits?: GridPos[];

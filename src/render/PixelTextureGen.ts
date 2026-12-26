@@ -15,6 +15,8 @@ export interface PixelTextures {
   anchorEnemySprite: THREE.CanvasTexture;
   weaverEnemySprite: THREE.CanvasTexture;
   sniperEnemySprite: THREE.CanvasTexture;
+  bossMirrorSprite: THREE.CanvasTexture;
+  bossMirrorCrackedSprite: THREE.CanvasTexture;
   riftGlitchTex: THREE.CanvasTexture;
   lucidBridgeTex: THREE.CanvasTexture;
   walkRipple: THREE.CanvasTexture;
@@ -1232,6 +1234,146 @@ function buildAstralLibrarianSprite(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Boss Phase 1 standee: intact walnut tri-fold standing mirror (24x32, >=2px L/R margins). */
+function buildBossMirrorSprite(): THREE.CanvasTexture {
+  const w = 24;
+  const h = 32;
+  const { canvas, ctx } = makeCanvas(w, h);
+  const palette: Record<string, string> = {
+    '.': '',
+    o: '#2b1910', // dark walnut outline / hinge
+    w: '#4a2e1f', // walnut body
+    W: '#6e4832', // walnut highlight
+    g: '#b58d3d', // antique gold shadow
+    G: '#e5c16c', // antique gold highlight
+    d: '#5c7c92', // deep silver-blue glass
+    b: '#7ea4bc', // mid silver-blue glass
+    B: '#b8d8e8', // bright silver-blue glass
+    s: '#e8f6ff', // diagonal specular shine
+  };
+
+  const rows = [
+    '........................',
+    '...........GG...........',
+    '..........gGGg..........',
+    '.........ooWWoo.........',
+    '.......ooWWggWWoo.......',
+    '......oWWwWWWWwWWo......',
+    '..oooowWwoGGGGowWwoooo..',
+    '..oWwoowwowBBwowwoowWo..',
+    '..owwoobowBssBwoobowwo..',
+    '..owboobowssBBwoobobwo..',
+    '..owbBsoowsBBswoosBbwo..',
+    '..owBsbowsBBbdwoobsBwo..',
+    '..owbbbowsBbbdowobbbwo..',
+    '..owbbbowBBbbdowobbbwo..',
+    '..owbbdowBbbbdowobdbwo..',
+    '..owbbdowBbsbdowobdbwo..',
+    '..owdbdowbbssdowoddbwo..',
+    '..owdbdowbsBbdowoddbwo..',
+    '..owdbdowBbbbdowoddbwo..',
+    '..owdbdowbbBbdowoddbwo..',
+    '..owdbdowbbdBdowoddbwo..',
+    '..owddwowbdddowowddowo..',
+    '..oWWwoowWwwwwWwoowWWo..',
+    '..oooowWooggggooWwoooo..',
+    '......oWWwwwwwwWWo......',
+    '......oooooooooooo......',
+    '.......oWo....oWo.......',
+    '.......oWo....oWo.......',
+    '......owWwo..owWwo......',
+    '.....oWWwwwoowwwWWo.....',
+    '.....oooooooooooooo.....',
+    '........................',
+  ];
+
+  for (let y = 0; y < h; y++) {
+    const row = rows[y];
+    if (!row) continue;
+    for (let x = 0; x < w; x++) {
+      const color = palette[row[x]];
+      if (color) px(ctx, x, y, color);
+    }
+  }
+
+  const tex = createCrispPixelTexture(canvas, false);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Boss Phase 2 standee: cracked tri-fold mirror with pale violet & warm gold shards (24x32, >=2px L/R margins). */
+function buildBossMirrorCrackedSprite(): THREE.CanvasTexture {
+  const w = 24;
+  const h = 32;
+  const { canvas, ctx } = makeCanvas(w, h);
+  const palette: Record<string, string> = {
+    '.': '',
+    o: '#2b1910', // dark walnut outline / hinge
+    w: '#4a2e1f', // walnut body
+    W: '#6e4832', // walnut highlight
+    g: '#b58d3d', // antique gold shadow
+    G: '#f2c46d', // warm gold refractive highlight
+    d: '#4f5d78', // shadowed cracked glass
+    b: '#7c8fb0', // muted steel-blue glass
+    B: '#b4c9e0', // pale glass shard
+    k: '#1c1624', // sharp dark fracture crack
+    v: '#a674d6', // violet refraction
+    V: '#d9a7ff', // bright pale violet shard
+  };
+
+  const rows = [
+    '........................',
+    '...........GG...........',
+    '..........gVGg..........',
+    '.........ooWWoo.........',
+    '.......ooWWggWWoo.......',
+    '......oWWwWWWWwWWo......',
+    '..oooowWwoGvGgowWwoooo..',
+    '..oWwoowwowkkwowwoowWo..',
+    '..owwoobowVkBVwoobowwo..',
+    '..owkBobowkGVkwoobkBwo..',
+    '..owVkBowbBkkvwoobBkwo..',
+    '..owbkbobBVkGdwoobkVwo..',
+    '..owbbkobBVkkdowokbbwo..',
+    '..owkkkowkkVvdowkGbbwo..',
+    '..owbbdowBkGkdkwkbbbwo..',
+    '..owVbdowGkVkbkkobdbwo..',
+    '..owdbdowkkvvVkwoddbwo..',
+    '..owkGdowBkkBkkwodGkwo..',
+    '..owdkdowGkVkkbwokdkwo..',
+    '..owdbdowbkBkkGwoddkwo..',
+    '..owdbdowbkdVGkwoddvwo..',
+    '..owddwowkdddowowddowo..',
+    '..oWWwoowWwwwwWwoowWWo..',
+    '..oooowWooggggooWwoooo..',
+    '......oWWwwwwwwWWo......',
+    '......oooooooooooo......',
+    '.......oWo....oWo.......',
+    '.......oWo....oWo.......',
+    '......owWwo..owWwo......',
+    '.....oWWwwwoowwwWWo.....',
+    '.....oooooooooooooo.....',
+    '........................',
+  ];
+
+  for (let y = 0; y < h; y++) {
+    const row = rows[y];
+    if (!row) continue;
+    for (let x = 0; x < w; x++) {
+      const color = palette[row[x]];
+      if (color) px(ctx, x, y, color);
+    }
+  }
+
+  const tex = createCrispPixelTexture(canvas, false);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Convert a CanvasTexture's backing canvas into a PNG data URL for DOM pixel avatars. */
 export function textureToDataUrl(tex: THREE.CanvasTexture): string {
   const img = tex.image as HTMLCanvasElement | undefined;
@@ -1256,6 +1398,8 @@ export function generatePixelTextures(): PixelTextures {
   const anchorEnemySprite = buildAnchorEnemySprite();
   const weaverEnemySprite = buildWeaverEnemySprite();
   const sniperEnemySprite = buildSniperEnemySprite();
+  const bossMirrorSprite = buildBossMirrorSprite();
+  const bossMirrorCrackedSprite = buildBossMirrorCrackedSprite();
   const riftGlitchTex = buildRiftGlitchTex();
   const lucidBridgeTex = buildLucidBridgeTex();
   const walkRipple = buildWalkRipple();
@@ -1276,6 +1420,8 @@ export function generatePixelTextures(): PixelTextures {
     anchorEnemySprite,
     weaverEnemySprite,
     sniperEnemySprite,
+    bossMirrorSprite,
+    bossMirrorCrackedSprite,
     riftGlitchTex,
     lucidBridgeTex,
     walkRipple,
@@ -1295,6 +1441,8 @@ export function generatePixelTextures(): PixelTextures {
       anchorEnemySprite.dispose();
       weaverEnemySprite.dispose();
       sniperEnemySprite.dispose();
+      bossMirrorSprite.dispose();
+      bossMirrorCrackedSprite.dispose();
       riftGlitchTex.dispose();
       lucidBridgeTex.dispose();
       walkRipple.dispose();

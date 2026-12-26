@@ -1854,3 +1854,170 @@ canvas {
     height: 26px;
   }
 }
+
+/* --- Phase 12 Boss「三面穿衣镜」HUD, Inspector Badges & Floats --- */
+.boss-hp-bar {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top, 14px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: min(352px, calc(100vw - 24px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 12px;
+  background: rgba(18, 21, 35, 0.92);
+  border: 1px solid rgba(207, 164, 255, 0.48);
+  border-radius: 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 200, 0.12), 0 8px 22px rgba(6, 8, 16, 0.5);
+  color: rgba(246, 239, 228, 0.96);
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+  pointer-events: none;
+}
+
+.boss-hp-bar.is-phase-2 {
+  border-color: rgba(242, 196, 109, 0.62);
+}
+
+.boss-hp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.boss-hp-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f6e7ff;
+  white-space: nowrap;
+}
+
+.boss-hp-bar.is-phase-2 .boss-hp-name {
+  color: #ffe8b8;
+}
+
+.boss-hp-phase {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: rgba(226, 214, 238, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boss-hp-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.boss-hp-badge.is-shield-active {
+  background: rgba(54, 138, 166, 0.34);
+  border: 1px solid rgba(124, 232, 255, 0.8);
+  color: #ccf8ff;
+}
+
+.boss-hp-badge.is-shield-broken {
+  background: rgba(74, 78, 92, 0.42);
+  border: 1px solid rgba(154, 160, 178, 0.48);
+  color: rgba(212, 216, 226, 0.78);
+}
+
+.boss-hp-badge.is-pushable {
+  background: rgba(164, 118, 44, 0.34);
+  border: 1px solid rgba(242, 196, 109, 0.82);
+  color: #ffeab3;
+}
+
+.boss-hp-segments-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.boss-hp-segments {
+  flex: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+}
+
+.boss-hp-seg {
+  height: 8px;
+  border-radius: 3px;
+  background: rgba(42, 46, 62, 0.9);
+  border: 1px solid rgba(255, 224, 196, 0.14);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.boss-hp-seg.is-filled {
+  background: #cfa4ff;
+  border-color: #f0dbff;
+  box-shadow: 0 0 6px rgba(207, 164, 255, 0.42);
+}
+
+.boss-hp-seg.is-filled.is-phase-2 {
+  background: #f2b464;
+  border-color: #ffe6b8;
+  box-shadow: 0 0 7px rgba(242, 180, 100, 0.5);
+}
+
+.boss-hp-count {
+  flex-shrink: 0;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: rgba(238, 229, 214, 0.88);
+  white-space: nowrap;
+}
+
+.enemy-trait-badge.is-shield {
+  background: rgba(54, 138, 166, 0.3);
+  border: 1px solid rgba(124, 232, 255, 0.72);
+  color: #ccf8ff;
+}
+
+.enemy-trait-badge.is-boss {
+  background: rgba(132, 86, 178, 0.32);
+  border: 1px solid rgba(217, 167, 255, 0.68);
+  color: #f1dbff;
+}
+
+.enemy-inspector-intent.is-boss {
+  border-left-color: #d9a7ff;
+}
+
+.enemy-inspector-intent.is-boss .enemy-inspector-intent-title {
+  color: #ebd0ff;
+}
+
+.tactical-world-float.is-shield {
+  color: #9ff0ff;
+  text-shadow: 0 2px 6px rgba(8, 12, 22, 0.96), 0 0 12px rgba(108, 222, 255, 0.78);
+}
+
+.tactical-world-float.is-boss {
+  font-size: 16px;
+  color: #f0ccff;
+  text-shadow: 0 2px 6px rgba(10, 8, 20, 0.98), 0 0 14px rgba(210, 148, 255, 0.84);
+}
+
+@media (max-width: 899px) {
+  .boss-hp-bar {
+    top: calc(max(14px, env(safe-area-inset-top, 14px)) + 80px);
+    width: min(366px, calc(100vw - 24px));
+    padding: 6px 10px;
+  }
+
+  .enemy-inspector.is-boss-offset {
+    top: calc(max(14px, env(safe-area-inset-top, 14px)) + 142px);
+  }
+}

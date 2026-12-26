@@ -298,12 +298,19 @@ const unsubFade = bridge.onFadeChange((faded) => {
   fadeOverlay.setFadedOut(faded);
 });
 
-const unsubHud = bridge.onHudChange((hudState) => hud.render(hudState));
+let hasBossBar = false;
+const unsubHud = bridge.onHudChange((hudState) => {
+  hasBossBar = Boolean(hudState.bossBar && hudState.status === 'PLAYING');
+  hud.render(hudState);
+});
 const unsubToast = bridge.onToast((msg) => hud.showToast(msg));
 const unsubApGain = bridge.onApGain((info) => hud.triggerApGain(info));
 const unsubWorldFloat = bridge.onWorldFloat((ev) => hud.spawnWorldFloat(ev));
 const unsubInspect = bridge.onEnemyInspect((data) =>
-  enemyInspector.render(data, { roguelikeOffset: bridge.getAppMode() === 'ROGUELIKE' }),
+  enemyInspector.render(data, {
+    roguelikeOffset: bridge.getAppMode() === 'ROGUELIKE',
+    bossOffset: hasBossBar,
+  }),
 );
 
 if (import.meta.hot) {

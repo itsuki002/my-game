@@ -4,6 +4,8 @@ import type {
   ActionPreview,
   AllyUnitId,
   BattleRules,
+  BossCrossRayBranch,
+  BossCrossRayStepResult,
   ConsumableId,
   DepthModifierId,
   EnemyIntent,
@@ -555,6 +557,12 @@ function createInitialState(
       } else if (u.role === 'OBSERVER' && rules.observerPersona === 'ASTRAL_LIBRARIAN') {
         u.name = '星象司书';
       }
+    } else if (u.role === 'BOSS_MIRROR') {
+      u.bossPhase = u.bossPhase ?? (u.hp <= 3 ? 2 : 1);
+      u.mirrorShieldBrokenThisTurn = u.mirrorShieldBrokenThisTurn ?? false;
+      if (u.bossPhase === 1 && u.anchored === undefined) {
+        u.anchored = true;
+      }
     }
     return u;
   });
@@ -654,6 +662,56 @@ function countPhantoms(state: GameState): number {
   return count;
 }
 
+/** Pure check: Phase 1 Boss Mirror Shield is active while not broken this turn and illusions exist. */
+export function isBossMirrorShieldActive(state: GameState, boss: Unit): boolean {
+  return (
+    boss.role === 'BOSS_MIRROR' &&
+    (boss.bossPhase ?? 1) === 1 &&
+    !boss.mirrorShieldBrokenThisTurn &&
+    (countFakeRifts(state) > 0 || countPhantoms(state) > 0)
+  );
+}
+
+/** Transition Boss from Phase 1 to Phase 2 once HP drops to <= 3 (while still alive). */
+function checkBossPhaseTransition(boss: Unit): boolean {
+  if (
+    boss.role === 'BOSS_MIRROR' &&
+    (boss.bossPhase ?? 1) === 1 &&
+    boss.hp > 0 &&
+    boss.hp <= 3
+  ) {
+    boss.bossPhase = 2;
+    boss.anchored = false;
+    boss.mirrorShieldBrokenThisTurn = false;
+    return true;
+  }
+  return false;
+}
+
+function findNearestEmptyTile(
+  state: GameState,
+  originX: number,
+  originY: number,
+  requireStone: boolean,
+): GridPos | null {
+  let best: GridPos | null = null;
+  let bestScore = Infinity;
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      if (x === originX && y === originY) continue;
+      const tile = state.grid[y][x];
+      if (requireStone ? tile !== 'STONE' : !isTilePassable(tile)) continue;
+      if (getUnitAt(state, x, y)) continue;
+      const score = manhattan(originX, originY, x, y) * 100 + y * 10 + x;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
+}
+
 function applyDamage(
   unit: Unit,
   baseDamage: number,
@@ -722,10 +780,10 @@ function shiftEnemyIntent(state: GameState, enemyId: string, newX: number, newY:
   intent.movePath = [];
   intent.attackFromX = newX;
   intent.attackFromY = newY;
-  if (intent.kind === 'REPOSITION') {
+  if (intent.kind === 'REPOSITION' || intent.kind === 'BOSS_CROSS_RAY') {
     intent.targetX = newX;
     intent.targetY = newY;
-  } else if (intent.kind !== 'SNIPER_RAY') {
+  } else if (intent.kind !== 'SNIPER_RAY' && intent.kind !== 'BOSS_SWAP_RAY') {
     intent.targetX = newX + aimDx;
     intent.targetY = newY + aimDy;
   }
@@ -760,6 +818,13 @@ function triggerSpringChain(
     const blocker = state.units.find((u) => u.hp > 0 && u.id !== unit.id && u.x === bx && u.y === by);
     if (blocker) {
       collided = true;
+      // Collision ignores Boss Mirror Shield and shatters it for the rest of this turn
+      if (unit.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(state, unit)) {
+        unit.mirrorShieldBrokenThisTurn = true;
+      }
+      if (blocker.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(state, blocker)) {
+        blocker.mirrorShieldBrokenThisTurn = true;
+      }
       applyDamageWithRpg(state, unit, 1, rpgOptions);
       applyDamageWithRpg(state, blocker, 1, rpgOptions);
       if (blocker.anchored) {
@@ -770,6 +835,8 @@ function triggerSpringChain(
           aftershockAp += 1;
         }
       }
+      checkBossPhaseTransition(unit);
+      checkBossPhaseTransition(blocker);
       break;
     }
     unit.x = bx;
@@ -944,8 +1011,202 @@ function traceSniperRay(
   return { rayPath, targetX: originX, targetY: originY, hitUnitId: undefined };
 }
 
+function traceBossMirrorRay(
+  state: GameState,
+  originX: number,
+  originY: number,
+  rayDx: number,
+  rayDy: number,
+  bossId: string,
+  overridePositions?: Map<string, GridPos>,
+): { rayPath: GridPos[]; targetX: number; targetY: number; hitUnitId?: string } {
+  const rayPath: GridPos[] = [];
+  if (rayDx === 0 && rayDy === 0) {
+    return { rayPath, targetX: originX, targetY: originY, hitUnitId: undefined };
+  }
+
+  let cx = originX + rayDx;
+  let cy = originY + rayDy;
+  while (isInBounds(state, cx, cy)) {
+    // Boss mirror rays stop cleanly before obstacles
+    if (state.grid[cy][cx] === 'OBSTACLE') {
+      break;
+    }
+    rayPath.push({ x: cx, y: cy });
+    if (hasSmokeAt(state, cx, cy)) {
+      return { rayPath, targetX: cx, targetY: cy, hitUnitId: undefined };
+    }
+    const hit = state.units.find((u) => {
+      if (u.hp <= 0 || u.id === bossId) return false;
+      const pos = overridePositions?.get(u.id);
+      const ux = pos ? pos.x : u.x;
+      const uy = pos ? pos.y : u.y;
+      return ux === cx && uy === cy;
+    });
+    if (hit) {
+      return { rayPath, targetX: cx, targetY: cy, hitUnitId: hit.id };
+    }
+    cx += rayDx;
+    cy += rayDy;
+  }
+
+  if (rayPath.length > 0) {
+    const last = rayPath[rayPath.length - 1];
+    return { rayPath, targetX: last.x, targetY: last.y, hitUnitId: undefined };
+  }
+  return { rayPath, targetX: originX, targetY: originY, hitUnitId: undefined };
+}
+
+function buildBossCrossRays(state: GameState, boss: Unit): BossCrossRayBranch[] {
+  return ORTHO_DIRS.map(([rayDx, rayDy]) => {
+    const traced = traceBossMirrorRay(state, boss.x, boss.y, rayDx, rayDy, boss.id);
+    return {
+      rayDx,
+      rayDy,
+      rayPath: traced.rayPath,
+      targetX: traced.targetX,
+      targetY: traced.targetY,
+      hitUnitId: traced.hitUnitId,
+    };
+  });
+}
+
+function pickBossSwapRayAxis(
+  state: GameState,
+  fromX: number,
+  fromY: number,
+  bossId: string,
+  overridePositions?: Map<string, GridPos>,
+): { rayDx: number; rayDy: number; rayPath: GridPos[]; targetX: number; targetY: number; hitUnitId?: string } {
+  const candidates = ORTHO_DIRS.map(([rayDx, rayDy]) => {
+    const traced = traceBossMirrorRay(state, fromX, fromY, rayDx, rayDy, bossId, overridePositions);
+    const hitUnit = traced.hitUnitId
+      ? state.units.find((u) => u.hp > 0 && u.id === traced.hitUnitId)
+      : undefined;
+    return { rayDx, rayDy, ...traced, hitUnit };
+  });
+
+  // 1. Prefer shortest ray hitting a living ALLY
+  let bestAllyRay: (typeof candidates)[number] | null = null;
+  for (const c of candidates) {
+    if (c.hitUnit?.team === 'ALLY') {
+      if (!bestAllyRay || c.rayPath.length < bestAllyRay.rayPath.length) {
+        bestAllyRay = c;
+      }
+    }
+  }
+  if (bestAllyRay) {
+    return {
+      rayDx: bestAllyRay.rayDx,
+      rayDy: bestAllyRay.rayDy,
+      rayPath: bestAllyRay.rayPath,
+      targetX: bestAllyRay.targetX,
+      targetY: bestAllyRay.targetY,
+      hitUnitId: bestAllyRay.hitUnitId,
+    };
+  }
+
+  // 2. Otherwise aim along the cardinal axis pointing toward the nearest ally (if ray has length > 0)
+  const allies = state.units.filter((u) => u.hp > 0 && u.team === 'ALLY');
+  if (allies.length > 0) {
+    const nearest = pickNearestAlly(fromX, fromY, allies);
+    const adx = nearest.x - fromX;
+    const ady = nearest.y - fromY;
+    const preferredOrder =
+      Math.abs(adx) >= Math.abs(ady)
+        ? [
+            [Math.sign(adx) || 1, 0],
+            [0, Math.sign(ady) || 1],
+            [0, -(Math.sign(ady) || 1)],
+            [-(Math.sign(adx) || 1), 0],
+          ]
+        : [
+            [0, Math.sign(ady) || 1],
+            [Math.sign(adx) || 1, 0],
+            [-(Math.sign(adx) || 1), 0],
+            [0, -(Math.sign(ady) || 1)],
+          ];
+    for (const [pdx, pdy] of preferredOrder) {
+      const match = candidates.find((c) => c.rayDx === pdx && c.rayDy === pdy && c.rayPath.length > 0);
+      if (match) {
+        return {
+          rayDx: match.rayDx,
+          rayDy: match.rayDy,
+          rayPath: match.rayPath,
+          targetX: match.targetX,
+          targetY: match.targetY,
+          hitUnitId: match.hitUnitId,
+        };
+      }
+    }
+  }
+
+  // 3. Fallback: longest unobstructed ray
+  let longest = candidates[0];
+  for (const c of candidates) {
+    if (c.rayPath.length > longest.rayPath.length) longest = c;
+  }
+  return {
+    rayDx: longest.rayDx,
+    rayDy: longest.rayDy,
+    rayPath: longest.rayPath,
+    targetX: longest.targetX,
+    targetY: longest.targetY,
+    hitUnitId: longest.hitUnitId,
+  };
+}
+
 function refreshSniperRays(state: GameState): void {
   for (const intent of state.intents) {
+    if (intent.kind === 'BOSS_CROSS_RAY') {
+      const boss = state.units.find((u) => u.hp > 0 && u.id === intent.enemyId);
+      if (!boss) continue;
+      intent.attackFromX = boss.x;
+      intent.attackFromY = boss.y;
+      intent.targetX = boss.x;
+      intent.targetY = boss.y;
+      intent.crossRays = buildBossCrossRays(state, boss);
+      continue;
+    }
+
+    if (intent.kind === 'BOSS_SWAP_RAY') {
+      const boss = state.units.find((u) => u.hp > 0 && u.id === intent.enemyId);
+      if (!boss) continue;
+      let originX = boss.x;
+      let originY = boss.y;
+      let overridePositions: Map<string, GridPos> | undefined;
+      if (intent.swapTargetId) {
+        const phantom = state.units.find((u) => u.hp > 0 && u.id === intent.swapTargetId);
+        if (phantom) {
+          originX = phantom.x;
+          originY = phantom.y;
+          intent.swapToX = phantom.x;
+          intent.swapToY = phantom.y;
+          overridePositions = new Map([[phantom.id, { x: boss.x, y: boss.y }]]);
+        } else {
+          intent.swapTargetId = undefined;
+          intent.swapToX = undefined;
+          intent.swapToY = undefined;
+        }
+      }
+      intent.attackFromX = originX;
+      intent.attackFromY = originY;
+      const ray = traceBossMirrorRay(
+        state,
+        originX,
+        originY,
+        intent.rayDx ?? 0,
+        intent.rayDy ?? 0,
+        boss.id,
+        overridePositions,
+      );
+      intent.rayPath = ray.rayPath;
+      intent.targetX = ray.targetX;
+      intent.targetY = ray.targetY;
+      intent.hitUnitId = ray.hitUnitId;
+      continue;
+    }
+
     if (intent.kind !== 'SNIPER_RAY') continue;
     const shooter = state.units.find((u) => u.hp > 0 && u.id === intent.enemyId);
     if (!shooter) continue;
@@ -987,17 +1248,37 @@ function detectFriendlyFire(simState: GameState): FriendlyFirePreview | undefine
     const attacker = simState.units.find((u) => u.hp > 0 && u.id === intent.enemyId);
     if (!attacker) continue;
 
-    if (intent.kind === 'SNIPER_RAY' && intent.hitUnitId) {
+    if (intent.kind === 'BOSS_CROSS_RAY' && intent.crossRays) {
+      for (const branch of intent.crossRays) {
+        if (!branch.hitUnitId) continue;
+        const victim = simState.units.find(
+          (u) => u.hp > 0 && u.id === branch.hitUnitId && u.id !== attacker.id,
+        );
+        if (victim && victim.team === 'ENEMY') {
+          return {
+            attackerId: attacker.id,
+            victimId: victim.id,
+            victimName: victim.name,
+            victimX: victim.x,
+            victimY: victim.y,
+            rayFromX: intent.attackFromX,
+            rayFromY: intent.attackFromY,
+          };
+        }
+      }
+    } else if ((intent.kind === 'SNIPER_RAY' || intent.kind === 'BOSS_SWAP_RAY') && intent.hitUnitId) {
       const victim = simState.units.find(
         (u) => u.hp > 0 && u.id === intent.hitUnitId && u.id !== attacker.id,
       );
       if (victim && victim.team === 'ENEMY') {
+        const isSwapTarget =
+          intent.kind === 'BOSS_SWAP_RAY' && intent.swapTargetId === victim.id;
         return {
           attackerId: attacker.id,
           victimId: victim.id,
           victimName: victim.name,
-          victimX: victim.x,
-          victimY: victim.y,
+          victimX: isSwapTarget ? attacker.x : victim.x,
+          victimY: isSwapTarget ? attacker.y : victim.y,
           rayFromX: intent.attackFromX,
           rayFromY: intent.attackFromY,
         };
@@ -1127,6 +1408,92 @@ function computeEnemyIntents(state: GameState): EnemyIntent[] {
 
   const enemies = state.units.filter((u) => u.team === 'ENEMY');
   for (const enemy of enemies) {
+    if (enemy.role === 'BOSS_MIRROR') {
+      reservedDest.add(posKey(enemy.x, enemy.y));
+      if ((enemy.bossPhase ?? 1) === 1) {
+        intents.push({
+          enemyId: enemy.id,
+          kind: 'BOSS_CROSS_RAY',
+          movePath: [],
+          attackFromX: enemy.x,
+          attackFromY: enemy.y,
+          targetX: enemy.x,
+          targetY: enemy.y,
+          damage: 2,
+          crossRays: buildBossCrossRays(state, enemy),
+        });
+      } else {
+        const phantoms = state.units.filter(
+          (u) => u.hp > 0 && u.team === 'ENEMY' && u.role === 'PHANTOM_ENEMY',
+        );
+        if (phantoms.length > 0) {
+          let chosen = phantoms[0];
+          let bestScore = -Infinity;
+          for (const p of phantoms) {
+            let minAllyDist = Infinity;
+            for (const a of allies) {
+              minAllyDist = Math.min(minAllyDist, manhattan(p.x, p.y, a.x, a.y));
+            }
+            const bossDist = manhattan(p.x, p.y, enemy.x, enemy.y);
+            const score = minAllyDist * 100 + bossDist * 10;
+            if (
+              score > bestScore ||
+              (score === bestScore && p.id < chosen.id)
+            ) {
+              bestScore = score;
+              chosen = p;
+            }
+          }
+          const overridePositions = new Map<string, GridPos>([
+            [chosen.id, { x: enemy.x, y: enemy.y }],
+          ]);
+          const ray = pickBossSwapRayAxis(
+            state,
+            chosen.x,
+            chosen.y,
+            enemy.id,
+            overridePositions,
+          );
+          intents.push({
+            enemyId: enemy.id,
+            kind: 'BOSS_SWAP_RAY',
+            movePath: [],
+            attackFromX: chosen.x,
+            attackFromY: chosen.y,
+            targetX: ray.targetX,
+            targetY: ray.targetY,
+            damage: 2,
+            rayDx: ray.rayDx,
+            rayDy: ray.rayDy,
+            rayPath: ray.rayPath,
+            hitUnitId: ray.hitUnitId,
+            swapTargetId: chosen.id,
+            swapPlanned: true,
+            swapToX: chosen.x,
+            swapToY: chosen.y,
+          });
+        } else {
+          const ray = pickBossSwapRayAxis(state, enemy.x, enemy.y, enemy.id);
+          intents.push({
+            enemyId: enemy.id,
+            kind: 'BOSS_SWAP_RAY',
+            movePath: [],
+            attackFromX: enemy.x,
+            attackFromY: enemy.y,
+            targetX: ray.targetX,
+            targetY: ray.targetY,
+            damage: 2,
+            rayDx: ray.rayDx,
+            rayDy: ray.rayDy,
+            rayPath: ray.rayPath,
+            hitUnitId: ray.hitUnitId,
+            swapPlanned: false,
+          });
+        }
+      }
+      continue;
+    }
+
     if (enemy.role === 'SNIPER_ENEMY') {
       // 1. Check clear unobstructed LOS along the 4 cardinal rays from current position
       let bestRay: { rayDx: number; rayDy: number; dist: number } | null = null;
@@ -1595,11 +1962,24 @@ export class TacticalEngine {
     }
     if (id === 'SMOKE_BOMB') {
       if (hasSmokeAt(this.state, targetX, targetY)) return null;
+      const countRayHits = (s: GameState): number => {
+        let total = 0;
+        for (const it of s.intents) {
+          if (it.kind === 'SNIPER_RAY' || it.kind === 'BOSS_SWAP_RAY') {
+            if (it.hitUnitId) total += 1;
+          } else if (it.kind === 'BOSS_CROSS_RAY' && it.crossRays) {
+            for (const b of it.crossRays) {
+              if (b.hitUnitId) total += 1;
+            }
+          }
+        }
+        return total;
+      };
       const sim = cloneValue(this.state);
-      const beforeHits = sim.intents.filter((it) => it.kind === 'SNIPER_RAY' && it.hitUnitId).length;
+      const beforeHits = countRayHits(sim);
       sim.smokeTiles.push({ x: targetX, y: targetY, turnsLeft: 1 });
       refreshSniperRays(sim);
-      const afterHits = sim.intents.filter((it) => it.kind === 'SNIPER_RAY' && it.hitUnitId).length;
+      const afterHits = countRayHits(sim);
       const blocksBeam = afterHits < beforeHits;
       return {
         skill: 'MOVE',
@@ -1611,7 +1991,7 @@ export class TacticalEngine {
         consumableId: id,
         previewTone: 'free',
         label: blocksBeam
-          ? `${meta.name} · 不耗 AP，持续 1 回合（将阻断错焦放映机光柱！）`
+          ? `${meta.name} · 不耗 AP，持续 1 回合（将阻断直线光柱！）`
           : `${meta.name} · 不耗 AP，部署 1 回合烟雾格（阻断直线光柱）`,
       };
     }
@@ -1722,8 +2102,43 @@ export class TacticalEngine {
     const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
     const dmgMap: Record<string, number> = {};
 
+    const recordSimHit = (victim: Unit, rawDamage: number) => {
+      let baseDmg = victim.team === 'ENEMY' ? rawDamage + ffBonus : rawDamage;
+      if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(sim, victim)) {
+        baseDmg = Math.max(0, baseDmg - 1);
+      }
+      if (baseDmg <= 0) return;
+      let actual = baseDmg + (victim.unfocused ? 1 : 0);
+      if (victim.unfocused) {
+        victim.unfocused = false;
+      }
+      if (
+        victim.team === 'ALLY' &&
+        actual > 0 &&
+        hasUnitEquipped(this.rpgOptions, victim.id, 'KEEP_WHISTLE') &&
+        !sim.whistleUsedIds.includes(victim.id)
+      ) {
+        actual = Math.max(0, actual - 1);
+        sim.whistleUsedIds.push(victim.id);
+      }
+      if (actual > 0) {
+        dmgMap[victim.id] = (dmgMap[victim.id] ?? 0) + actual;
+      }
+      if (victim.team === 'ENEMY') {
+        victim.hp -= actual;
+        checkBossPhaseTransition(victim);
+      }
+    };
+
     for (const intent of [...sim.intents]) {
-      if (intent.kind !== 'MELEE' && intent.kind !== 'SNIPER_RAY') continue;
+      if (
+        intent.kind !== 'MELEE' &&
+        intent.kind !== 'SNIPER_RAY' &&
+        intent.kind !== 'BOSS_CROSS_RAY' &&
+        intent.kind !== 'BOSS_SWAP_RAY'
+      ) {
+        continue;
+      }
       const enemy = sim.units.find((u) => u.id === intent.enemyId && u.hp > 0);
       if (!enemy) continue;
 
@@ -1748,6 +2163,45 @@ export class TacticalEngine {
         continue;
       }
 
+      if (intent.kind === 'BOSS_CROSS_RAY') {
+        const rays = buildBossCrossRays(sim, enemy);
+        for (const branch of rays) {
+          if (!branch.hitUnitId) continue;
+          const victim = sim.units.find((u) => u.hp > 0 && u.id === branch.hitUnitId);
+          if (victim) recordSimHit(victim, intent.damage);
+        }
+        sim.units = sim.units.filter((u) => u.team === 'ALLY' || u.hp > 0);
+        continue;
+      }
+
+      if (intent.kind === 'BOSS_SWAP_RAY') {
+        if (intent.swapTargetId) {
+          const phantom = sim.units.find((u) => u.hp > 0 && u.id === intent.swapTargetId);
+          if (phantom) {
+            const ox = enemy.x;
+            const oy = enemy.y;
+            enemy.x = phantom.x;
+            enemy.y = phantom.y;
+            phantom.x = ox;
+            phantom.y = oy;
+          }
+        }
+        const ray = traceBossMirrorRay(
+          sim,
+          enemy.x,
+          enemy.y,
+          intent.rayDx ?? 0,
+          intent.rayDy ?? 0,
+          enemy.id,
+        );
+        if (ray.hitUnitId) {
+          const victim = sim.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
+          if (victim) recordSimHit(victim, intent.damage);
+        }
+        sim.units = sim.units.filter((u) => u.team === 'ALLY' || u.hp > 0);
+        continue;
+      }
+
       let victim: Unit | undefined;
       if (intent.kind === 'MELEE') {
         if (manhattan(enemy.x, enemy.y, intent.targetX, intent.targetY) === 1) {
@@ -1768,26 +2222,7 @@ export class TacticalEngine {
       }
 
       if (victim) {
-        const baseDmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-        let actual = baseDmg + (victim.unfocused ? 1 : 0);
-        if (victim.unfocused) {
-          victim.unfocused = false;
-        }
-        if (
-          victim.team === 'ALLY' &&
-          actual > 0 &&
-          hasUnitEquipped(this.rpgOptions, victim.id, 'KEEP_WHISTLE') &&
-          !sim.whistleUsedIds.includes(victim.id)
-        ) {
-          actual = Math.max(0, actual - 1);
-          sim.whistleUsedIds.push(victim.id);
-        }
-        if (actual > 0) {
-          dmgMap[victim.id] = (dmgMap[victim.id] ?? 0) + actual;
-        }
-        if (victim.team === 'ENEMY') {
-          victim.hp -= actual;
-        }
+        recordSimHit(victim, intent.damage);
       }
 
       // Remove defeated enemies so they stop blocking/acting; keep allies alive to sum focus fire
@@ -2108,7 +2543,12 @@ export class TacticalEngine {
                   u.x === targetX + sdx &&
                   u.y === targetY + sdy,
               );
-              if (nb) applyDamage(nb, 1);
+              if (nb) {
+                const dmg =
+                  nb.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(simState, nb) ? 0 : 1;
+                applyDamage(nb, dmg);
+                checkBossPhaseTransition(nb);
+              }
             }
             simState.units = simState.units.filter((u) => u.hp > 0);
           }
@@ -2141,8 +2581,17 @@ export class TacticalEngine {
           ? '免费 · +1 AP · 不消耗次数（可连用）'
           : '免费 · 不消耗次数（可连用，AP 已达上限）';
 
+      const isLastIllusionForBossShield = (removeRift: boolean, removePhantom: boolean): boolean => {
+        const boss = this.state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
+        if (!boss || !isBossMirrorShieldActive(this.state, boss)) return false;
+        const riftsLeft = countFakeRifts(this.state) - (removeRift ? 1 : 0);
+        const phantomsLeft = countPhantoms(this.state) - (removePhantom ? 1 : 0);
+        return riftsLeft + phantomsLeft <= 0;
+      };
+
       if (tile === 'FAKE_RIFT') {
         const pull = buildAstralPullPreview(false);
+        const shieldBreakNote = isLastIllusionForBossShield(true, false) ? ' · 镜盾碎裂！' : '';
         return {
           skill: 'INSIGHT',
           actorId: actor.id,
@@ -2154,7 +2603,7 @@ export class TacticalEngine {
           astralPullFrom: pull.pullFrom,
           astralPullTo: pull.pullTo,
           friendlyFire: pull.friendlyFire,
-          label: `${freePrefix}· 化为清醒桥${pull.note}`,
+          label: `${freePrefix}· 化为清醒桥${shieldBreakNote}${pull.note}`,
         };
       }
       if (occupant && occupant.team === 'ENEMY') {
@@ -2165,8 +2614,12 @@ export class TacticalEngine {
         const useSuffix =
           usesLeft <= 1 ? '（将用尽本回合技能）' : `（消耗 1 次技能，余 ${usesLeft - 1} 次）`;
         if (occupant.anchored) {
+          const bossShieldUp =
+            occupant.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, occupant);
           const shockNote = this.hasShard('SHATTER_AFTERSHOCK')
-            ? '（余震 +1 伤/+1 AP）'
+            ? bossShieldUp
+              ? '（镜盾抵消余震/+1 AP）'
+              : '（余震 +1 伤/+1 AP）'
             : '';
           return {
             skill: 'INSIGHT',
@@ -2198,6 +2651,7 @@ export class TacticalEngine {
           }
           if (occupant.isPhantom) {
             const refractNote = this.hasShard('REFRACT_INSIGHT') ? ' · 折光溅射相邻敌 1 伤' : '';
+            const shieldBreakNote = isLastIllusionForBossShield(false, true) ? ' · 镜盾碎裂！' : '';
             const pull = buildAstralPullPreview(true);
             return {
               skill: 'INSIGHT',
@@ -2210,7 +2664,7 @@ export class TacticalEngine {
               astralPullFrom: pull.pullFrom,
               astralPullTo: pull.pullTo,
               friendlyFire: pull.friendlyFire,
-              label: `${freePrefix}${refractNote}${pull.note}`,
+              label: `${freePrefix}${shieldBreakNote}${refractNote}${pull.note}`,
             };
           }
           return {
@@ -2308,7 +2762,7 @@ export class TacticalEngine {
       const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
       const symbiosisReduced =
         this.hasDepth('OBSESSION_SYMBIOSIS') && this.hasActivePhantom() && !target.isPhantom;
-      const directBase = symbiosisReduced ? 0 : 1;
+      const rawDirectBase = symbiosisReduced ? 0 : 1;
 
       const immuneToKnockback = Boolean(target.anchored);
       let curX = targetX;
@@ -2324,6 +2778,7 @@ export class TacticalEngine {
       let dominoToX: number | undefined;
       let dominoToY: number | undefined;
       let breaksAnchor = false;
+      let breaksMirrorShield = false;
       let springTriggered = false;
       let secondaryUnfocusedBonus = 0;
       let secondaryDamage = 0;
@@ -2356,6 +2811,12 @@ export class TacticalEngine {
             collidedUnitId = behindUnit.id;
             collidedUnitName = behindUnit.name;
             breaksAnchor = Boolean(behindUnit.anchored);
+            if (
+              (target.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, target)) ||
+              (behindUnit.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, behindUnit))
+            ) {
+              breaksMirrorShield = true;
+            }
             aftershockDamage =
               breaksAnchor && this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0;
             const knuckleBonus = hasKnuckle ? 1 : 0;
@@ -2401,6 +2862,12 @@ export class TacticalEngine {
         }
       }
 
+      const shieldReduced =
+        !collided &&
+        target.role === 'BOSS_MIRROR' &&
+        isBossMirrorShieldActive(this.state, target);
+      const directBase = shieldReduced ? Math.max(0, rawDirectBase - 1) : rawDirectBase;
+
       const knuckleBonus = collided && hasKnuckle ? 1 : 0;
       const knockbackSteps = Math.abs(curX - targetX) + Math.abs(curY - targetY);
       const baseTotal = collided ? directBase + 1 + knuckleBonus : directBase;
@@ -2411,7 +2878,11 @@ export class TacticalEngine {
       // Exact dry-run simulation for friendly-fire prediction
       const simState = cloneValue(this.state);
       const simTarget = simState.units.find((u) => u.id === target.id)!;
+      if (collided && simTarget.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(simState, simTarget)) {
+        simTarget.mirrorShieldBrokenThisTurn = true;
+      }
       applyDamage(simTarget, baseTotal);
+      checkBossPhaseTransition(simTarget);
       for (const sk of consumedSpringKeys) {
         const [sxStr, syStr] = sk.split(',');
         consumeSpringAt(simState, Number(sxStr), Number(syStr));
@@ -2424,6 +2895,9 @@ export class TacticalEngine {
       if (collided && collidedUnitId) {
         const simOther = simState.units.find((u) => u.id === collidedUnitId);
         if (simOther) {
+          if (simOther.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(simState, simOther)) {
+            simOther.mirrorShieldBrokenThisTurn = true;
+          }
           applyDamageWithRpg(simState, simOther, 1 + knuckleBonus, this.rpgOptions);
           if (simOther.anchored) {
             simOther.anchored = false;
@@ -2431,6 +2905,7 @@ export class TacticalEngine {
               simOther.hp -= 1;
             }
           }
+          checkBossPhaseTransition(simOther);
           if (dominoUnitId && dominoToX !== undefined && dominoToY !== undefined && simOther.hp > 0) {
             simOther.x = dominoToX;
             simOther.y = dominoToY;
@@ -2484,9 +2959,11 @@ export class TacticalEngine {
       const knuckleTag = knuckleBonus > 0 ? '（铜指虎 +1）' : '';
       const springTag = springTriggered ? ' · 弹簧弹飞' : '';
       const symTag = symbiosisReduced ? '（执念共生 -1）' : '';
+      const shieldTag = shieldReduced ? '（双翼镜盾 -1）' : '';
+      const shieldBreakTag = breaksMirrorShield ? '，无视镜盾并震碎镜盾' : '';
       let label: string;
       if (immuneToKnockback) {
-        label = `${verb} · 目标稳固，无法位移 · 造成 ${totalDamage} 伤${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${verb} · 目标稳固，无法位移 · 造成 ${totalDamage} 伤${bonusTag}${symTag}${shieldTag}${willKillTarget ? '（击杀）' : ''}`;
       } else if (collided && collidedUnitName) {
         const secBonus = secondaryUnfocusedBonus > 0 ? '（含 +1 易伤）' : '';
         const anchorTag = breaksAnchor
@@ -2495,7 +2972,7 @@ export class TacticalEngine {
             : '，震碎稳固'
           : '';
         const dominoTag = dominoUnitId ? `，多米诺${moveVerb}` : '';
-        label = `${verb}互撞 · ${totalDamage} 伤${bonusTag}${knuckleTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${anchorTag}${dominoTag}${springTag}`;
+        label = `${verb}互撞 · ${totalDamage} 伤${bonusTag}${knuckleTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${shieldBreakTag}${anchorTag}${dominoTag}${springTag}`;
       } else if (blockedNoDamage) {
         const blockText = blockedBySelf
           ? '列车员前'
@@ -2505,9 +2982,9 @@ export class TacticalEngine {
               ? '裂隙'
               : '掩体';
         const stepNote = knockbackSteps > 0 ? `${moveVerb} ${knockbackSteps} 格后` : '';
-        label = `${verb} · ${totalDamage} 伤${bonusTag}${symTag}（${stepNote}${blockText}阻挡，无额外撞伤）${springTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${verb} · ${totalDamage} 伤${bonusTag}${symTag}${shieldTag}（${stepNote}${blockText}阻挡，无额外撞伤）${springTag}${willKillTarget ? '（击杀）' : ''}`;
       } else {
-        label = `${verb} · 造成 ${totalDamage} 点伤害并${moveVerb} ${knockbackSteps} 格${bonusTag}${symTag}${springTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${verb} · 造成 ${totalDamage} 点伤害并${moveVerb} ${knockbackSteps} 格${bonusTag}${symTag}${shieldTag}${springTag}${willKillTarget ? '（击杀）' : ''}`;
       }
 
       if (recoilBlocked === false && recoilX !== undefined && recoilY !== undefined) {
@@ -2546,6 +3023,8 @@ export class TacticalEngine {
           dominoToX,
           dominoToY,
           breaksAnchor,
+          shieldReduced,
+          breaksMirrorShield,
           springTriggered,
           recoilX,
           recoilY,
@@ -2745,7 +3224,12 @@ export class TacticalEngine {
     };
 
     if (tile === 'FAKE_RIFT') {
+      const boss = this.state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
+      const wasShieldActive = boss ? isBossMirrorShieldActive(this.state, boss) : false;
       this.state.grid[targetY][targetX] = 'LUCID_BRIDGE';
+      const shieldBroken = Boolean(
+        wasShieldActive && boss && !isBossMirrorShieldActive(this.state, boss),
+      );
       const pull = tryAstralPullBehind(targetX, targetY);
       refreshSniperRays(this.state);
       evaluateStatus(this.state);
@@ -2755,16 +3239,25 @@ export class TacticalEngine {
         x: targetX,
         y: targetY,
         apGained: refund.apGained,
+        shieldBroken: shieldBroken || undefined,
+        shieldBrokenPos: shieldBroken && boss ? { x: boss.x, y: boss.y } : undefined,
         pulledUnitTo: pull.pulledUnitTo,
-        message: `识破拟态裂隙！化为清醒桥${refund.suffix}${pull.note}`,
+        message: `识破拟态裂隙！化为清醒桥${refund.suffix}${shieldBroken ? ' · 镜盾碎裂！' : ''}${pull.note}`,
         triggerJuice: true,
       };
     }
 
     if (target && target.team === 'ENEMY' && target.isPhantom) {
+      const boss = this.state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
+      const wasShieldActive = boss ? isBossMirrorShieldActive(this.state, boss) : false;
       this.state.units = this.state.units.filter((u) => u.id !== target.id);
       this.state.intents = this.state.intents.filter((it) => it.enemyId !== target.id);
+      const shieldBroken = Boolean(
+        wasShieldActive && boss && !isBossMirrorShieldActive(this.state, boss),
+      );
 
+      let bossPhaseChangedTo: 2 | undefined;
+      let bossPhasePos: GridPos | undefined;
       const splashHits: GridPos[] = [];
       if (this.hasShard('REFRACT_INSIGHT')) {
         for (const [dx, dy] of ORTHO_DIRS) {
@@ -2774,7 +3267,17 @@ export class TacticalEngine {
             (u) => u.team === 'ENEMY' && !u.isPhantom && u.hp > 0 && u.x === sx && u.y === sy,
           );
           if (neighbor) {
-            applyDamage(neighbor, 1);
+            const splashDmg =
+              neighbor.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, neighbor)
+                ? 0
+                : 1;
+            if (splashDmg > 0) {
+              applyDamage(neighbor, splashDmg);
+              if (checkBossPhaseTransition(neighbor)) {
+                bossPhaseChangedTo = 2;
+                bossPhasePos = { x: neighbor.x, y: neighbor.y };
+              }
+            }
             splashHits.push({ x: sx, y: sy });
           }
         }
@@ -2799,9 +3302,13 @@ export class TacticalEngine {
         x: targetX,
         y: targetY,
         apGained: refund.apGained,
+        shieldBroken: shieldBroken || undefined,
+        shieldBrokenPos: shieldBroken && boss ? { x: boss.x, y: boss.y } : undefined,
+        bossPhaseChangedTo,
+        bossPhasePos,
         splashHits: splashHits.length > 0 ? splashHits : undefined,
         pulledUnitTo: pull.pulledUnitTo,
-        message: `识破幻像空风衣！幻像消散${refund.suffix}${splashText}${pull.note}`,
+        message: `识破幻像空风衣！幻像消散${refund.suffix}${shieldBroken ? ' · 镜盾碎裂！' : ''}${splashText}${bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : ''}${pull.note}`,
         triggerJuice: true,
       };
     }
@@ -2815,12 +3322,23 @@ export class TacticalEngine {
     const brokeAnchor = Boolean(target?.anchored);
     let apGained = 0;
     let aftershockHit = false;
+    let aftershockBlockedByShield = false;
+    let bossPhaseChangedTo: 2 | undefined;
+    let bossPhasePos: GridPos | undefined;
     if (target) {
       target.anchored = false;
       if (brokeAnchor && this.hasShard('SHATTER_AFTERSHOCK')) {
-        // Apply shock damage before applying fresh unfocused so the mark is preserved
-        target.hp -= 1;
-        aftershockHit = true;
+        if (target.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, target)) {
+          aftershockBlockedByShield = true;
+        } else {
+          // Apply shock damage before applying fresh unfocused so the mark is preserved
+          target.hp -= 1;
+          aftershockHit = true;
+          if (checkBossPhaseTransition(target)) {
+            bossPhaseChangedTo = 2;
+            bossPhasePos = { x: target.x, y: target.y };
+          }
+        }
         const prevAp = this.state.ap;
         this.state.ap = Math.min(apCap, this.state.ap + 1);
         apGained = this.state.ap - prevAp;
@@ -2839,12 +3357,16 @@ export class TacticalEngine {
       x: targetX,
       y: targetY,
       brokeAnchor,
+      bossPhaseChangedTo,
+      bossPhasePos,
       appliedUnfocused: Boolean(target && target.hp > 0),
       apGained,
       message: brokeAnchor
         ? aftershockHit
-          ? `识破实体！解除稳固 · 余震 1 伤${apGained > 0 ? `并回复 +${apGained} AP` : ''}`
-          : '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
+          ? `识破实体！解除稳固 · 余震 1 伤${apGained > 0 ? `并回复 +${apGained} AP` : ''}${bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : ''}`
+          : aftershockBlockedByShield
+            ? `识破实体！解除稳固（镜盾抵消余震）${apGained > 0 ? ` · 回复 +${apGained} AP` : ''}`
+            : '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
         : '识破实体！施加失焦易伤（下次受伤 +1）',
       triggerJuice: true,
     };
@@ -2902,10 +3424,26 @@ export class TacticalEngine {
 
     const target = getUnitAt(this.state, targetX, targetY)!;
 
-    const directBase = pr.symbiosisReduced ? 0 : 1;
+    const rawDirectBase = pr.symbiosisReduced ? 0 : 1;
+    const directBase = pr.shieldReduced ? Math.max(0, rawDirectBase - 1) : rawDirectBase;
     const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
     const knuckleBonus = pr.collided && hasKnuckle ? 1 : 0;
+
+    let shieldBroken = false;
+    let shieldBrokenPos: GridPos | undefined;
+    let bossPhaseChangedTo: 2 | undefined;
+    let bossPhasePos: GridPos | undefined;
+
+    if (pr.collided && target.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, target)) {
+      target.mirrorShieldBrokenThisTurn = true;
+      shieldBroken = true;
+      shieldBrokenPos = { x: target.x, y: target.y };
+    }
     applyDamage(target, pr.collided ? directBase + 1 + knuckleBonus : directBase);
+    if (checkBossPhaseTransition(target)) {
+      bossPhaseChangedTo = 2;
+      bossPhasePos = { x: target.x, y: target.y };
+    }
 
     if (pr.knockbackSteps > 0) {
       let stepX = targetX;
@@ -2919,6 +3457,9 @@ export class TacticalEngine {
       target.y = pr.knockbackY;
       // Shift enemy's locked intent along displacement vector, preserving relative aim direction
       shiftEnemyIntent(this.state, target.id, target.x, target.y);
+      if (bossPhaseChangedTo === 2 && bossPhasePos && target.role === 'BOSS_MIRROR') {
+        bossPhasePos = { x: target.x, y: target.y };
+      }
     }
 
     let brokeAnchor = false;
@@ -2926,6 +3467,11 @@ export class TacticalEngine {
     if (pr.collided && pr.collidedUnitId) {
       const other = this.state.units.find((u) => u.id === pr.collidedUnitId);
       if (other) {
+        if (other.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, other)) {
+          other.mirrorShieldBrokenThisTurn = true;
+          shieldBroken = true;
+          shieldBrokenPos = { x: other.x, y: other.y };
+        }
         applyDamageWithRpg(this.state, other, 1 + knuckleBonus, this.rpgOptions);
         if (other.anchored) {
           other.anchored = false;
@@ -2937,6 +3483,10 @@ export class TacticalEngine {
             apGained = this.state.ap - prevAp;
           }
         }
+        if (checkBossPhaseTransition(other)) {
+          bossPhaseChangedTo = 2;
+          bossPhasePos = { x: other.x, y: other.y };
+        }
         if (
           pr.dominoUnitId &&
           pr.dominoToX !== undefined &&
@@ -2946,6 +3496,9 @@ export class TacticalEngine {
           other.x = pr.dominoToX;
           other.y = pr.dominoToY;
           shiftEnemyIntent(this.state, other.id, other.x, other.y);
+          if (bossPhaseChangedTo === 2 && other.role === 'BOSS_MIRROR') {
+            bossPhasePos = { x: other.x, y: other.y };
+          }
         }
       }
     }
@@ -2984,6 +3537,9 @@ export class TacticalEngine {
     evaluateStatus(this.state);
 
     const springSuffix = pr.springTriggered ? ' · 弹簧弹飞' : '';
+    const shieldNote = pr.shieldReduced ? '（双翼镜盾 -1）' : '';
+    const shieldBreakSuffix = shieldBroken ? ' · 镜盾碎裂！' : '';
+    const phaseSuffix = bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : '';
     if (pr.collided) {
       const knuckleSuffix = knuckleBonus > 0 ? ' · 铜指虎 +1' : '';
       const anchorSuffix = brokeAnchor
@@ -2999,11 +3555,15 @@ export class TacticalEngine {
         secondaryX: pr.knockbackX,
         secondaryY: pr.knockbackY,
         brokeAnchor,
+        shieldBroken: shieldBroken || undefined,
+        shieldBrokenPos,
+        bossPhaseChangedTo,
+        bossPhasePos,
         apGained,
         recoilTo,
         message: pr.willKillTarget
-          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${knuckleSuffix}${anchorSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`
-          : `触发互撞！造成 ${pr.totalDamage} 点伤害${knuckleSuffix}${anchorSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`,
+          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${knuckleSuffix}${shieldBreakSuffix}${anchorSuffix}${phaseSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`
+          : `触发互撞！造成 ${pr.totalDamage} 点伤害${knuckleSuffix}${shieldBreakSuffix}${anchorSuffix}${phaseSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`,
         triggerJuice: true,
       };
     }
@@ -3013,9 +3573,11 @@ export class TacticalEngine {
         kind: 'PUSH_HIT',
         x: targetX,
         y: targetY,
+        bossPhaseChangedTo,
+        bossPhasePos,
         apGained: 0,
         recoilTo,
-        message: `目标稳固，未位移 · 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${recoilSuffix}`,
+        message: `目标稳固，未位移 · 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${recoilSuffix}`,
         triggerJuice: true,
       };
     }
@@ -3029,11 +3591,13 @@ export class TacticalEngine {
         kind: 'PUSH_HIT',
         x: pr.knockbackX,
         y: pr.knockbackY,
+        bossPhaseChangedTo,
+        bossPhasePos,
         apGained: 0,
         recoilTo,
         message: stoppedBeforeSelf
-          ? `停在列车员前（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${springSuffix}`
-          : `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${springSuffix}${recoilSuffix}`,
+          ? `停在列车员前（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}`
+          : `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}`,
         triggerJuice: true,
       };
     }
@@ -3042,11 +3606,13 @@ export class TacticalEngine {
       kind: 'PUSH_HIT',
       x: pr.knockbackX,
       y: pr.knockbackY,
+      bossPhaseChangedTo,
+      bossPhasePos,
       apGained: 0,
       recoilTo,
       message: pr.willKillTarget
         ? `${verb}击破目标（${pr.totalDamage} 伤）${springSuffix}${recoilSuffix}`
-        : `${verb}造成 ${pr.totalDamage} 点伤害并${moveVerb} ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${springSuffix}${recoilSuffix}`,
+        : `${verb}造成 ${pr.totalDamage} 点伤害并${moveVerb} ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}`,
       triggerJuice: true,
     };
   }
@@ -3060,11 +3626,20 @@ export class TacticalEngine {
     const intentSnapshot = [...this.state.intents];
     const friendlyFireHits: GridPos[] = [];
     const turnSteps: EnemyTurnStep[] = [];
+    const spawnedRifts: GridPos[] = [];
+    let spawnSeq = 1;
     const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
 
-    // Pass 1: Resolve MELEE & SNIPER_RAY attacks (friendly fire enabled on ANY unit)
+    // Pass 1: Resolve MELEE, SNIPER_RAY, BOSS_CROSS_RAY & BOSS_SWAP_RAY attacks (friendly fire enabled on ANY unit)
     for (const intent of intentSnapshot) {
-      if (intent.kind !== 'MELEE' && intent.kind !== 'SNIPER_RAY') continue;
+      if (
+        intent.kind !== 'MELEE' &&
+        intent.kind !== 'SNIPER_RAY' &&
+        intent.kind !== 'BOSS_CROSS_RAY' &&
+        intent.kind !== 'BOSS_SWAP_RAY'
+      ) {
+        continue;
+      }
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
       if (!enemy) continue;
 
@@ -3099,13 +3674,209 @@ export class TacticalEngine {
       const toX = enemy.x;
       const toY = enemy.y;
 
-      if (intent.kind === 'MELEE') {
+      if (intent.kind === 'BOSS_CROSS_RAY') {
+        const rays = buildBossCrossRays(this.state, enemy);
+        const branchResults: BossCrossRayStepResult[] = [];
+        let totalDealt = 0;
+        let anyFf = false;
+        let bossPhaseChangedTo: 2 | undefined;
+
+        for (const branch of rays) {
+          let hitUnitId: string | undefined;
+          let hitX: number | undefined;
+          let hitY: number | undefined;
+          let damageDealt = 0;
+          let isFriendlyFire = false;
+          let targetKilled = false;
+
+          if (branch.hitUnitId) {
+            const victim = this.state.units.find((u) => u.hp > 0 && u.id === branch.hitUnitId);
+            if (victim) {
+              let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+              if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
+                dmg = Math.max(0, dmg - 1);
+              }
+              const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
+              if (checkBossPhaseTransition(victim)) bossPhaseChangedTo = 2;
+              hitUnitId = victim.id;
+              hitX = victim.x;
+              hitY = victim.y;
+              damageDealt = res.dealt;
+              totalDealt += res.dealt;
+              isFriendlyFire = victim.team === 'ENEMY';
+              targetKilled = victim.hp <= 0;
+              if (victim.team === 'ENEMY') {
+                anyFf = true;
+                friendlyFireHits.push({ x: victim.x, y: victim.y });
+              }
+            }
+          }
+
+          branchResults.push({
+            fromX: toX,
+            fromY: toY,
+            endX: branch.targetX,
+            endY: branch.targetY,
+            hitUnitId,
+            hitX,
+            hitY,
+            damageDealt,
+            isFriendlyFire,
+            targetKilled,
+          });
+        }
+
+        turnSteps.push({
+          enemyId: enemy.id,
+          kind: 'BOSS_CROSS_RAY',
+          fromX,
+          fromY,
+          toX,
+          toY,
+          targetX: toX,
+          targetY: toY,
+          damageDealt: totalDealt,
+          isFriendlyFire: anyFf,
+          crossRays: branchResults,
+          bossPhaseChangedTo,
+        });
+      } else if (intent.kind === 'BOSS_SWAP_RAY') {
+        let didSwap = false;
+        let swapTargetId: string | undefined;
+        let swapFromX: number | undefined;
+        let swapFromY: number | undefined;
+        let swapToX: number | undefined;
+        let swapToY: number | undefined;
+
+        if (intent.swapTargetId) {
+          const phantom = this.state.units.find(
+            (u) => u.hp > 0 && u.id === intent.swapTargetId,
+          );
+          if (phantom) {
+            swapFromX = enemy.x;
+            swapFromY = enemy.y;
+            swapToX = phantom.x;
+            swapToY = phantom.y;
+            enemy.x = swapToX;
+            enemy.y = swapToY;
+            phantom.x = swapFromX;
+            phantom.y = swapFromY;
+            didSwap = true;
+            swapTargetId = phantom.id;
+          }
+        }
+
+        const fireX = enemy.x;
+        const fireY = enemy.y;
+        const ray = traceBossMirrorRay(
+          this.state,
+          fireX,
+          fireY,
+          intent.rayDx ?? 0,
+          intent.rayDy ?? 0,
+          enemy.id,
+        );
+
+        let hitUnitId: string | undefined;
+        let hitX: number | undefined;
+        let hitY: number | undefined;
+        let damageDealt = 0;
+        let isFriendlyFire = false;
+        let targetKilled = false;
+        let bossPhaseChangedTo: 2 | undefined;
+
+        if (ray.hitUnitId) {
+          const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
+          if (victim) {
+            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
+              dmg = Math.max(0, dmg - 1);
+            }
+            const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
+            if (checkBossPhaseTransition(victim)) bossPhaseChangedTo = 2;
+            hitUnitId = victim.id;
+            hitX = victim.x;
+            hitY = victim.y;
+            damageDealt = res.dealt;
+            isFriendlyFire = victim.team === 'ENEMY';
+            targetKilled = victim.hp <= 0;
+            if (victim.team === 'ENEMY') {
+              friendlyFireHits.push({ x: victim.x, y: victim.y });
+            }
+          }
+        }
+
+        // Clean up defeated units before checking minion count for cancelled-swap summon
+        this.state.units = this.state.units.filter((u) => u.hp > 0);
+
+        let spawnedKind: 'REAL_ENEMY' | undefined;
+        let spawnedX: number | undefined;
+        let spawnedY: number | undefined;
+        if (!didSwap && intent.swapPlanned) {
+          const livingRealMinions = this.state.units.filter(
+            (u) => u.team === 'ENEMY' && !u.isPhantom && u.role !== 'BOSS_MIRROR',
+          ).length;
+          if (livingRealMinions < 2) {
+            const spot = findNearestEmptyTile(this.state, fireX, fireY, false);
+            if (spot) {
+              this.state.units.push({
+                id: `enemy-real-boss-${this.state.turn}-${spawnSeq++}`,
+                name: '徘徊空风衣',
+                team: 'ENEMY',
+                role: 'REAL_ENEMY',
+                x: spot.x,
+                y: spot.y,
+                hp: 2,
+                maxHp: 2,
+                isPhantom: false,
+                hasMoved: false,
+                hasActed: false,
+              });
+              spawnedKind = 'REAL_ENEMY';
+              spawnedX = spot.x;
+              spawnedY = spot.y;
+            }
+          }
+        }
+
+        turnSteps.push({
+          enemyId: enemy.id,
+          kind: 'BOSS_SWAP_RAY',
+          fromX,
+          fromY,
+          toX: fireX,
+          toY: fireY,
+          targetX: ray.targetX,
+          targetY: ray.targetY,
+          rayEndX: ray.targetX,
+          rayEndY: ray.targetY,
+          hitUnitId,
+          hitX,
+          hitY,
+          damageDealt,
+          isFriendlyFire,
+          targetKilled,
+          swapTargetId,
+          swapFromX,
+          swapFromY,
+          swapToX,
+          swapToY,
+          spawnedKind,
+          spawnedX,
+          spawnedY,
+          bossPhaseChangedTo,
+        });
+      } else if (intent.kind === 'MELEE') {
         if (manhattan(toX, toY, intent.targetX, intent.targetY) === 1) {
           const victim = getUnitAt(this.state, intent.targetX, intent.targetY);
           if (victim) {
-            const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
+              dmg = Math.max(0, dmg - 1);
+            }
             const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
-            if (victim.team === 'ENEMY') {
+            const bossPhaseChangedTo = checkBossPhaseTransition(victim) ? 2 : undefined;
+            if (victim.team === 'ENEMY' && res.dealt > 0) {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
             if (res.dealt > 0 || res.whistleBlocked) {
@@ -3124,6 +3895,7 @@ export class TacticalEngine {
                 damageDealt: res.dealt,
                 isFriendlyFire: victim.team === 'ENEMY',
                 targetKilled: victim.hp <= 0,
+                bossPhaseChangedTo,
               });
             }
           }
@@ -3143,19 +3915,24 @@ export class TacticalEngine {
         let damageDealt = 0;
         let isFriendlyFire = false;
         let targetKilled = false;
+        let bossPhaseChangedTo: 2 | undefined;
 
         if (ray.hitUnitId) {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
-            const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
+              dmg = Math.max(0, dmg - 1);
+            }
             const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
+            if (checkBossPhaseTransition(victim)) bossPhaseChangedTo = 2;
             hitUnitId = victim.id;
             hitX = victim.x;
             hitY = victim.y;
             damageDealt = res.dealt;
             isFriendlyFire = victim.team === 'ENEMY';
             targetKilled = victim.hp <= 0;
-            if (victim.team === 'ENEMY') {
+            if (victim.team === 'ENEMY' && res.dealt > 0) {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
           }
@@ -3178,6 +3955,7 @@ export class TacticalEngine {
           damageDealt,
           isFriendlyFire,
           targetKilled,
+          bossPhaseChangedTo,
         });
       }
 
@@ -3186,8 +3964,6 @@ export class TacticalEngine {
     }
 
     // Pass 2: Resolve Weaver spawns (FAKE_RIFT or PHANTOM_ENEMY)
-    let spawnSeq = 1;
-    const spawnedRifts: GridPos[] = [];
     for (const intent of intentSnapshot) {
       if (intent.kind !== 'WEAVER_RIFT' && intent.kind !== 'WEAVER_PHANTOM') continue;
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
@@ -3337,6 +4113,76 @@ export class TacticalEngine {
       }
     }
 
+    // Pass 4: Boss Phase 1 replenishes 1 FAKE_RIFT or PHANTOM_ENEMY when 0 illusions remain
+    const phase1Boss = this.state.units.find(
+      (u) => u.hp > 0 && u.role === 'BOSS_MIRROR' && (u.bossPhase ?? 1) === 1,
+    );
+    if (phase1Boss && countFakeRifts(this.state) + countPhantoms(this.state) === 0) {
+      const preferRift = this.state.turn % 2 === 1;
+      const riftSpot = findNearestEmptyTile(this.state, phase1Boss.x, phase1Boss.y, true);
+      const phantomSpot = findNearestEmptyTile(this.state, phase1Boss.x, phase1Boss.y, false);
+      if (preferRift && riftSpot) {
+        this.state.grid[riftSpot.y][riftSpot.x] = 'FAKE_RIFT';
+        spawnedRifts.push({ x: riftSpot.x, y: riftSpot.y });
+        turnSteps.push({
+          enemyId: phase1Boss.id,
+          kind: 'WEAVER_RIFT',
+          fromX: phase1Boss.x,
+          fromY: phase1Boss.y,
+          toX: phase1Boss.x,
+          toY: phase1Boss.y,
+          targetX: riftSpot.x,
+          targetY: riftSpot.y,
+          damageDealt: 0,
+          isFriendlyFire: false,
+          spawnedKind: 'FAKE_RIFT',
+        });
+      } else if (phantomSpot) {
+        this.state.units.push({
+          id: `enemy-phantom-b${this.state.turn}-${spawnSeq++}`,
+          name: '徘徊空风衣',
+          team: 'ENEMY',
+          role: 'PHANTOM_ENEMY',
+          x: phantomSpot.x,
+          y: phantomSpot.y,
+          hp: 2,
+          maxHp: 2,
+          isPhantom: true,
+          hasMoved: false,
+          hasActed: false,
+        });
+        turnSteps.push({
+          enemyId: phase1Boss.id,
+          kind: 'WEAVER_PHANTOM',
+          fromX: phase1Boss.x,
+          fromY: phase1Boss.y,
+          toX: phase1Boss.x,
+          toY: phase1Boss.y,
+          targetX: phantomSpot.x,
+          targetY: phantomSpot.y,
+          damageDealt: 0,
+          isFriendlyFire: false,
+          spawnedKind: 'PHANTOM_ENEMY',
+        });
+      } else if (riftSpot) {
+        this.state.grid[riftSpot.y][riftSpot.x] = 'FAKE_RIFT';
+        spawnedRifts.push({ x: riftSpot.x, y: riftSpot.y });
+        turnSteps.push({
+          enemyId: phase1Boss.id,
+          kind: 'WEAVER_RIFT',
+          fromX: phase1Boss.x,
+          fromY: phase1Boss.y,
+          toX: phase1Boss.x,
+          toY: phase1Boss.y,
+          targetX: riftSpot.x,
+          targetY: riftSpot.y,
+          damageDealt: 0,
+          isFriendlyFire: false,
+          spawnedKind: 'FAKE_RIFT',
+        });
+      }
+    }
+
     evaluateStatus(this.state);
 
     if (this.state.status === 'PLAYING') {
@@ -3346,6 +4192,13 @@ export class TacticalEngine {
         .filter((s) => s.turnsLeft > 0);
       this.state.consumableUsedThisTurn = false;
       this.state.insightApRefundedThisTurn = 0;
+
+      // Reset Phase 1 Boss per-turn collision shield break
+      for (const unit of this.state.units) {
+        if (unit.role === 'BOSS_MIRROR') {
+          unit.mirrorShieldBrokenThisTurn = false;
+        }
+      }
 
       // EDGE_UNFOCUS: outer-ring random empty STONE degrades into FAKE_RIFT
       if (this.hasDepth('EDGE_UNFOCUS')) {

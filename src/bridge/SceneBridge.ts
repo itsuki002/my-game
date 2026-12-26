@@ -18,7 +18,7 @@ import {
   RoguelikeRun,
   type RoguelikeRunSnapshot,
 } from '../logic/RoguelikeRun';
-import { TacticalEngine } from '../logic/TacticalEngine';
+import { TacticalEngine, isBossMirrorShieldActive } from '../logic/TacticalEngine';
 import type {
   ActionFeedbackEvent,
   ActionPreview,
@@ -43,6 +43,7 @@ import type {
 import type { EnemyInspectData, EnemyTraitInfo } from '../ui/EnemyInspector';
 import type {
   ApGainVisualEvent,
+  BossBarState,
   HUDUnitItem,
   TacticalHUDState,
   WorldFloatEvent,
@@ -357,6 +358,25 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     if (!unit) return null;
 
     const traits: EnemyTraitInfo[] = [];
+    if (unit.role === 'BOSS_MIRROR') {
+      const phase = unit.bossPhase ?? 1;
+      if (phase === 1) {
+        const shieldUp = isBossMirrorShieldActive(state, unit);
+        traits.push({
+          label: shieldUp ? '双翼镜盾 · 激活' : '双翼镜盾 · 已碎',
+          tone: 'shield',
+          desc: shieldUp
+            ? '场上尚有裂隙/幻像时，非互撞直接伤害 -1；拆穿全部幻觉或互撞可震碎镜盾。'
+            : '本回合镜盾已碎裂，可造成全额直接伤害。',
+        });
+      } else {
+        traits.push({
+          label: '裂镜失稳',
+          tone: 'boss',
+          desc: '已失去稳固与镜盾，可被直接推撞或牵引，HP ≤ 3 后转入二阶段。',
+        });
+      }
+    }
     if (unit.anchored) {
       traits.push({
         label: '稳固',
@@ -384,7 +404,17 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     let intentTone: EnemyInspectData['intentTone'] = 'idle';
 
     if (intent) {
-      if (intent.kind === 'SNIPER_RAY') {
+      if (intent.kind === 'BOSS_CROSS_RAY') {
+        intentTitle = '十字镜光';
+        intentSummary = `十字折射光束（遇掩体/烟雾/首单位停止）· 伤害 ${intent.damage} · 命中每向首个单位`;
+        intentTone = 'boss';
+      } else if (intent.kind === 'BOSS_SWAP_RAY') {
+        intentTitle = intent.swapTargetId ? '镜影换位' : '残镜光束';
+        intentSummary = intent.swapTargetId
+          ? `与幻像换位并折射单轴光束（伤害 ${intent.damage}）· 拆穿幻像可阻断换位`
+          : `原地折射单轴光束（遇掩体/烟雾/首单位停止）· 伤害 ${intent.damage}`;
+        intentTone = 'boss';
+      } else if (intent.kind === 'SNIPER_RAY') {
         intentTitle = '失焦光柱';
         intentSummary = `直线失焦光柱（无视掩体）· 伤害 ${intent.damage} · 命中路径首个单位`;
         intentTone = 'sniper';
@@ -818,6 +848,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         movesLeft: mLeft,
         skillUsesLeft: sLeft,
         incomingDamage: u.team === 'ALLY' ? (incomingDmg[u.id] ?? 0) : 0,
+        bossPhase: u.role === 'BOSS_MIRROR' ? (u.bossPhase ?? 1) : undefined,
+        mirrorShieldActive:
+          u.role === 'BOSS_MIRROR' ? isBossMirrorShieldActive(state, u) : false,
       };
     });
 
@@ -826,6 +859,69 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       const enemy = state.units.find((u) => u.id === it.enemyId);
       if (!enemy) continue;
       let hitsEnemy = false;
+      if (it.kind === 'BOSS_CROSS_RAY') {
+        const branches = (it.crossRays ?? []).map((b) => {
+          const hitU = b.hitUnitId
+            ? state.units.find((u) => u.id === b.hitUnitId)
+            : undefined;
+          const bHitsEnemy = Boolean(hitU && hitU.team === 'ENEMY' && hitU.id !== enemy.id);
+          return {
+            fromCol: enemy.x,
+            fromRow: enemy.y,
+            rayPath: b.rayPath.map((p) => ({ col: p.x, row: p.y })),
+            targetCol: b.targetX,
+            targetRow: b.targetY,
+            hitsEnemy: bHitsEnemy,
+            hasHitTarget: Boolean(b.hitUnitId),
+          };
+        });
+        hitsEnemy = branches.some((b) => b.hitsEnemy);
+        intentDescs.push({
+          enemyId: it.enemyId,
+          kind: it.kind,
+          fromCol: enemy.x,
+          fromRow: enemy.y,
+          movePath: [],
+          targetCol: enemy.x,
+          targetRow: enemy.y,
+          crossRays: branches,
+          hitsEnemy,
+          hasHitTarget: branches.some((b) => b.hasHitTarget),
+        });
+        continue;
+      }
+      if (it.kind === 'BOSS_SWAP_RAY') {
+        const swapTarget = it.swapTargetId
+          ? state.units.find((u) => u.hp > 0 && u.id === it.swapTargetId)
+          : undefined;
+        const hitU = it.hitUnitId
+          ? state.units.find((u) => u.id === it.hitUnitId)
+          : undefined;
+        hitsEnemy = Boolean(hitU && hitU.team === 'ENEMY' && hitU.id !== enemy.id);
+        intentDescs.push({
+          enemyId: it.enemyId,
+          kind: it.kind,
+          fromCol: enemy.x,
+          fromRow: enemy.y,
+          fireFromCol: it.attackFromX,
+          fireFromRow: it.attackFromY,
+          movePath: [],
+          targetCol: it.targetX,
+          targetRow: it.targetY,
+          rayPath: it.rayPath?.map((p) => ({ col: p.x, row: p.y })),
+          swapLink: swapTarget
+            ? {
+                fromCol: enemy.x,
+                fromRow: enemy.y,
+                toCol: swapTarget.x,
+                toRow: swapTarget.y,
+              }
+            : undefined,
+          hitsEnemy,
+          hasHitTarget: Boolean(it.hitUnitId),
+        });
+        continue;
+      }
       if (it.kind === 'SNIPER_RAY' && it.hitUnitId) {
         const hitU = state.units.find((u) => u.id === it.hitUnitId);
         hitsEnemy = Boolean(hitU && hitU.team === 'ENEMY' && hitU.id !== enemy.id);
@@ -946,6 +1042,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       ? availableSkills.filter((sk) => canUnitUseSkill(selectedUnitId!, sk))
       : [];
 
+    const bossUnit = state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
+    const bossBar: BossBarState | null = bossUnit
+      ? {
+          name: bossUnit.name,
+          hp: bossUnit.hp,
+          maxHp: bossUnit.maxHp,
+          phase: bossUnit.bossPhase ?? 1,
+          shieldActive: isBossMirrorShieldActive(state, bossUnit),
+          shieldBrokenThisTurn: Boolean(bossUnit.mirrorShieldBrokenThisTurn),
+          anchored: Boolean(bossUnit.anchored),
+        }
+      : null;
+
     const hudState: TacticalHUDState = {
       turn: state.turn,
       ap: state.ap,
@@ -969,6 +1078,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       consumableUsedThisTurn: appMode === 'RPG' ? state.consumableUsedThisTurn : false,
       activeConsumableId: appMode === 'RPG' ? activeConsumableId : null,
       victoryGoldGained: appMode === 'RPG' ? victoryGoldGained : 0,
+      bossBar,
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
@@ -1048,6 +1158,18 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       for (const rc of evt.spawnedRifts) {
         tacticalUnits.spawnBurst(rc.x, rc.y, 'RIFT_SHATTER');
       }
+    }
+
+    if (evt.shieldBroken && evt.shieldBrokenPos) {
+      tacticalUnits.spawnBurst(evt.shieldBrokenPos.x, evt.shieldBrokenPos.y, 'MIRROR_SHATTER');
+      emitWorldFloat('镜盾碎裂!', evt.shieldBrokenPos.x, evt.shieldBrokenPos.y, 'shield', -18);
+      ctx.triggerJuice(0.08, 0.14);
+    }
+
+    if (evt.bossPhaseChangedTo === 2 && evt.bossPhasePos) {
+      tacticalUnits.spawnBurst(evt.bossPhasePos.x, evt.bossPhasePos.y, 'BOSS_PHASE');
+      emitWorldFloat('阶段二 · 裂镜重映!', evt.bossPhasePos.x, evt.bossPhasePos.y, 'boss', -36);
+      ctx.triggerJuice(0.11, 0.18);
     }
 
     // Commit RPG victory reward BEFORE syncTacticalVisuals so modal displays +25 G immediately
@@ -2364,7 +2486,77 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
             ctx.tacticalUnits.moveStandeeTo(step.enemyId, step.toX, step.toY);
           }
 
-          if (step.kind === 'SNIPER_RAY') {
+          if (step.kind === 'BOSS_CROSS_RAY') {
+            for (const branch of step.crossRays ?? []) {
+              if (branch.endX !== branch.fromX || branch.endY !== branch.fromY) {
+                ctx.tacticalUnits.playSniperFlash(
+                  branch.fromX,
+                  branch.fromY,
+                  branch.endX,
+                  branch.endY,
+                  branch.isFriendlyFire,
+                  branch.isFriendlyFire ? undefined : '#e08aff',
+                );
+              }
+              if (branch.damageDealt > 0 && branch.hitX !== undefined && branch.hitY !== undefined) {
+                ctx.tacticalUnits.spawnBurst(branch.hitX, branch.hitY, 'BOSS_PHASE');
+                emitWorldFloat(`-${branch.damageDealt} HP`, branch.hitX, branch.hitY, 'damage');
+                if (branch.isFriendlyFire) {
+                  emitWorldFloat('友军误伤!', branch.hitX, branch.hitY, 'friendly', -24);
+                }
+              }
+            }
+            ctx.triggerJuice(0.08, 0.14);
+            if (step.bossPhaseChangedTo === 2) {
+              ctx.tacticalUnits.spawnBurst(step.toX, step.toY, 'BOSS_PHASE');
+              emitWorldFloat('阶段二 · 裂镜重映!', step.toX, step.toY, 'boss', -38);
+            }
+          } else if (step.kind === 'BOSS_SWAP_RAY') {
+            if (
+              step.swapTargetId &&
+              step.swapFromX !== undefined &&
+              step.swapFromY !== undefined &&
+              step.swapToX !== undefined &&
+              step.swapToY !== undefined
+            ) {
+              ctx.tacticalUnits.playBossSwapFlash(
+                step.swapFromX,
+                step.swapFromY,
+                step.swapToX,
+                step.swapToY,
+              );
+              ctx.tacticalUnits.spawnBurst(step.swapFromX, step.swapFromY, 'BOSS_SWAP');
+              ctx.tacticalUnits.spawnBurst(step.swapToX, step.swapToY, 'BOSS_SWAP');
+              ctx.tacticalUnits.moveStandeeTo(step.enemyId, step.swapToX, step.swapToY);
+              ctx.tacticalUnits.moveStandeeTo(step.swapTargetId, step.swapFromX, step.swapFromY);
+              emitWorldFloat('镜影换位!', step.swapToX, step.swapToY, 'boss', -24);
+            }
+            ctx.tacticalUnits.playSniperFlash(
+              step.toX,
+              step.toY,
+              step.rayEndX ?? step.targetX,
+              step.rayEndY ?? step.targetY,
+              step.isFriendlyFire,
+              step.isFriendlyFire ? undefined : '#e08aff',
+            );
+            if (step.damageDealt > 0 && step.hitX !== undefined && step.hitY !== undefined) {
+              ctx.tacticalUnits.spawnBurst(step.hitX, step.hitY, 'BOSS_PHASE');
+              ctx.triggerJuice(0.07, 0.12);
+              emitWorldFloat(`-${step.damageDealt} HP`, step.hitX, step.hitY, 'damage');
+              if (step.isFriendlyFire) {
+                emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
+              }
+            }
+            if (
+              step.spawnedKind === 'REAL_ENEMY' &&
+              step.spawnedX !== undefined &&
+              step.spawnedY !== undefined
+            ) {
+              ctx.tacticalUnits.playWeaverCast(step.enemyId, step.spawnedX, step.spawnedY, false);
+              ctx.tacticalUnits.spawnBurst(step.spawnedX, step.spawnedY, 'PHANTOM_DISSOLVE');
+              emitWorldFloat('映出空风衣', step.spawnedX, step.spawnedY, 'weaver');
+            }
+          } else if (step.kind === 'SNIPER_RAY') {
             ctx.tacticalUnits.playSniperFlash(
               step.toX,
               step.toY,
@@ -2380,6 +2572,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
                 emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
               }
             }
+            if (step.bossPhaseChangedTo === 2 && step.hitX !== undefined && step.hitY !== undefined) {
+              ctx.tacticalUnits.spawnBurst(step.hitX, step.hitY, 'BOSS_PHASE');
+              emitWorldFloat('阶段二 · 裂镜重映!', step.hitX, step.hitY, 'boss', -38);
+            }
           } else if (step.kind === 'MELEE') {
             ctx.tacticalUnits.playMeleeLunge(step.enemyId, step.targetX, step.targetY);
             if (step.damageDealt > 0 && step.hitX !== undefined && step.hitY !== undefined) {
@@ -2389,6 +2585,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               if (step.isFriendlyFire) {
                 emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
               }
+            }
+            if (step.bossPhaseChangedTo === 2 && step.hitX !== undefined && step.hitY !== undefined) {
+              ctx.tacticalUnits.spawnBurst(step.hitX, step.hitY, 'BOSS_PHASE');
+              emitWorldFloat('阶段二 · 裂镜重映!', step.hitX, step.hitY, 'boss', -38);
             }
           } else if (step.kind === 'REPOSITION') {
             emitWorldFloat('调整机位', step.toX, step.toY, 'weaver');
