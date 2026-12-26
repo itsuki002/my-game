@@ -20,7 +20,14 @@ import type {
   TileOverlayDesc,
   UnitVisualDesc,
 } from '../render/TacticalUnitsView';
-import type { ApGainVisualEvent, HUDUnitItem, TacticalHUDState } from '../ui/TacticalHUD';
+import type { EnemyInspectData, EnemyTraitInfo } from '../ui/EnemyInspector';
+import type {
+  ApGainVisualEvent,
+  HUDUnitItem,
+  TacticalHUDState,
+  WorldFloatEvent,
+  WorldFloatTone,
+} from '../ui/TacticalHUD';
 
 export type SceneMode = 'EXPLORE' | 'TACTICAL';
 export type AppMode = 'RPG' | 'ROGUELIKE';
@@ -53,6 +60,7 @@ export interface SceneBridgeHandle {
   undo: () => void;
   reset: () => void;
   endTurn: () => void;
+  clearEnemyInspect: () => void;
   onModeChange: (listener: (mode: SceneMode) => void) => () => void;
   onBiomeChange: (listener: (biomeId: BiomeId) => void) => () => void;
   onPortalPromptChange: (listener: (label: string | null) => void) => () => void;
@@ -60,6 +68,8 @@ export interface SceneBridgeHandle {
   onHudChange: (listener: (state: TacticalHUDState) => void) => () => void;
   onToast: (listener: (message: string) => void) => () => void;
   onApGain: (listener: (info: ApGainVisualEvent) => void) => () => void;
+  onWorldFloat: (listener: (ev: WorldFloatEvent) => void) => () => void;
+  onEnemyInspect: (listener: (data: EnemyInspectData | null) => void) => () => void;
   onRoguelikeChange: (listener: (snapshot: RoguelikeRunSnapshot) => void) => () => void;
   dispose: () => void;
 }
@@ -178,11 +188,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   let mode: SceneMode = 'EXPLORE';
   let isSwitchingBiome = false;
   let switchTimer: number | null = null;
+  let isPlayingEnemyTurn = false;
+  const playbackTimers: number[] = [];
   let selectedUnitId: string | null = 'ally-observer';
   let selectedSkill: SkillType = 'INSIGHT';
   let pendingTarget: GridCell | null = null;
   let hoveredCell: GridCell | null = null;
   let hoveredSince = 0;
+  let inspectedEnemyId: string | null = null;
+  let inspectPinned = false;
+  let lastHudState: TacticalHUDState | null = null;
   let showGuide = true;
   let forcedPrompt: ExplorePrompt | null = null;
   let activePrompt: ExplorePrompt | null = null;
@@ -195,6 +210,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const hudListeners = new Set<(state: TacticalHUDState) => void>();
   const toastListeners = new Set<(message: string) => void>();
   const apGainListeners = new Set<(info: ApGainVisualEvent) => void>();
+  const worldFloatListeners = new Set<(ev: WorldFloatEvent) => void>();
+  const inspectListeners = new Set<(data: EnemyInspectData | null) => void>();
   const roguelikeListeners = new Set<(snapshot: RoguelikeRunSnapshot) => void>();
   const projVec = new THREE.Vector3();
 
@@ -210,25 +227,143 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
   };
 
+  const clearPlaybackTimers = () => {
+    while (playbackTimers.length > 0) {
+      const id = playbackTimers.pop();
+      if (id !== undefined) window.clearTimeout(id);
+    }
+    isPlayingEnemyTurn = false;
+  };
+
   const emitToast = (message: string) => {
     for (const cb of toastListeners) cb(message);
   };
 
+  const projectCellToScreen = (
+    col: number,
+    row: number,
+    yOffset = 0.9,
+  ): { x: number; y: number } | null => {
+    const world = ctx.tacticalGrid.cellToWorld(col, row);
+    projVec.set(world.x, world.y + yOffset, world.z).project(camera);
+    if (projVec.z < -1 || projVec.z > 1) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (projVec.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-projVec.y * 0.5 + 0.5) * rect.height,
+    };
+  };
+
   const emitApGain = (amount: number, col?: number, row?: number) => {
     if (amount <= 0) return;
-    let screenX: number | undefined;
-    let screenY: number | undefined;
-    if (col !== undefined && row !== undefined) {
-      const world = ctx.tacticalGrid.cellToWorld(col, row);
-      projVec.set(world.x, world.y + 0.9, world.z).project(camera);
-      if (projVec.z >= -1 && projVec.z <= 1) {
-        const rect = renderer.domElement.getBoundingClientRect();
-        screenX = rect.left + (projVec.x * 0.5 + 0.5) * rect.width;
-        screenY = rect.top + (-projVec.y * 0.5 + 0.5) * rect.height;
+    const screen =
+      col !== undefined && row !== undefined ? projectCellToScreen(col, row, 0.9) : null;
+    const info: ApGainVisualEvent = {
+      amount,
+      screenX: screen?.x,
+      screenY: screen?.y,
+    };
+    for (const cb of apGainListeners) cb(info);
+  };
+
+  const emitWorldFloat = (
+    text: string,
+    col: number,
+    row: number,
+    tone: WorldFloatTone,
+    yPixelOffset = 0,
+  ) => {
+    const screen = projectCellToScreen(col, row, 0.98);
+    if (!screen) return;
+    const ev: WorldFloatEvent = {
+      text,
+      screenX: screen.x,
+      screenY: screen.y + yPixelOffset,
+      tone,
+    };
+    for (const cb of worldFloatListeners) cb(ev);
+  };
+
+  const buildEnemyInspectData = (unitId: string): EnemyInspectData | null => {
+    const state = getEngine().getState();
+    const unit = state.units.find((u) => u.id === unitId && u.team === 'ENEMY');
+    if (!unit) return null;
+
+    const traits: EnemyTraitInfo[] = [];
+    if (unit.anchored) {
+      traits.push({
+        label: '稳固',
+        tone: 'anchor',
+        desc: '免疫直接推撞击退，需用「识破」或单位互撞破除。',
+      });
+    }
+    if (unit.unfocused) {
+      traits.push({
+        label: '失焦易伤',
+        tone: 'unfocus',
+        desc: '下次受到任意伤害额外 +1。',
+      });
+    }
+
+    const intent = state.intents.find((it) => it.enemyId === unit.id);
+    // Keep PHANTOM_ENEMY strictly disguised as REAL_ENEMY (never spoil真伪)
+    let displayName = unit.name;
+    if (unit.role === 'PHANTOM_ENEMY' || unit.role === 'REAL_ENEMY') {
+      displayName = '执念体';
+    }
+
+    let intentTitle = '待机观察';
+    let intentSummary = '本回合无直接攻击动作';
+    let intentTone: EnemyInspectData['intentTone'] = 'idle';
+
+    if (intent) {
+      if (intent.kind === 'SNIPER_RAY') {
+        intentTitle = '直线狙击';
+        intentSummary = `直线贯穿射击（无视掩体）· 伤害 ${intent.damage} · 命中路径首个单位`;
+        intentTone = 'sniper';
+      } else if (intent.kind === 'WEAVER_RIFT' || intent.kind === 'WEAVER_PHANTOM') {
+        intentTitle = intent.kind === 'WEAVER_RIFT' ? '编织裂隙' : '编织幻影';
+        intentSummary = '在预告空地生成拟态裂隙 / 召唤幻影';
+        intentTone = 'weaver';
+      } else if (unit.role === 'ANCHOR_ENEMY') {
+        intentTitle = '重击推进';
+        intentSummary = `移动 1 格并近战重击 · 伤害 ${intent.damage}`;
+        intentTone = 'attack';
+      } else {
+        intentTitle = '近战突袭';
+        intentSummary = `移动至多 2 格并近战攻击 · 伤害 ${intent.damage}`;
+        intentTone = 'attack';
       }
     }
-    const info: ApGainVisualEvent = { amount, screenX, screenY };
-    for (const cb of apGainListeners) cb(info);
+
+    return {
+      unitId: unit.id,
+      name: displayName,
+      hp: unit.hp,
+      maxHp: unit.maxHp,
+      traits,
+      intentTitle,
+      intentSummary,
+      intentTone,
+    };
+  };
+
+  const setInspectedEnemy = (enemyId: string | null, pinned = false) => {
+    if (!enemyId) {
+      if (inspectedEnemyId === null && !inspectPinned) return;
+      inspectedEnemyId = null;
+      inspectPinned = false;
+      for (const cb of inspectListeners) cb(null);
+      return;
+    }
+    const data = buildEnemyInspectData(enemyId);
+    if (!data) {
+      setInspectedEnemy(null);
+      return;
+    }
+    inspectedEnemyId = enemyId;
+    inspectPinned = pinned;
+    for (const cb of inspectListeners) cb(data);
   };
 
   const setExplorePrompt = (prompt: ExplorePrompt | null) => {
@@ -529,6 +664,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       character.setDimmed(false);
     }
 
+    const incomingDmg = state.status === 'PLAYING' ? engine.getIncomingDamageMap() : {};
     const unitDescs: UnitVisualDesc[] = state.units.map((u) => ({
       id: u.id,
       team: u.team,
@@ -543,6 +679,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       unfocused: Boolean(u.unfocused),
       dimmed: u.team === 'ALLY' && u.hasMoved && u.hasActed,
       selected: u.id === selectedUnitId && state.status === 'PLAYING',
+      hasMoved: u.hasMoved,
+      hasActed: u.hasActed,
+      incomingDamage: u.team === 'ALLY' ? (incomingDmg[u.id] ?? 0) : 0,
     }));
 
     const intentDescs: IntentVisualDesc[] = [];
@@ -569,6 +708,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         targetRow: it.targetY,
         rayPath: it.rayPath?.map((p) => ({ col: p.x, row: p.y })),
         hitsEnemy,
+        hasHitTarget: Boolean(it.hitUnitId),
       });
     }
 
@@ -610,6 +750,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     tacticalGrid.setActionPreview(buildPreviewVisual(previewObj));
     tacticalGrid.setHighlightedCell(pendingTarget);
 
+    if (inspectedEnemyId) {
+      const refreshed = buildEnemyInspectData(inspectedEnemyId);
+      if (refreshed && state.status === 'PLAYING' && mode === 'TACTICAL') {
+        for (const cb of inspectListeners) cb(refreshed);
+      } else {
+        setInspectedEnemy(null);
+      }
+    }
+
     const allies: HUDUnitItem[] = state.units
       .filter((u): u is typeof u & { role: 'OBSERVER' | 'PUSHER' } => u.team === 'ALLY')
       .map((u) => ({
@@ -640,6 +789,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       canUndo: engine.canUndo(),
       undoCount: engine.getUndoCount(),
       previewText: previewObj ? `${previewObj.label} · 再次轻点确认` : null,
+      previewTone: previewObj?.previewTone ?? 'neutral',
+      inputLocked: isPlayingEnemyTurn,
       showGuide,
       hideGuide: appMode === 'ROGUELIKE',
       suppressVictoryModal: appMode === 'ROGUELIKE',
@@ -650,11 +801,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
             ? '返回站台漫步'
             : '返回书库漫步',
     };
+    lastHudState = hudState;
 
     for (const cb of hudListeners) cb(hudState);
   };
 
-  const handleFeedback = (evt: ActionFeedbackEvent, snapObserver = false) => {
+  const handleFeedback = (
+    evt: ActionFeedbackEvent,
+    snapObserver = false,
+    skipEndTurnBursts = false,
+  ) => {
     const { tacticalUnits } = ctx;
     if (evt.kind !== 'INVALID' && evt.kind !== 'UNDO' && evt.kind !== 'RESET') {
       showGuide = false;
@@ -689,14 +845,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     } else if (evt.kind === 'PUSH_HIT' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
       ctx.triggerJuice(0.04, 0.08);
-    } else if (evt.kind === 'END_TURN' && evt.friendlyFireHits && evt.friendlyFireHits.length > 0) {
+    } else if (
+      !skipEndTurnBursts &&
+      evt.kind === 'END_TURN' &&
+      evt.friendlyFireHits &&
+      evt.friendlyFireHits.length > 0
+    ) {
       for (const hit of evt.friendlyFireHits) {
         tacticalUnits.spawnBurst(hit.x, hit.y, 'SNIPER_SHOT');
       }
       ctx.triggerJuice(0.07, 0.12);
     }
 
-    if (evt.spawnedRifts) {
+    if (!skipEndTurnBursts && evt.spawnedRifts) {
       for (const rc of evt.spawnedRifts) {
         tacticalUnits.spawnBurst(rc.x, rc.y, 'RIFT_SHATTER');
       }
@@ -829,6 +990,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     pendingTarget = null;
     hoveredCell = null;
+    setInspectedEnemy(null);
     forcedPrompt = null;
     setExplorePrompt(null);
 
@@ -846,6 +1008,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const applyMode = (nextMode: SceneMode) => {
+    if (isPlayingEnemyTurn) return;
     if (appMode === 'ROGUELIKE') {
       if (nextMode === 'EXPLORE') exitRoguelikeToRpg();
       return;
@@ -894,6 +1057,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     pendingTarget = null;
     hoveredCell = null;
+    setInspectedEnemy(null);
     forcedPrompt = null;
     setExplorePrompt(null);
 
@@ -922,6 +1086,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       return;
     }
     isSwitchingBiome = true;
+    clearPlaybackTimers();
+    setInspectedEnemy(null);
     pressedKeys.clear();
     character.stopMovement();
     forcedPrompt = null;
@@ -978,6 +1144,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     if (!node || isSwitchingBiome) return;
 
     clearRewardTimer();
+    clearPlaybackTimers();
+    setInspectedEnemy(null);
     isSwitchingBiome = true;
     pressedKeys.clear();
     character.stopMovement();
@@ -1094,6 +1262,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   function exitRoguelikeToRpg() {
     clearRewardTimer();
+    clearPlaybackTimers();
+    setInspectedEnemy(null);
     const phase = rogueRun.getSnapshot().phase;
     if (phase === 'PREP' && appMode === 'RPG') {
       rogueRun.exitToRpg();
@@ -1254,6 +1424,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     if (
       mode !== 'TACTICAL' ||
       isSwitchingBiome ||
+      isPlayingEnemyTurn ||
       (appMode === 'ROGUELIKE' && rogueRun.getSnapshot().phase !== 'BATTLE') ||
       e.pointerType !== 'mouse' ||
       e.buttons !== 0
@@ -1269,6 +1440,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       if (hoveredCell) {
         hoveredCell = null;
         pendingTarget = null;
+        if (!inspectPinned) setInspectedEnemy(null);
         syncTacticalVisuals(false);
       }
       return;
@@ -1282,6 +1454,13 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     hoveredCell = cell;
     hoveredSince = performance.now();
+
+    const hoveredEnemy = state.units.find(
+      (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
+    );
+    if (!inspectPinned) {
+      setInspectedEnemy(hoveredEnemy ? hoveredEnemy.id : null, false);
+    }
 
     if (selectedUnitId) {
       const preview = engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row);
@@ -1303,7 +1482,13 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const onPointerUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
     const modalBlocking = rogueRun.getSnapshot().phase !== 'INACTIVE' && rogueRun.getSnapshot().phase !== 'BATTLE';
-    if (primaryPointerId === e.pointerId && !wasMultiTouch && !isSwitchingBiome && !modalBlocking) {
+    if (
+      primaryPointerId === e.pointerId &&
+      !wasMultiTouch &&
+      !isSwitchingBiome &&
+      !isPlayingEnemyTurn &&
+      !modalBlocking
+    ) {
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist < TAP_THRESHOLD_PX) {
         if (mode === 'EXPLORE') {
@@ -1347,6 +1532,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
             const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
             if (!cell) return;
 
+            const clickedEnemy = state.units.find(
+              (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
+            );
             const isValidTarget =
               selectedUnitId !== null &&
               engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row) !== null;
@@ -1364,9 +1552,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
                 performance.now() - hoveredSince >= 120;
 
               if (sameAsPending || mouseSettledHover) {
+                setInspectedEnemy(null);
                 executeOnCell(cell.col, cell.row);
               } else {
                 pendingTarget = cell;
+                if (clickedEnemy) {
+                  setInspectedEnemy(clickedEnemy.id, true);
+                } else {
+                  setInspectedEnemy(null);
+                }
                 syncTacticalVisuals(false);
               }
             } else {
@@ -1376,9 +1570,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               if (clickedAlly) {
                 selectedUnitId = clickedAlly.id;
                 pendingTarget = null;
+                setInspectedEnemy(null);
+                syncTacticalVisuals(false);
+              } else if (clickedEnemy) {
+                pendingTarget = null;
+                setInspectedEnemy(clickedEnemy.id, true);
                 syncTacticalVisuals(false);
               } else {
                 pendingTarget = null;
+                setInspectedEnemy(null);
                 syncTacticalVisuals(false);
               }
             }
@@ -1644,6 +1844,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     getRoguelikeSnapshot: () => rogueRun.getSnapshot(),
     setMode: applyMode,
     toggleMode() {
+      if (isPlayingEnemyTurn) return;
       if (appMode === 'ROGUELIKE') {
         exitRoguelikeToRpg();
         return;
@@ -1671,28 +1872,125 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     restartRoguelikeRun,
     exitRoguelikeToRpg,
     selectUnit(unitId: string) {
+      if (isPlayingEnemyTurn) return;
       selectedUnitId = unitId;
       pendingTarget = null;
+      setInspectedEnemy(null);
       syncTacticalVisuals(false);
     },
     selectSkill(skill: SkillType) {
+      if (isPlayingEnemyTurn) return;
       selectedSkill = skill;
       pendingTarget = null;
+      setInspectedEnemy(null);
       syncTacticalVisuals(false);
     },
     undo() {
+      if (isPlayingEnemyTurn) return;
+      setInspectedEnemy(null);
       const evt = getEngine().undo();
       handleFeedback(evt, true);
     },
     reset() {
+      if (isPlayingEnemyTurn) return;
+      setInspectedEnemy(null);
       const evt = getEngine().reset();
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       handleFeedback(evt, true);
     },
     endTurn() {
+      if (isPlayingEnemyTurn) return;
+      setInspectedEnemy(null);
+      pendingTarget = null;
       const evt = getEngine().endTurn();
-      handleFeedback(evt, true);
+      const steps = evt.turnSteps;
+      if (evt.kind !== 'END_TURN' || !steps || steps.length === 0) {
+        handleFeedback(evt, true);
+        return;
+      }
+
+      isPlayingEnemyTurn = true;
+      ctx.tacticalGrid.clearValidTargets();
+      ctx.tacticalGrid.setActionPreview(null);
+      ctx.tacticalGrid.setHighlightedCell(null);
+      if (lastHudState) {
+        const lockedState: TacticalHUDState = {
+          ...lastHudState,
+          previewText: null,
+          previewTone: 'neutral',
+          inputLocked: true,
+        };
+        for (const cb of hudListeners) cb(lockedState);
+      }
+
+      const stepMs =
+        steps.length <= 3 ? 350 : Math.max(240, Math.floor(1050 / steps.length));
+
+      steps.forEach((step, idx) => {
+        const timerId = window.setTimeout(() => {
+          if (step.toX !== step.fromX || step.toY !== step.fromY) {
+            ctx.tacticalUnits.moveStandeeTo(step.enemyId, step.toX, step.toY);
+          }
+
+          if (step.kind === 'SNIPER_RAY') {
+            ctx.tacticalUnits.playSniperFlash(
+              step.toX,
+              step.toY,
+              step.rayEndX ?? step.targetX,
+              step.rayEndY ?? step.targetY,
+              step.isFriendlyFire,
+            );
+            if (step.damageDealt > 0 && step.hitX !== undefined && step.hitY !== undefined) {
+              ctx.tacticalUnits.spawnBurst(step.hitX, step.hitY, 'SNIPER_SHOT');
+              ctx.triggerJuice(0.06, 0.11);
+              emitWorldFloat(`-${step.damageDealt} HP`, step.hitX, step.hitY, 'damage');
+              if (step.isFriendlyFire) {
+                emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
+              }
+            }
+          } else if (step.kind === 'MELEE') {
+            ctx.tacticalUnits.playMeleeLunge(step.enemyId, step.targetX, step.targetY);
+            if (step.damageDealt > 0 && step.hitX !== undefined && step.hitY !== undefined) {
+              ctx.tacticalUnits.spawnBurst(step.hitX, step.hitY, 'PUSH_SPARK');
+              ctx.triggerJuice(0.05, 0.09);
+              emitWorldFloat(`-${step.damageDealt} HP`, step.hitX, step.hitY, 'damage');
+              if (step.isFriendlyFire) {
+                emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
+              }
+            }
+          } else {
+            const isPhantomSpawn = step.spawnedKind === 'PHANTOM_ENEMY';
+            ctx.tacticalUnits.playWeaverCast(
+              step.enemyId,
+              step.targetX,
+              step.targetY,
+              isPhantomSpawn,
+            );
+            ctx.tacticalUnits.spawnBurst(
+              step.targetX,
+              step.targetY,
+              isPhantomSpawn ? 'PHANTOM_DISSOLVE' : 'RIFT_SHATTER',
+            );
+            emitWorldFloat(
+              isPhantomSpawn ? '唤出幻影' : '拟态裂隙',
+              step.targetX,
+              step.targetY,
+              'weaver',
+            );
+          }
+        }, idx * stepMs);
+        playbackTimers.push(timerId);
+      });
+
+      const doneId = window.setTimeout(() => {
+        clearPlaybackTimers();
+        handleFeedback(evt, true, true);
+      }, steps.length * stepMs + 60);
+      playbackTimers.push(doneId);
+    },
+    clearEnemyInspect() {
+      setInspectedEnemy(null);
     },
     onModeChange(listener) {
       modeListeners.add(listener);
@@ -1722,12 +2020,21 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       apGainListeners.add(listener);
       return () => apGainListeners.delete(listener);
     },
+    onWorldFloat(listener) {
+      worldFloatListeners.add(listener);
+      return () => worldFloatListeners.delete(listener);
+    },
+    onEnemyInspect(listener) {
+      inspectListeners.add(listener);
+      return () => inspectListeners.delete(listener);
+    },
     onRoguelikeChange(listener) {
       roguelikeListeners.add(listener);
       return () => roguelikeListeners.delete(listener);
     },
     dispose() {
       clearRewardTimer();
+      clearPlaybackTimers();
       if (switchTimer !== null) {
         window.clearTimeout(switchTimer);
         switchTimer = null;
@@ -1748,6 +2055,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       hudListeners.clear();
       toastListeners.clear();
       apGainListeners.clear();
+      worldFloatListeners.clear();
+      inspectListeners.clear();
       roguelikeListeners.clear();
       controls.enabled = true;
     },

@@ -1,4 +1,4 @@
-import type { GameStatus, SkillType } from '../logic/types';
+import type { GameStatus, PreviewTone, SkillType } from '../logic/types';
 
 export interface HUDUnitItem {
   id: string;
@@ -16,6 +16,15 @@ export interface ApGainVisualEvent {
   screenY?: number;
 }
 
+export type WorldFloatTone = 'damage' | 'friendly' | 'ap' | 'weaver';
+
+export interface WorldFloatEvent {
+  text: string;
+  screenX: number;
+  screenY: number;
+  tone: WorldFloatTone;
+}
+
 export interface TacticalHUDState {
   turn: number;
   ap: number;
@@ -29,6 +38,8 @@ export interface TacticalHUDState {
   canUndo: boolean;
   undoCount: number;
   previewText: string | null;
+  previewTone?: PreviewTone;
+  inputLocked?: boolean;
   showGuide: boolean;
   hideGuide?: boolean;
   suppressVictoryModal?: boolean;
@@ -49,14 +60,9 @@ export interface TacticalHUDHandle {
   render: (state: TacticalHUDState) => void;
   showToast: (message: string) => void;
   triggerApGain: (info: ApGainVisualEvent) => void;
+  spawnWorldFloat: (ev: WorldFloatEvent) => void;
   dispose: () => void;
 }
-
-const SKILL_LABELS: Record<SkillType, string> = {
-  MOVE: '移动',
-  INSIGHT: '识破',
-  PUSH: '推撞',
-};
 
 export function mountTacticalHUD(
   container: HTMLElement,
@@ -164,6 +170,7 @@ export function mountTacticalHUD(
 
   let currentStatus: GameStatus = 'PLAYING';
   let activePreviewText: string | null = null;
+  let activePreviewTone: PreviewTone = 'neutral';
   let toastText: string | null = null;
   let toastTimer: number | null = null;
   let lastRenderedAp = 0;
@@ -176,13 +183,18 @@ export function mountTacticalHUD(
       window.clearTimeout(timer);
     }
     floatTimers.clear();
-    root.querySelectorAll('.tactical-ap-float, .tactical-world-ap-float').forEach((el) => {
-      el.remove();
-    });
+    root
+      .querySelectorAll('.tactical-ap-float, .tactical-world-ap-float, .tactical-world-float')
+      .forEach((el) => {
+        el.remove();
+      });
   };
 
   const updatePill = () => {
     const text = activePreviewText ?? toastText;
+    const useTone = Boolean(activePreviewText);
+    pillEl.classList.toggle('is-free', useTone && activePreviewTone === 'free');
+    pillEl.classList.toggle('is-warn', useTone && activePreviewTone === 'warn');
     if (text) {
       pillEl.textContent = text;
       pillEl.style.display = 'block';
@@ -216,6 +228,7 @@ export function mountTacticalHUD(
         apFlashUntil = 0;
         toastText = null;
         activePreviewText = null;
+        activePreviewTone = 'neutral';
         updatePill();
       }
     },
@@ -223,6 +236,8 @@ export function mountTacticalHUD(
     render(state: TacticalHUDState) {
       currentStatus = state.status;
       activePreviewText = state.previewText;
+      activePreviewTone = state.previewTone ?? 'neutral';
+      const locked = Boolean(state.inputLocked);
       updatePill();
 
       // Micro-guide
@@ -261,28 +276,38 @@ export function mountTacticalHUD(
         const exhausted = ally.hasMoved && ally.hasActed;
         tab.className = `tactical-tab${isSelected ? ' is-selected' : ''}${exhausted ? ' is-dim' : ''}`;
         tab.textContent = `${ally.name} ${ally.hp}/${ally.maxHp}`;
+        tab.disabled = locked;
         tab.addEventListener('click', () => callbacks.onSelectUnit(ally.id));
         unitTabs.appendChild(tab);
       }
 
-      // Skill buttons
+      // Skill buttons with remaining uses & AP cost
+      const selectedAlly = state.allies.find((a) => a.id === state.selectedUnitId);
       skillRow.innerHTML = '';
       for (const skill of state.availableSkills) {
         const sBtn = document.createElement('button');
         sBtn.type = 'button';
         const isActive = skill === state.selectedSkill;
-        const disabled = !state.usableSkills.includes(skill);
+        const disabled = locked || !state.usableSkills.includes(skill);
         sBtn.className = `tactical-btn tactical-skill-btn${isActive && !disabled ? ' is-active' : ''}`;
-        sBtn.textContent = SKILL_LABELS[skill];
+        if (skill === 'MOVE') {
+          sBtn.textContent = selectedAlly?.hasMoved ? '已移动' : '移动 (1/1) · 1 AP';
+        } else if (skill === 'PUSH') {
+          sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '推撞 (1/1) · 1 AP';
+        } else {
+          sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '识破 (1/1)';
+        }
         sBtn.disabled = disabled;
         sBtn.addEventListener('click', () => callbacks.onSelectSkill(skill));
         skillRow.appendChild(sBtn);
       }
 
       // System controls
-      undoBtn.disabled = !state.canUndo;
+      undoBtn.disabled = locked || !state.canUndo;
       undoBtn.textContent = state.undoCount > 0 ? `清醒回溯 (${state.undoCount})` : '清醒回溯';
-      endTurnBtn.disabled = state.status !== 'PLAYING';
+      resetBtn.disabled = locked;
+      endTurnBtn.disabled = locked || state.status !== 'PLAYING';
+      endTurnBtn.textContent = locked ? '敌方行动中…' : '结束回合';
 
       // Victory / Defeat modal
       if (state.status === 'VICTORY' && !state.suppressVictoryModal) {
@@ -351,6 +376,20 @@ export function mountTacticalHUD(
         }, 1100);
         floatTimers.add(t2);
       }
+    },
+
+    spawnWorldFloat(ev: WorldFloatEvent) {
+      const el = document.createElement('span');
+      el.className = `tactical-world-float is-${ev.tone}`;
+      el.textContent = ev.text;
+      el.style.left = `${ev.screenX}px`;
+      el.style.top = `${ev.screenY}px`;
+      root.appendChild(el);
+      const t = window.setTimeout(() => {
+        el.remove();
+        floatTimers.delete(t);
+      }, 1100);
+      floatTimers.add(t);
     },
 
     dispose() {

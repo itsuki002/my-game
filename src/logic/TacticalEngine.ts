@@ -4,6 +4,7 @@ import type {
   BattleRules,
   DepthModifierId,
   EnemyIntent,
+  EnemyTurnStep,
   FriendlyFirePreview,
   GameState,
   GridPos,
@@ -1102,6 +1103,67 @@ export class TacticalEngine {
     return this.state.units.some((u) => u.team === 'ENEMY' && u.isPhantom);
   }
 
+  private hasUnresolvedIllusion(): boolean {
+    return countFakeRifts(this.state) > 0 || countPhantoms(this.state) > 0;
+  }
+
+  public getIncomingDamageMap(): Record<string, number> {
+    if (this.state.status !== 'PLAYING') return {};
+    const sim = cloneValue(this.state);
+    const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
+    const dmgMap: Record<string, number> = {};
+
+    for (const intent of [...sim.intents]) {
+      if (intent.kind !== 'MELEE' && intent.kind !== 'SNIPER_RAY') continue;
+      const enemy = sim.units.find((u) => u.id === intent.enemyId && u.hp > 0);
+      if (!enemy) continue;
+
+      for (const step of intent.movePath) {
+        if (!isInBounds(sim, step.x, step.y)) break;
+        if (!isTilePassable(sim.grid[step.y][step.x])) break;
+        if (getUnitAt(sim, step.x, step.y)) break;
+        enemy.x = step.x;
+        enemy.y = step.y;
+      }
+
+      let victim: Unit | undefined;
+      if (intent.kind === 'MELEE') {
+        if (manhattan(enemy.x, enemy.y, intent.targetX, intent.targetY) === 1) {
+          victim = getUnitAt(sim, intent.targetX, intent.targetY);
+        }
+      } else {
+        const ray = traceSniperRay(
+          sim,
+          enemy.x,
+          enemy.y,
+          intent.rayDx ?? 0,
+          intent.rayDy ?? 0,
+          enemy.id,
+        );
+        if (ray.hitUnitId) {
+          victim = sim.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
+        }
+      }
+
+      if (victim) {
+        const baseDmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+        const actual = baseDmg + (victim.unfocused ? 1 : 0);
+        if (victim.unfocused) {
+          victim.unfocused = false;
+        }
+        dmgMap[victim.id] = (dmgMap[victim.id] ?? 0) + actual;
+        if (victim.team === 'ENEMY') {
+          victim.hp -= actual;
+        }
+      }
+
+      // Remove defeated enemies so they stop blocking/acting; keep allies alive to sum focus fire
+      sim.units = sim.units.filter((u) => u.team === 'ALLY' || u.hp > 0);
+    }
+
+    return dmgMap;
+  }
+
   public loadStage(config: StageConfig, rules?: BattleRules): void {
     this.stageConfig = cloneValue(config);
     this.rules = cloneValue(rules ?? DEFAULT_RULES);
@@ -1275,6 +1337,7 @@ export class TacticalEngine {
           targetY,
           apCost: 0,
           apRefund: 0,
+          previewTone: 'free',
           label: '清醒锚点 · 不消耗 AP，观测者与行者瞬间互换位置（本场限 1 次）',
         };
       }
@@ -1292,18 +1355,20 @@ export class TacticalEngine {
           targetY,
           apCost: 0,
           apRefund: canGain ? 1 : 0,
+          previewTone: 'free',
           label: canGain
-            ? '识破拟态裂隙 · 不消耗 AP，化为清醒桥并回复 +1 AP'
-            : '识破拟态裂隙 · 不消耗 AP，化为清醒桥（AP 已达临时上限）',
+            ? '免费 · +1 AP · 不消耗次数（可连用）· 化为清醒桥'
+            : '免费 · 不消耗次数（可连用，AP 已达上限）· 化为清醒桥',
         };
       }
       if (occupant && occupant.team === 'ENEMY') {
         if (!occupant.isPhantom && this.state.ap <= 0) {
           return null;
         }
+        const illusionReminder = this.hasUnresolvedIllusion() ? ' · 建议先拆穿幻觉' : '';
         if (occupant.anchored) {
           const shockNote = this.hasShard('SHATTER_AFTERSHOCK')
-            ? '，余震 +1 伤并回复 +1 AP'
+            ? '（余震 +1 伤/+1 AP）'
             : '';
           return {
             skill: 'INSIGHT',
@@ -1312,12 +1377,26 @@ export class TacticalEngine {
             targetY,
             apCost: 1,
             apRefund: this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0,
-            label: `识破重锚体 · 消耗 1 AP，解除稳固并挂失焦易伤${shockNote}`,
+            previewTone: 'warn',
+            label: `消耗 1 AP · 破除稳固并施加失焦${shockNote}（将结束本回合技能）${illusionReminder}`,
           };
         }
         if (occupant.role === 'REAL_ENEMY' || occupant.role === 'PHANTOM_ENEMY') {
-          if (this.state.ap <= 0) {
-            const refractNote = this.hasShard('REFRACT_INSIGHT') ? '，折光溅射相邻敌 1 伤' : '';
+          if (this.arePhantomTellsHidden() && this.state.ap > 0) {
+            const riftReminder = countFakeRifts(this.state) > 0 ? ' · 建议先拆穿幻觉' : '';
+            return {
+              skill: 'INSIGHT',
+              actorId: actor.id,
+              targetX,
+              targetY,
+              apCost: occupant.isPhantom ? 0 : 1,
+              apRefund: occupant.isPhantom && canGain ? 1 : 0,
+              previewTone: 'neutral',
+              label: `幻影：免费 +1 AP 且不消耗次数；实体：消耗 1 AP（将结束本回合技能）${riftReminder}`,
+            };
+          }
+          if (occupant.isPhantom) {
+            const refractNote = this.hasShard('REFRACT_INSIGHT') ? ' · 折光溅射相邻敌 1 伤' : '';
             return {
               skill: 'INSIGHT',
               actorId: actor.id,
@@ -1325,21 +1404,21 @@ export class TacticalEngine {
               targetY,
               apCost: 0,
               apRefund: canGain ? 1 : 0,
+              previewTone: 'free',
               label: canGain
-                ? `识破错影幻像 · 不消耗 AP，幻影消散并回复 +1 AP${refractNote}`
-                : `识破错影幻像 · 不消耗 AP，幻影消散（AP 已达临时上限）${refractNote}`,
+                ? `免费 · +1 AP · 不消耗次数（可连用）${refractNote}`
+                : `免费 · 不消耗次数（可连用，AP 已达上限）${refractNote}`,
             };
           }
-          // Non-spoiler preview when player has AP: encourages deducing from the shadow tell
-          const refractHint = this.hasShard('REFRACT_INSIGHT') ? '（并折光溅射）' : '';
           return {
             skill: 'INSIGHT',
             actorId: actor.id,
             targetX,
             targetY,
-            apCost: occupant.isPhantom ? 0 : 1,
-            apRefund: occupant.isPhantom && canGain ? 1 : 0,
-            label: `识破目标 · 幻影不耗 AP 并回复 +1 AP${refractHint}；实体耗 1 AP 挂失焦易伤`,
+            apCost: 1,
+            apRefund: 0,
+            previewTone: 'warn',
+            label: `消耗 1 AP · 施加失焦易伤（将结束本回合技能）${illusionReminder}`,
           };
         }
         return {
@@ -1349,7 +1428,8 @@ export class TacticalEngine {
           targetY,
           apCost: 1,
           apRefund: 0,
-          label: '识破目标 · 消耗 1 AP，施加失焦易伤（下次受伤 +1）',
+          previewTone: 'warn',
+          label: `消耗 1 AP · 施加失焦易伤（将结束本回合技能）${illusionReminder}`,
         };
       }
       return null;
@@ -1910,6 +1990,7 @@ export class TacticalEngine {
 
     const intentSnapshot = [...this.state.intents];
     const friendlyFireHits: GridPos[] = [];
+    const turnSteps: EnemyTurnStep[] = [];
     const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
 
     // Pass 1: Resolve MELEE & SNIPER_RAY attacks (friendly fire enabled on ANY unit)
@@ -1918,6 +1999,8 @@ export class TacticalEngine {
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
       if (!enemy) continue;
 
+      const fromX = enemy.x;
+      const fromY = enemy.y;
       for (const step of intent.movePath) {
         if (!isInBounds(this.state, step.x, step.y)) break;
         if (!isTilePassable(this.state.grid[step.y][step.x])) break;
@@ -1925,37 +2008,89 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
       }
+      const toX = enemy.x;
+      const toY = enemy.y;
 
       if (intent.kind === 'MELEE') {
-        if (manhattan(enemy.x, enemy.y, intent.targetX, intent.targetY) === 1) {
+        if (manhattan(toX, toY, intent.targetX, intent.targetY) === 1) {
           const victim = getUnitAt(this.state, intent.targetX, intent.targetY);
           if (victim) {
             const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-            applyDamage(victim, dmg);
+            const res = applyDamage(victim, dmg);
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
+            }
+            if (res.dealt > 0) {
+              turnSteps.push({
+                enemyId: enemy.id,
+                kind: 'MELEE',
+                fromX,
+                fromY,
+                toX,
+                toY,
+                targetX: intent.targetX,
+                targetY: intent.targetY,
+                hitUnitId: victim.id,
+                hitX: victim.x,
+                hitY: victim.y,
+                damageDealt: res.dealt,
+                isFriendlyFire: victim.team === 'ENEMY',
+                targetKilled: victim.hp <= 0,
+              });
             }
           }
         }
       } else {
         const ray = traceSniperRay(
           this.state,
-          enemy.x,
-          enemy.y,
+          toX,
+          toY,
           intent.rayDx ?? 0,
           intent.rayDy ?? 0,
           enemy.id,
         );
+        let hitUnitId: string | undefined;
+        let hitX: number | undefined;
+        let hitY: number | undefined;
+        let damageDealt = 0;
+        let isFriendlyFire = false;
+        let targetKilled = false;
+
         if (ray.hitUnitId) {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
             const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-            applyDamage(victim, dmg);
+            const res = applyDamage(victim, dmg);
+            hitUnitId = victim.id;
+            hitX = victim.x;
+            hitY = victim.y;
+            damageDealt = res.dealt;
+            isFriendlyFire = victim.team === 'ENEMY';
+            targetKilled = victim.hp <= 0;
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
           }
         }
+
+        turnSteps.push({
+          enemyId: enemy.id,
+          kind: 'SNIPER_RAY',
+          fromX,
+          fromY,
+          toX,
+          toY,
+          targetX: ray.targetX,
+          targetY: ray.targetY,
+          rayEndX: ray.targetX,
+          rayEndY: ray.targetY,
+          hitUnitId,
+          hitX,
+          hitY,
+          damageDealt,
+          isFriendlyFire,
+          targetKilled,
+        });
       }
 
       // Clean up defeated units mid-sequence so dead units stop blocking or acting
@@ -1970,6 +2105,8 @@ export class TacticalEngine {
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
       if (!enemy) continue;
 
+      const fromX = enemy.x;
+      const fromY = enemy.y;
       for (const step of intent.movePath) {
         if (!isInBounds(this.state, step.x, step.y)) break;
         if (!isTilePassable(this.state.grid[step.y][step.x])) break;
@@ -1977,6 +2114,8 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
       }
+      const toX = enemy.x;
+      const toY = enemy.y;
 
       if (
         isInBounds(this.state, intent.targetX, intent.targetY) &&
@@ -1989,6 +2128,19 @@ export class TacticalEngine {
           ) {
             this.state.grid[intent.targetY][intent.targetX] = 'FAKE_RIFT';
             spawnedRifts.push({ x: intent.targetX, y: intent.targetY });
+            turnSteps.push({
+              enemyId: enemy.id,
+              kind: 'WEAVER_RIFT',
+              fromX,
+              fromY,
+              toX,
+              toY,
+              targetX: intent.targetX,
+              targetY: intent.targetY,
+              damageDealt: 0,
+              isFriendlyFire: false,
+              spawnedKind: 'FAKE_RIFT',
+            });
           }
         } else {
           if (
@@ -2007,6 +2159,19 @@ export class TacticalEngine {
               isPhantom: true,
               hasMoved: false,
               hasActed: false,
+            });
+            turnSteps.push({
+              enemyId: enemy.id,
+              kind: 'WEAVER_PHANTOM',
+              fromX,
+              fromY,
+              toX,
+              toY,
+              targetX: intent.targetX,
+              targetY: intent.targetY,
+              damageDealt: 0,
+              isFriendlyFire: false,
+              spawnedKind: 'PHANTOM_ENEMY',
             });
           }
         }
@@ -2055,6 +2220,7 @@ export class TacticalEngine {
         kind: 'END_TURN',
         friendlyFireHits,
         spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
+        turnSteps,
         triggerJuice: friendlyFireHits.length > 0,
         message: `${ffMsg}第 ${this.state.turn} 回合开始${edgeMsg}${flickerMsg}`,
       };
@@ -2065,6 +2231,7 @@ export class TacticalEngine {
       kind: 'END_TURN',
       friendlyFireHits,
       spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
+      turnSteps,
       triggerJuice: friendlyFireHits.length > 0,
       message: this.state.status === 'VICTORY' ? '幻觉已收束' : '意识陷入迷雾',
     };

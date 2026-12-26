@@ -17,6 +17,9 @@ export interface UnitVisualDesc {
   unfocused: boolean;
   dimmed: boolean;
   selected: boolean;
+  hasMoved?: boolean;
+  hasActed?: boolean;
+  incomingDamage?: number;
 }
 
 export interface IntentVisualDesc {
@@ -29,6 +32,7 @@ export interface IntentVisualDesc {
   targetRow: number;
   rayPath?: Array<{ col: number; row: number }>;
   hitsEnemy?: boolean;
+  hasHitTarget?: boolean;
 }
 
 export interface TileOverlayDesc {
@@ -54,6 +58,21 @@ export interface TacticalUnitsViewHandle {
     tiles: TileOverlayDesc[],
   ) => void;
   spawnBurst: (col: number, row: number, kind: BurstKind) => void;
+  moveStandeeTo: (unitId: string, col: number, row: number) => void;
+  playMeleeLunge: (enemyId: string, targetCol: number, targetRow: number) => void;
+  playSniperFlash: (
+    fromCol: number,
+    fromRow: number,
+    toCol: number,
+    toRow: number,
+    isFriendlyFire: boolean,
+  ) => void;
+  playWeaverCast: (
+    enemyId: string,
+    targetCol: number,
+    targetRow: number,
+    isPhantom: boolean,
+  ) => void;
   consumeShadowDirty: () => boolean;
   update: (
     dt: number,
@@ -64,8 +83,25 @@ export interface TacticalUnitsViewHandle {
   dispose: () => void;
 }
 
+interface LungeAnim {
+  dx: number;
+  dz: number;
+  age: number;
+  duration: number;
+}
+
+interface FlashEffect {
+  group: THREE.Object3D;
+  geometries: THREE.BufferGeometry[];
+  materials: THREE.Material[];
+  age: number;
+  duration: number;
+  kind: 'beam' | 'ring';
+}
+
 interface StandeeNode {
   id: string;
+  team: 'ALLY' | 'ENEMY';
   role: UnitRole;
   isPhantom: boolean;
   hidePhantomTell: boolean;
@@ -82,7 +118,14 @@ interface StandeeNode {
   unfocusedMark: THREE.Group;
   hpGroup: THREE.Group;
   hpPips: THREE.Mesh[];
+  movePip: THREE.Mesh | null;
+  skillPip: THREE.Mesh | null;
+  dangerBadge: THREE.Mesh | null;
+  dangerBadgeMat: THREE.MeshBasicMaterial | null;
   targetPos: THREE.Vector3;
+  baseEmissive: number;
+  castGlowAge: number;
+  lunge: LungeAnim | null;
   facingLeft: boolean;
   glitchTimer: number;
 }
@@ -234,6 +277,69 @@ export function createTacticalUnitsView(
   const hpEnemyMat = new THREE.MeshBasicMaterial({ color: '#d96b6b', side: THREE.DoubleSide });
   const hpEmptyMat = new THREE.MeshBasicMaterial({ color: '#262938', side: THREE.DoubleSide });
 
+  // Ally action status micro-pips (cool cyan = move ready, warm gold = skill ready)
+  const statusPipGeo = new THREE.CircleGeometry(0.036, 12);
+  const moveReadyMat = new THREE.MeshBasicMaterial({ color: '#6ad8ee', side: THREE.DoubleSide });
+  const skillReadyMat = new THREE.MeshBasicMaterial({ color: '#ffbd5c', side: THREE.DoubleSide });
+  const statusSpentMat = new THREE.MeshBasicMaterial({ color: '#262938', side: THREE.DoubleSide });
+
+  // Overhead incoming danger badge (⚠ -X)
+  const dangerBadgeGeo = new THREE.PlaneGeometry(0.62, 0.25);
+  const dangerBadgeTextures = new Map<number, THREE.CanvasTexture>();
+  const getDangerBadgeTexture = (dmg: number): THREE.CanvasTexture => {
+    const existing = dangerBadgeTextures.get(dmg);
+    if (existing) return existing;
+    const canvas = document.createElement('canvas');
+    canvas.width = 84;
+    canvas.height = 34;
+    const ctx2d = canvas.getContext('2d');
+    if (ctx2d) {
+      ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+      ctx2d.fillStyle = 'rgba(46, 14, 20, 0.94)';
+      ctx2d.strokeStyle = '#e86868';
+      ctx2d.lineWidth = 2.5;
+      ctx2d.beginPath();
+      ctx2d.roundRect(3, 3, canvas.width - 6, canvas.height - 6, 8);
+      ctx2d.fill();
+      ctx2d.stroke();
+      ctx2d.fillStyle = '#ffe0dc';
+      ctx2d.font = '700 18px system-ui, -apple-system, sans-serif';
+      ctx2d.textAlign = 'center';
+      ctx2d.textBaseline = 'middle';
+      ctx2d.fillText(`⚠ -${dmg}`, canvas.width * 0.5, canvas.height * 0.5 + 1);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    dangerBadgeTextures.set(dmg, tex);
+    return tex;
+  };
+
+  // Enhanced Sniper Ray charge dot & target reticle
+  const sniperChargeGeo = new THREE.SphereGeometry(0.072, 10, 10);
+  const sniperChargeMat = new THREE.MeshBasicMaterial({ color: '#ff5252' });
+  const sniperChargeFfMat = new THREE.MeshBasicMaterial({ color: '#ff9c5a' });
+  const sniperReticleOuterGeo = makeHollowRingGeo(0.47, 0.40);
+  const sniperReticleTickGeo = new THREE.PlaneGeometry(0.16, 0.045);
+  sniperReticleTickGeo.rotateX(-Math.PI / 2);
+  const sniperReticleMat = new THREE.MeshBasicMaterial({
+    color: '#f05c5c',
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const sniperReticleFfMat = new THREE.MeshBasicMaterial({
+    color: '#ff9c5a',
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
   const riftBaseGeo = new THREE.PlaneGeometry(0.94, 0.94);
   riftBaseGeo.rotateX(-Math.PI / 2);
   const riftBaseMat = new THREE.MeshBasicMaterial({
@@ -384,12 +490,26 @@ export function createTacticalUnitsView(
   observerHpGroup.position.y = 1.14;
   observerAnchor.add(observerHpGroup);
   const observerHpPips: THREE.Mesh[] = [];
+  const observerMovePip = new THREE.Mesh(statusPipGeo, moveReadyMat);
+  const observerSkillPip = new THREE.Mesh(statusPipGeo, skillReadyMat);
+  observerHpGroup.add(observerMovePip, observerSkillPip);
+
+  const observerDangerBadgeMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const observerDangerBadge = new THREE.Mesh(dangerBadgeGeo, observerDangerBadgeMat);
+  observerDangerBadge.position.y = 1.38;
+  observerDangerBadge.visible = false;
+  observerAnchor.add(observerDangerBadge);
   unitsGroup.add(observerAnchor);
 
   const standees = new Map<string, StandeeNode>();
   const tileNodes = new Map<string, TileNode>();
   const intentDisposables: THREE.BufferGeometry[] = [];
   const bursts: BurstState[] = [];
+  const flashEffects: FlashEffect[] = [];
 
   const updateHpGroup = (
     container: THREE.Group,
@@ -397,6 +517,10 @@ export function createTacticalUnitsView(
     hp: number,
     maxHp: number,
     isAlly: boolean,
+    movePip?: THREE.Mesh | null,
+    skillPip?: THREE.Mesh | null,
+    hasMoved?: boolean,
+    hasActed?: boolean,
   ) => {
     while (pips.length < maxHp) {
       const pip = new THREE.Mesh(hpPipGeo, hpEmptyMat);
@@ -405,15 +529,28 @@ export function createTacticalUnitsView(
     }
     const spacing = 0.135;
     const totalW = (maxHp - 1) * spacing;
+    const leftShift = isAlly && movePip && skillPip ? -0.11 : 0;
     for (let i = 0; i < pips.length; i++) {
       const pip = pips[i];
       if (i < maxHp) {
         pip.visible = true;
-        pip.position.set(i * spacing - totalW * 0.5, 0, 0);
+        pip.position.set(i * spacing - totalW * 0.5 + leftShift, 0, 0);
         pip.material = i < hp ? (isAlly ? hpAllyMat : hpEnemyMat) : hpEmptyMat;
       } else {
         pip.visible = false;
       }
+    }
+    if (isAlly && movePip && skillPip) {
+      const rightEdge = totalW * 0.5 + leftShift;
+      movePip.visible = true;
+      skillPip.visible = true;
+      movePip.position.set(rightEdge + 0.115, 0, 0.002);
+      skillPip.position.set(rightEdge + 0.215, 0, 0.002);
+      movePip.material = hasMoved ? statusSpentMat : moveReadyMat;
+      skillPip.material = hasActed ? statusSpentMat : skillReadyMat;
+    } else if (movePip && skillPip) {
+      movePip.visible = false;
+      skillPip.visible = false;
     }
   };
 
@@ -480,11 +617,12 @@ export function createTacticalUnitsView(
     spriteTex.wrapT = THREE.ClampToEdgeWrapping;
     spriteTex.needsUpdate = true;
 
+    const baseEmissive = desc.dimmed ? 0.1 : 0.24;
     const mat = new THREE.MeshStandardMaterial({
       map: spriteTex,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: spriteTex,
-      emissiveIntensity: desc.dimmed ? 0.1 : 0.24,
+      emissiveIntensity: baseEmissive,
       alphaTest: 0.5,
       transparent: false,
       side: THREE.DoubleSide,
@@ -555,7 +693,43 @@ export function createTacticalUnitsView(
     hpGroup.position.y = 1.14;
     root.add(hpGroup);
     const hpPips: THREE.Mesh[] = [];
-    updateHpGroup(hpGroup, hpPips, desc.hp, desc.maxHp, desc.team === 'ALLY');
+    let movePip: THREE.Mesh | null = null;
+    let skillPip: THREE.Mesh | null = null;
+    let dangerBadge: THREE.Mesh | null = null;
+    let dangerBadgeMat: THREE.MeshBasicMaterial | null = null;
+
+    if (desc.team === 'ALLY') {
+      movePip = new THREE.Mesh(statusPipGeo, moveReadyMat);
+      skillPip = new THREE.Mesh(statusPipGeo, skillReadyMat);
+      hpGroup.add(movePip, skillPip);
+
+      dangerBadgeMat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      dangerBadge = new THREE.Mesh(dangerBadgeGeo, dangerBadgeMat);
+      dangerBadge.position.y = 1.38;
+      dangerBadge.visible = false;
+      if ((desc.incomingDamage ?? 0) > 0) {
+        dangerBadgeMat.map = getDangerBadgeTexture(desc.incomingDamage!);
+        dangerBadgeMat.needsUpdate = true;
+        dangerBadge.visible = true;
+      }
+      root.add(dangerBadge);
+    }
+
+    updateHpGroup(
+      hpGroup,
+      hpPips,
+      desc.hp,
+      desc.maxHp,
+      desc.team === 'ALLY',
+      movePip,
+      skillPip,
+      desc.hasMoved,
+      desc.hasActed,
+    );
 
     unitsGroup.add(root);
 
@@ -566,6 +740,7 @@ export function createTacticalUnitsView(
 
     return {
       id: desc.id,
+      team: desc.team,
       role: desc.role,
       isPhantom: desc.isPhantom,
       hidePhantomTell: hideTell,
@@ -582,7 +757,14 @@ export function createTacticalUnitsView(
       unfocusedMark,
       hpGroup,
       hpPips,
+      movePip,
+      skillPip,
+      dangerBadge,
+      dangerBadgeMat,
       targetPos: startPos.clone(),
+      baseEmissive,
+      castGlowAge: 0,
+      lunge: null,
       facingLeft: false,
       glitchTimer: 0,
     };
@@ -602,7 +784,7 @@ export function createTacticalUnitsView(
     const signature = intents
       .map(
         (it) =>
-          `${it.enemyId}:${it.kind}:${it.hitsEnemy ? 1 : 0}:${it.fromCol},${it.fromRow}:${it.movePath.map((p) => `${p.col},${p.row}`).join('>')}:${it.targetCol},${it.targetRow}:${(it.rayPath ?? []).map((p) => `${p.col},${p.row}`).join('~')}`,
+          `${it.enemyId}:${it.kind}:${it.hitsEnemy ? 1 : 0}:${it.hasHitTarget ? 1 : 0}:${it.fromCol},${it.fromRow}:${it.movePath.map((p) => `${p.col},${p.row}`).join('>')}:${it.targetCol},${it.targetRow}:${(it.rayPath ?? []).map((p) => `${p.col},${p.row}`).join('~')}`,
       )
       .join('|');
     if (signature === lastIntentSignature) return;
@@ -630,6 +812,14 @@ export function createTacticalUnitsView(
           moveLine.computeLineDistances();
           intentGroup.add(moveLine);
         }
+
+        // Charge dot at firing origin
+        const chargeDot = new THREE.Mesh(
+          sniperChargeGeo,
+          it.hitsEnemy ? sniperChargeFfMat : sniperChargeMat,
+        );
+        chargeDot.position.set(fireW.x, 0.56, fireW.z);
+        intentGroup.add(chargeDot);
 
         // Straight dashed laser beam at head/barrel height (y = 0.56)
         const rayEndW =
@@ -675,6 +865,26 @@ export function createTacticalUnitsView(
         );
         fill.position.set(rayEndW.x, 0.016, rayEndW.z);
         intentGroup.add(fill);
+
+        if (it.hasHitTarget) {
+          const retMat = it.hitsEnemy ? sniperReticleFfMat : sniperReticleMat;
+          const reticle = new THREE.Group();
+          reticle.position.set(rayEndW.x, 0.024, rayEndW.z);
+          reticle.add(new THREE.Mesh(sniperReticleOuterGeo, retMat));
+          const dirs: Array<[number, number, number]> = [
+            [-0.36, 0, 0],
+            [0.36, 0, 0],
+            [0, -0.36, Math.PI * 0.5],
+            [0, 0.36, Math.PI * 0.5],
+          ];
+          for (const [tx, tz, rotY] of dirs) {
+            const tick = new THREE.Mesh(sniperReticleTickGeo, retMat);
+            tick.position.set(tx, 0.002, tz);
+            tick.rotation.y = rotY;
+            reticle.add(tick);
+          }
+          intentGroup.add(reticle);
+        }
         continue;
       }
 
@@ -838,7 +1048,28 @@ export function createTacticalUnitsView(
         if (desc.role === 'OBSERVER') {
           observerFound = true;
           observerRing.visible = desc.selected;
-          updateHpGroup(observerHpGroup, observerHpPips, desc.hp, desc.maxHp, true);
+          updateHpGroup(
+            observerHpGroup,
+            observerHpPips,
+            desc.hp,
+            desc.maxHp,
+            true,
+            observerMovePip,
+            observerSkillPip,
+            desc.hasMoved,
+            desc.hasActed,
+          );
+          const obsDmg = desc.incomingDamage ?? 0;
+          if (obsDmg > 0) {
+            const tex = getDangerBadgeTexture(obsDmg);
+            if (observerDangerBadgeMat.map !== tex) {
+              observerDangerBadgeMat.map = tex;
+              observerDangerBadgeMat.needsUpdate = true;
+            }
+            observerDangerBadge.visible = true;
+          } else {
+            observerDangerBadge.visible = false;
+          }
           continue;
         }
 
@@ -852,7 +1083,10 @@ export function createTacticalUnitsView(
         node.selectRing.visible = desc.selected;
         node.anchorRing.visible = desc.anchored;
         node.unfocusedMark.visible = desc.unfocused;
-        node.mat.emissiveIntensity = desc.dimmed ? 0.1 : 0.24;
+        node.baseEmissive = desc.dimmed ? 0.1 : 0.24;
+        if (node.castGlowAge <= 0) {
+          node.mat.emissiveIntensity = node.baseEmissive;
+        }
         if (node.isPhantom) {
           const hideTell = Boolean(desc.hidePhantomTell);
           if (node.hidePhantomTell !== hideTell) {
@@ -867,7 +1101,30 @@ export function createTacticalUnitsView(
             if (node.ghostMat) node.ghostMat.opacity = 0;
           }
         }
-        updateHpGroup(node.hpGroup, node.hpPips, desc.hp, desc.maxHp, desc.team === 'ALLY');
+        updateHpGroup(
+          node.hpGroup,
+          node.hpPips,
+          desc.hp,
+          desc.maxHp,
+          desc.team === 'ALLY',
+          node.movePip,
+          node.skillPip,
+          desc.hasMoved,
+          desc.hasActed,
+        );
+        if (node.dangerBadge && node.dangerBadgeMat) {
+          const dmg = desc.team === 'ALLY' ? (desc.incomingDamage ?? 0) : 0;
+          if (dmg > 0) {
+            const tex = getDangerBadgeTexture(dmg);
+            if (node.dangerBadgeMat.map !== tex) {
+              node.dangerBadgeMat.map = tex;
+              node.dangerBadgeMat.needsUpdate = true;
+            }
+            node.dangerBadge.visible = true;
+          } else {
+            node.dangerBadge.visible = false;
+          }
+        }
       }
 
       observerAnchor.visible = observerFound;
@@ -879,6 +1136,7 @@ export function createTacticalUnitsView(
           node.mat.dispose();
           node.spriteTex.dispose();
           node.ghostMat?.dispose();
+          node.dangerBadgeMat?.dispose();
           standees.delete(id);
         }
       }
@@ -940,6 +1198,115 @@ export function createTacticalUnitsView(
       bursts.push({ points, geo, mat, velocities, age: 0, duration: 0.55 });
     },
 
+    moveStandeeTo(unitId: string, col: number, row: number) {
+      const node = standees.get(unitId);
+      if (!node) return;
+      node.targetPos.copy(cellToWorld(col, row));
+      dirtyShadowFrames = 2;
+    },
+
+    playMeleeLunge(enemyId: string, targetCol: number, targetRow: number) {
+      const node = standees.get(enemyId);
+      if (!node) return;
+      const targetW = cellToWorld(targetCol, targetRow);
+      const dx = targetW.x - node.targetPos.x;
+      const dz = targetW.z - node.targetPos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      node.lunge = {
+        dx: (dx / len) * 0.48,
+        dz: (dz / len) * 0.48,
+        age: 0,
+        duration: 0.3,
+      };
+    },
+
+    playSniperFlash(
+      fromCol: number,
+      fromRow: number,
+      toCol: number,
+      toRow: number,
+      isFriendlyFire: boolean,
+    ) {
+      const fromW = cellToWorld(fromCol, fromRow);
+      const toW = cellToWorld(toCol, toRow);
+      const start = new THREE.Vector3(fromW.x, 0.56, fromW.z);
+      const end = new THREE.Vector3(toW.x, 0.56, toW.z);
+      const dir = end.clone().sub(start);
+      const len = Math.max(dir.length(), 0.1);
+      const color = isFriendlyFire ? '#ffaa55' : '#ff4d4d';
+
+      const holder = new THREE.Group();
+      const beamGeo = new THREE.CylinderGeometry(0.048, 0.048, len, 8);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.copy(start).addScaledVector(dir, 0.5);
+      beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      holder.add(beam);
+
+      const muzzleGeo = new THREE.SphereGeometry(0.14, 10, 10);
+      const muzzleMat = new THREE.MeshBasicMaterial({
+        color: isFriendlyFire ? '#ffd699' : '#ffb3b3',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const muzzle = new THREE.Mesh(muzzleGeo, muzzleMat);
+      muzzle.position.copy(start);
+      holder.add(muzzle);
+
+      burstGroup.add(holder);
+      flashEffects.push({
+        group: holder,
+        geometries: [beamGeo, muzzleGeo],
+        materials: [beamMat, muzzleMat],
+        age: 0,
+        duration: 0.32,
+        kind: 'beam',
+      });
+    },
+
+    playWeaverCast(
+      enemyId: string,
+      targetCol: number,
+      targetRow: number,
+      isPhantom: boolean,
+    ) {
+      const node = standees.get(enemyId);
+      if (node) {
+        node.castGlowAge = 0.34;
+        node.mat.emissiveIntensity = 0.92;
+      }
+      const targetW = cellToWorld(targetCol, targetRow);
+      const ringGeo = new THREE.RingGeometry(0.18, 0.34, 16);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: isPhantom ? '#7cc9de' : '#b294f2',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.set(targetW.x, 0.05, targetW.z);
+      burstGroup.add(ring);
+      flashEffects.push({
+        group: ring,
+        geometries: [ringGeo],
+        materials: [ringMat],
+        age: 0,
+        duration: 0.34,
+        kind: 'ring',
+      });
+    },
+
     update(
       dt: number,
       elapsed: number,
@@ -951,16 +1318,49 @@ export function createTacticalUnitsView(
         camera.position.x - observerWorldPos.x,
         camera.position.z - observerWorldPos.z,
       );
+      if (observerDangerBadge.visible) {
+        const pulse = Math.sin(elapsed * 5.4);
+        observerDangerBadge.position.y = 1.38 + pulse * 0.035;
+        observerDangerBadge.scale.setScalar(1 + pulse * 0.055);
+      }
 
       for (const node of standees.values()) {
-        const prevX = node.root.position.x;
+        // Compute previous lunge offset and remove it before lerping base position
+        let prevOffX = 0;
+        let prevOffZ = 0;
+        if (node.lunge) {
+          const prevT = Math.min(node.lunge.age / node.lunge.duration, 1);
+          const prevMag = Math.sin(prevT * Math.PI);
+          prevOffX = node.lunge.dx * prevMag;
+          prevOffZ = node.lunge.dz * prevMag;
+        }
+        const baseX = node.root.position.x - prevOffX;
+        const baseZ = node.root.position.z - prevOffZ;
+
         const lerpAlpha = Math.min(dt * 12, 1);
-        node.root.position.x = THREE.MathUtils.lerp(node.root.position.x, node.targetPos.x, lerpAlpha);
-        node.root.position.z = THREE.MathUtils.lerp(node.root.position.z, node.targetPos.z, lerpAlpha);
+        const nextBaseX = THREE.MathUtils.lerp(baseX, node.targetPos.x, lerpAlpha);
+        const nextBaseZ = THREE.MathUtils.lerp(baseZ, node.targetPos.z, lerpAlpha);
+
+        let curOffX = 0;
+        let curOffZ = 0;
+        if (node.lunge) {
+          node.lunge.age += dt;
+          const t = Math.min(node.lunge.age / node.lunge.duration, 1);
+          const mag = Math.sin(t * Math.PI);
+          curOffX = node.lunge.dx * mag;
+          curOffZ = node.lunge.dz * mag;
+          dirtyShadowFrames = Math.max(dirtyShadowFrames, 1);
+          if (t >= 1) {
+            node.lunge = null;
+          }
+        }
+
+        node.root.position.x = nextBaseX + curOffX;
+        node.root.position.z = nextBaseZ + curOffZ;
 
         const moveDist = Math.hypot(
-          node.targetPos.x - node.root.position.x,
-          node.targetPos.z - node.root.position.z,
+          node.targetPos.x - nextBaseX,
+          node.targetPos.z - nextBaseZ,
         );
 
         node.root.rotation.y = Math.atan2(
@@ -975,8 +1375,8 @@ export function createTacticalUnitsView(
         if (moveDist > 0.025) {
           const hop = Math.abs(Math.sin(elapsed * 16));
           node.mesh.position.y = CHAR_HEIGHT * 0.5 + hop * 0.07;
-          if (Math.abs(node.root.position.x - prevX) > 0.002) {
-            node.facingLeft = node.root.position.x < prevX;
+          if (Math.abs(nextBaseX - baseX) > 0.002) {
+            node.facingLeft = nextBaseX < baseX;
             node.spriteTex.repeat.x = node.facingLeft ? -1 : 1;
             node.spriteTex.offset.x = node.facingLeft ? 1 : 0;
           }
@@ -986,6 +1386,18 @@ export function createTacticalUnitsView(
         } else {
           const breath = Math.sin(elapsed * 2.4 + node.root.position.x);
           node.mesh.position.y = CHAR_HEIGHT * 0.5 + breath * 0.012;
+        }
+
+        if (node.castGlowAge > 0) {
+          node.castGlowAge = Math.max(0, node.castGlowAge - dt);
+          const glowT = node.castGlowAge / 0.34;
+          node.mat.emissiveIntensity = node.baseEmissive + glowT * 0.68;
+        }
+
+        if (node.dangerBadge && node.dangerBadge.visible) {
+          const pulse = Math.sin(elapsed * 5.4 + 0.6);
+          node.dangerBadge.position.y = 1.38 + pulse * 0.035;
+          node.dangerBadge.scale.setScalar(1 + pulse * 0.055);
         }
 
         if (node.unfocusedMark.visible) {
@@ -1051,6 +1463,26 @@ export function createTacticalUnitsView(
           bursts.splice(i, 1);
         }
       }
+
+      for (let i = flashEffects.length - 1; i >= 0; i--) {
+        const fx = flashEffects[i];
+        fx.age += dt;
+        const t = Math.min(fx.age / fx.duration, 1);
+        if (fx.kind === 'ring') {
+          fx.group.scale.setScalar(1 + t * 1.45);
+        }
+        for (const m of fx.materials) {
+          if ('opacity' in m) {
+            (m as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.95;
+          }
+        }
+        if (t >= 1) {
+          burstGroup.remove(fx.group);
+          for (const g of fx.geometries) g.dispose();
+          for (const m of fx.materials) m.dispose();
+          flashEffects.splice(i, 1);
+        }
+      }
     },
 
     dispose() {
@@ -1059,6 +1491,7 @@ export function createTacticalUnitsView(
         node.mat.dispose();
         node.spriteTex.dispose();
         node.ghostMat?.dispose();
+        node.dangerBadgeMat?.dispose();
       }
       standees.clear();
       for (const tn of tileNodes.values()) tn.glitchMat?.dispose();
@@ -1068,6 +1501,17 @@ export function createTacticalUnitsView(
         b.mat.dispose();
       }
       bursts.length = 0;
+      for (const fx of flashEffects) {
+        burstGroup.remove(fx.group);
+        for (const g of fx.geometries) g.dispose();
+        for (const m of fx.materials) m.dispose();
+      }
+      flashEffects.length = 0;
+      for (const tex of dangerBadgeTextures.values()) {
+        tex.dispose();
+      }
+      dangerBadgeTextures.clear();
+      observerDangerBadgeMat.dispose();
       standeeGeo.dispose();
       contactGeo.dispose();
       contactMat.dispose();
@@ -1088,6 +1532,18 @@ export function createTacticalUnitsView(
       hpAllyMat.dispose();
       hpEnemyMat.dispose();
       hpEmptyMat.dispose();
+      statusPipGeo.dispose();
+      moveReadyMat.dispose();
+      skillReadyMat.dispose();
+      statusSpentMat.dispose();
+      dangerBadgeGeo.dispose();
+      sniperChargeGeo.dispose();
+      sniperChargeMat.dispose();
+      sniperChargeFfMat.dispose();
+      sniperReticleOuterGeo.dispose();
+      sniperReticleTickGeo.dispose();
+      sniperReticleMat.dispose();
+      sniperReticleFfMat.dispose();
       riftBaseGeo.dispose();
       riftBaseMat.dispose();
       bridgeGeo.dispose();

@@ -3,6 +3,7 @@ import { BIOME_LIST, getBiome } from './biomes';
 import { createSceneBridge } from './bridge/SceneBridge';
 import { initStationScene } from './render/SceneSetup';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
+import { mountEnemyInspector } from './ui/EnemyInspector';
 import { mountModeToggle } from './ui/ModeToggle';
 import { mountOverlayLabel } from './ui/OverlayLabel';
 import { mountBiomeFadeOverlay, mountPortalPrompt } from './ui/PortalPrompt';
@@ -44,6 +45,8 @@ const hud = mountTacticalHUD(appRoot, {
   onReturnExplore: () => bridge.setMode('EXPLORE'),
 });
 
+const enemyInspector = mountEnemyInspector(appRoot, () => bridge.clearEnemyInspect());
+
 const rogueUI = mountRoguelikeUI(appRoot, {
   onOpenPrep: () => bridge.openRoguelikePrep(),
   onToggleDepth: (id) => bridge.toggleRoguelikeDepth(id),
@@ -58,6 +61,7 @@ const syncChrome = () => {
   const appMode = bridge.getAppMode();
   const snap = bridge.getRoguelikeSnapshot();
   const inRogueBattle = appMode === 'ROGUELIKE' && snap.phase === 'BATTLE';
+  const showTactical = appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL';
 
   rogueUI.setEntryVisible(appMode === 'RPG' && mode === 'EXPLORE');
   if (inRogueBattle && snap.currentNode) {
@@ -70,7 +74,8 @@ const syncChrome = () => {
   }
   toggle.setMode(mode);
   rotateControls.setMode(mode);
-  hud.setVisible(appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL');
+  hud.setVisible(showTactical);
+  if (!showTactical) enemyInspector.render(null);
   if (mode === 'TACTICAL' || appMode === 'ROGUELIKE') portalPrompt.hide();
 };
 
@@ -99,6 +104,10 @@ const unsubFade = bridge.onFadeChange((faded) => {
 const unsubHud = bridge.onHudChange((hudState) => hud.render(hudState));
 const unsubToast = bridge.onToast((msg) => hud.showToast(msg));
 const unsubApGain = bridge.onApGain((info) => hud.triggerApGain(info));
+const unsubWorldFloat = bridge.onWorldFloat((ev) => hud.spawnWorldFloat(ev));
+const unsubInspect = bridge.onEnemyInspect((data) =>
+  enemyInspector.render(data, { roguelikeOffset: bridge.getAppMode() === 'ROGUELIKE' }),
+);
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
@@ -110,6 +119,9 @@ if (import.meta.hot) {
     unsubHud();
     unsubToast();
     unsubApGain();
+    unsubWorldFloat();
+    unsubInspect();
+    enemyInspector.dispose();
     rogueUI.dispose();
     hud.dispose();
     fadeOverlay.dispose();

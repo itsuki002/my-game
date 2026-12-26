@@ -134,6 +134,8 @@ export interface PushPreviewResult {
   friendlyFire?: FriendlyFirePreview;
 }
 
+export type PreviewTone = 'neutral' | 'free' | 'warn';
+
 export interface ActionPreview {
   skill: SkillType;
   actorId: string;
@@ -142,9 +144,30 @@ export interface ActionPreview {
   apCost: number;
   apRefund: number;
   label: string;
+  previewTone?: PreviewTone;
   movePath?: GridPos[];
   pushResult?: PushPreviewResult;
   friendlyFire?: FriendlyFirePreview;
+}
+
+export interface EnemyTurnStep {
+  enemyId: string;
+  kind: EnemyIntentKind;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  targetX: number;
+  targetY: number;
+  rayEndX?: number;
+  rayEndY?: number;
+  hitUnitId?: string;
+  hitX?: number;
+  hitY?: number;
+  damageDealt: number;
+  isFriendlyFire: boolean;
+  targetKilled?: boolean;
+  spawnedKind?: 'FAKE_RIFT' | 'PHANTOM_ENEMY';
 }
 
 export type ActionFeedbackKind =
@@ -174,4 +197,5 @@ export interface ActionFeedbackEvent {
   splashHits?: GridPos[];
   spawnedRifts?: GridPos[];
   friendlyFireHits?: GridPos[];
+  turnSteps?: EnemyTurnStep[];
 }
