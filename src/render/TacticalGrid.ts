@@ -18,6 +18,15 @@ export interface PreviewVisual {
     collided: boolean;
     blockedNoDamage?: boolean;
     immuneAnchored?: boolean;
+    isGrapple?: boolean;
+  };
+  recoilArrow?: {
+    fromCell: GridCell;
+    toCell: GridCell;
+  };
+  astralPullArrow?: {
+    fromCell: GridCell;
+    toCell: GridCell;
   };
   friendlyFireHighlight?: {
     victimCell: GridCell;
@@ -212,6 +221,23 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
   arrowGroup.add(arrowHead);
   previewGroup.add(arrowGroup);
 
+  // Secondary reusable arrow (Conductor recoil or Astral Librarian pull)
+  const auxArrowGroup = new THREE.Group();
+  auxArrowGroup.visible = false;
+  const auxArrowMat = new THREE.MeshBasicMaterial({
+    color: '#d9b589',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const auxArrowShaft = new THREE.Mesh(arrowShaftGeo, auxArrowMat);
+  auxArrowShaft.position.set(0, 0.044, 0.31);
+  const auxArrowHead = new THREE.Mesh(arrowHeadGeo, auxArrowMat);
+  auxArrowHead.position.set(0, 0.045, 0.6);
+  auxArrowGroup.add(auxArrowShaft, auxArrowHead);
+  previewGroup.add(auxArrowGroup);
+
   // Soft dusty-red/amber collision impact ring
   const impactRingGeo = makeHollowFrameGeometry(0.41, 0.31);
   const impactRingMat = new THREE.MeshBasicMaterial({
@@ -378,6 +404,7 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
       activePreview = preview;
       pathLine.visible = false;
       arrowGroup.visible = false;
+      auxArrowGroup.visible = false;
       impactRing.visible = false;
       reticleMesh.visible = false;
       anchoredBlockRing.visible = false;
@@ -388,6 +415,23 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         previewGroup.visible = false;
         return;
       }
+
+      const drawAuxArrow = (fromCell: GridCell, toCell: GridCell, colorHex: string) => {
+        const fw = cellToWorld(fromCell.col, fromCell.row);
+        const tw = cellToWorld(toCell.col, toCell.row);
+        const dx = tw.x - fw.x;
+        const dz = tw.z - fw.z;
+        const rawLen = Math.hypot(dx, dz);
+        if (rawLen < 0.01) return;
+        const shaftLen = Math.max(0.45, rawLen - 0.36);
+        auxArrowGroup.position.set(fw.x, 0, fw.z);
+        auxArrowGroup.rotation.y = Math.atan2(dx, dz);
+        auxArrowMat.color.set(colorHex);
+        auxArrowShaft.scale.z = shaftLen / 0.62;
+        auxArrowShaft.position.z = shaftLen * 0.5;
+        auxArrowHead.position.z = shaftLen - 0.02;
+        auxArrowGroup.visible = true;
+      };
 
       previewGroup.visible = true;
       if (preview.kind === 'MOVE' && preview.movePath && preview.movePath.length >= 2) {
@@ -417,7 +461,13 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
           arrowGroup.rotation.y = angle;
           arrowGroup.visible = true;
 
-          if (preview.pushArrow.collided) {
+          if (preview.pushArrow.isGrapple) {
+            const shaftLen = Math.max(0.55, rawLen - 0.25);
+            arrowMat.color.set('#78c7d4');
+            arrowShaft.scale.z = shaftLen / 0.62;
+            arrowShaft.position.z = shaftLen * 0.5;
+            arrowHead.position.z = shaftLen - 0.01;
+          } else if (preview.pushArrow.collided) {
             const shaftLen = 0.44 + extra;
             arrowMat.color.set('#e07065');
             arrowShaft.scale.z = shaftLen / 0.62;
@@ -450,6 +500,12 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         reticleMat.color.set('#6fd4c0');
         reticleMesh.position.set(tw.x, 0.036, tw.z);
         reticleMesh.visible = true;
+      }
+
+      if (preview.recoilArrow) {
+        drawAuxArrow(preview.recoilArrow.fromCell, preview.recoilArrow.toCell, '#d9b589');
+      } else if (preview.astralPullArrow) {
+        drawAuxArrow(preview.astralPullArrow.fromCell, preview.astralPullArrow.toCell, '#88d4e8');
       }
 
       if (preview.friendlyFireHighlight) {
@@ -523,6 +579,7 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         const pPulse = 0.85 + Math.sin(elapsed * 5.0) * 0.15;
         pathMat.opacity = 0.72 * eased;
         arrowMat.opacity = 0.82 * eased * pPulse;
+        auxArrowMat.opacity = 0.82 * eased * pPulse;
         impactRingMat.opacity = 0.78 * eased * pPulse;
         impactRing.scale.setScalar(0.92 + Math.sin(elapsed * 6.0) * 0.08);
         reticleMat.opacity = 0.8 * eased * pPulse;
@@ -550,6 +607,7 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
       arrowShaftGeo.dispose();
       arrowHeadGeo.dispose();
       arrowMat.dispose();
+      auxArrowMat.dispose();
       impactRingGeo.dispose();
       impactRingMat.dispose();
       reticleGeo.dispose();

@@ -83,8 +83,8 @@ export const PUSHER_PERSONAS: ReadonlyArray<PusherPersonaMeta> = [
     id: 'CONDUCTOR',
     name: '末班列车员',
     unitName: '末班列车员',
-    gain: '检票推拉：射程 2 格直线，可自由使用「推撞」或「牵引」（均触发互撞）',
-    debuff: '基础移动范围固定为 1 格',
+    gain: '移动 2 格；2 格直线「推撞/牵引」可跨裂隙，牵引障碍物或稳固单位可借力跃迁至身前',
+    debuff: '生命上限 2/2；每次「推撞」后自身反向滑退 1 格（受阻停在原地不自伤）',
   },
 ];
 
@@ -100,8 +100,8 @@ export const OBSERVER_PERSONAS: ReadonlyArray<ObserverPersonaMeta> = [
     id: 'ASTRAL_LIBRARIAN',
     name: '星象司书',
     unitName: '星象司书',
-    gain: '全图无限识破；拆穿幻影或裂隙时，相邻真实异常体自动挂「失焦易伤」',
-    debuff: '对真实异常体直接施放「识破」消耗 2 AP',
+    gain: '十字星轨：四向直线无限识破（受障碍与首个真实单位阻挡）；拆穿幻觉顺势拉近后方非稳固敌 1 格',
+    debuff: '不可斜向识破；每回合通过拆穿幻觉最多回复 1 点 AP',
   },
 ];
 
@@ -378,7 +378,10 @@ export class RoguelikeRun {
     this.nodeIndex = 0;
     this.ownedShards = [];
     this.rewardChoices = [];
-    this.allyHp = { 'ally-observer': 3, 'ally-pusher': 3 };
+    this.allyHp = {
+      'ally-observer': 3,
+      'ally-pusher': this.pusherPersona === 'CONDUCTOR' ? 2 : 3,
+    };
     this.totalTurns = 0;
     this.totalUndos = 0;
     this.ending = null;
@@ -404,14 +407,19 @@ export class RoguelikeRun {
     const config = cloneValue(node.stage);
     for (const unit of config.units) {
       if (unit.team === 'ALLY') {
-        const carried = this.allyHp[unit.id];
-        if (carried !== undefined) {
-          unit.hp = Math.max(1, Math.min(unit.maxHp, carried));
-        }
-        if (unit.role === 'PUSHER') {
+        if (unit.role === 'PUSHER' && this.pusherPersona === 'CONDUCTOR') {
+          unit.maxHp = 2;
+          unit.name = PUSHER_PERSONA_MAP[this.pusherPersona].unitName;
+        } else if (unit.role === 'PUSHER') {
           unit.name = PUSHER_PERSONA_MAP[this.pusherPersona].unitName;
         } else if (unit.role === 'OBSERVER') {
           unit.name = OBSERVER_PERSONA_MAP[this.observerPersona].unitName;
+        }
+        const carried = this.allyHp[unit.id];
+        if (carried !== undefined) {
+          unit.hp = Math.max(1, Math.min(unit.maxHp, carried));
+        } else {
+          unit.hp = Math.min(unit.hp, unit.maxHp);
         }
       }
     }

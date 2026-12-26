@@ -508,6 +508,29 @@ export function createTacticalUnitsView(
     side: THREE.DoubleSide,
   });
 
+  const repositionLineMat = new THREE.LineDashedMaterial({
+    color: '#d8c59e',
+    dashSize: 0.14,
+    gapSize: 0.1,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const repositionFrameMat = new THREE.MeshBasicMaterial({
+    color: '#d8c59e',
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const repositionFillMat = new THREE.MeshBasicMaterial({
+    color: '#d8c59e',
+    transparent: true,
+    opacity: 0.11,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
   // Sub-groups
   const tileGroup = new THREE.Group();
   const intentGroup = new THREE.Group();
@@ -972,6 +995,30 @@ export function createTacticalUnitsView(
         );
         fill.position.set(endW.x, 0.016, endW.z);
         intentGroup.add(fill);
+        continue;
+      }
+
+      if (it.kind === 'REPOSITION') {
+        if (it.movePath.length > 0) {
+          const pts: THREE.Vector3[] = [new THREE.Vector3(startW.x, 0.08, startW.z)];
+          for (const step of it.movePath) {
+            const sw = cellToWorld(step.col, step.row);
+            pts.push(new THREE.Vector3(sw.x, 0.08, sw.z));
+          }
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          intentDisposables.push(geo);
+          const line = new THREE.Line(geo, repositionLineMat);
+          line.computeLineDistances();
+          intentGroup.add(line);
+
+          const frame = new THREE.Mesh(intentFrameGeo, repositionFrameMat);
+          frame.position.set(endW.x, 0.0175, endW.z);
+          intentGroup.add(frame);
+
+          const fill = new THREE.Mesh(intentFillGeo, repositionFillMat);
+          fill.position.set(endW.x, 0.016, endW.z);
+          intentGroup.add(fill);
+        }
         continue;
       }
 
@@ -1626,6 +1673,9 @@ export function createTacticalUnitsView(
       }
       dangerBadgeTextures.clear();
       observerDangerBadgeMat.dispose();
+      repositionLineMat.dispose();
+      repositionFrameMat.dispose();
+      repositionFillMat.dispose();
       standeeGeo.dispose();
       contactGeo.dispose();
       contactMat.dispose();

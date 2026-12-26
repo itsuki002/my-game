@@ -388,6 +388,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         intentTitle = '失焦光柱';
         intentSummary = `直线失焦光柱（无视掩体）· 伤害 ${intent.damage} · 命中路径首个单位`;
         intentTone = 'sniper';
+      } else if (intent.kind === 'REPOSITION') {
+        if (unit.role === 'SNIPER_ENEMY') {
+          intentTitle = '调整机位';
+          intentSummary = '调整机位 · 移动 1 格寻找射界';
+          intentTone = 'idle';
+        } else {
+          intentTitle = '调整站位';
+          intentSummary = '调整站位 · 向中路移动 1 格寻找空地';
+          intentTone = 'weaver';
+        }
       } else if (intent.kind === 'WEAVER_RIFT' || intent.kind === 'WEAVER_PHANTOM') {
         intentTitle = intent.kind === 'WEAVER_RIFT' ? '滴落裂隙' : '映出风衣';
         intentSummary = '在预告空地滴落拟态裂隙 / 映出徘徊空风衣';
@@ -699,6 +709,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
     if ((preview.skill === 'PUSH' || preview.skill === 'PULL') && preview.pushResult) {
       const pr = preview.pushResult;
+      if (pr.grappleLeap && actor && pr.actorMoveToX !== undefined && pr.actorMoveToY !== undefined) {
+        return {
+          kind: 'PULL',
+          targetCell: { col: preview.targetX, row: preview.targetY },
+          pushArrow: {
+            fromCell: { col: actor.x, row: actor.y },
+            toCell: { col: pr.actorMoveToX, row: pr.actorMoveToY },
+            collided: false,
+            isGrapple: true,
+          },
+          friendlyFireHighlight,
+        };
+      }
       const toCol =
         pr.collided || pr.blockedNoDamage ? pr.knockbackX + pr.dx : pr.knockbackX;
       const toRow =
@@ -713,6 +736,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
           blockedNoDamage: pr.blockedNoDamage,
           immuneAnchored: pr.immuneToKnockback,
         },
+        recoilArrow:
+          actor &&
+          pr.recoilX !== undefined &&
+          pr.recoilY !== undefined &&
+          !pr.recoilBlocked
+            ? {
+                fromCell: { col: actor.x, row: actor.y },
+                toCell: { col: pr.recoilX, row: pr.recoilY },
+              }
+            : undefined,
         friendlyFireHighlight,
       };
     }
@@ -720,6 +753,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       return {
         kind: 'INSIGHT',
         targetCell: { col: preview.targetX, row: preview.targetY },
+        astralPullArrow:
+          preview.astralPullFrom && preview.astralPullTo
+            ? {
+                fromCell: {
+                  col: preview.astralPullFrom.x,
+                  row: preview.astralPullFrom.y,
+                },
+                toCell: {
+                  col: preview.astralPullTo.x,
+                  row: preview.astralPullTo.y,
+                },
+              }
+            : undefined,
         friendlyFireHighlight,
       };
     }
@@ -947,10 +993,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     if (evt.kind === 'INSIGHT_RIFT' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'RIFT_SHATTER');
-      if (evt.unfocusedSplashHits) {
-        for (const hit of evt.unfocusedSplashHits) {
-          tacticalUnits.spawnBurst(hit.x, hit.y, 'UNFOCUS_MARK');
-        }
+      if (evt.pulledUnitTo) {
+        tacticalUnits.spawnBurst(evt.pulledUnitTo.x, evt.pulledUnitTo.y, 'UNFOCUS_MARK');
       }
       ctx.triggerJuice(0.08, 0.1);
     } else if (evt.kind === 'INSIGHT_PHANTOM' && evt.x !== undefined && evt.y !== undefined) {
@@ -960,10 +1004,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
           tacticalUnits.spawnBurst(hit.x, hit.y, 'PUSH_SPARK');
         }
       }
-      if (evt.unfocusedSplashHits) {
-        for (const hit of evt.unfocusedSplashHits) {
-          tacticalUnits.spawnBurst(hit.x, hit.y, 'UNFOCUS_MARK');
-        }
+      if (evt.pulledUnitTo) {
+        tacticalUnits.spawnBurst(evt.pulledUnitTo.x, evt.pulledUnitTo.y, 'UNFOCUS_MARK');
       }
       ctx.triggerJuice(0.08, 0.12);
     } else if (evt.kind === 'INSIGHT_REAL' && evt.x !== undefined && evt.y !== undefined) {
@@ -975,6 +1017,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         tacticalUnits.spawnBurst(evt.secondaryX, evt.secondaryY, 'UNFOCUS_MARK');
       }
       ctx.triggerJuice(0.06, 0.09);
+    } else if (evt.kind === 'GRAPPLE_LEAP' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
+      ctx.triggerJuice(0.05, 0.08);
     } else if (evt.kind === 'PUSH_COLLISION' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
       if (evt.brokeAnchor && evt.secondaryX !== undefined && evt.secondaryY !== undefined) {
@@ -2345,6 +2390,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
                 emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
               }
             }
+          } else if (step.kind === 'REPOSITION') {
+            emitWorldFloat('调整机位', step.toX, step.toY, 'weaver');
           } else {
             const isPhantomSpawn = step.spawnedKind === 'PHANTOM_ENEMY';
             ctx.tacticalUnits.playWeaverCast(

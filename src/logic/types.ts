@@ -18,7 +18,12 @@ export type SkillType = 'MOVE' | 'INSIGHT' | 'PUSH' | 'PULL';
 export type PusherPersonaId = 'DEFAULT' | 'CONDUCTOR';
 export type ObserverPersonaId = 'DEFAULT' | 'ASTRAL_LIBRARIAN';
 
-export type EnemyIntentKind = 'MELEE' | 'SNIPER_RAY' | 'WEAVER_RIFT' | 'WEAVER_PHANTOM';
+export type EnemyIntentKind =
+  | 'MELEE'
+  | 'SNIPER_RAY'
+  | 'WEAVER_RIFT'
+  | 'WEAVER_PHANTOM'
+  | 'REPOSITION';
 
 export interface GridPos {
   x: number;
@@ -140,6 +145,7 @@ export interface GameState {
   intents: EnemyIntent[];
   status: GameStatus;
   lucidAnchorUsed: boolean;
+  insightApRefundedThisTurn: number;
   rngState: number;
   smokeTiles: SmokeTile[];
   springTiles: GridPos[];
@@ -176,6 +182,12 @@ export interface PushPreviewResult {
   symbiosisReduced?: boolean;
   aftershockDamage?: number;
   springTriggered?: boolean;
+  grappleLeap?: boolean;
+  actorMoveToX?: number;
+  actorMoveToY?: number;
+  recoilX?: number;
+  recoilY?: number;
+  recoilBlocked?: boolean;
   unfocusedBonus: number;
   secondaryUnfocusedBonus: number;
   totalDamage: number;
@@ -199,6 +211,8 @@ export interface ActionPreview {
   consumableId?: ConsumableId;
   movePath?: GridPos[];
   pushResult?: PushPreviewResult;
+  astralPullFrom?: GridPos;
+  astralPullTo?: GridPos;
   friendlyFire?: FriendlyFirePreview;
 }
 
@@ -230,6 +244,7 @@ export type ActionFeedbackKind =
   | 'INSIGHT_SWAP'
   | 'PUSH_HIT'
   | 'PUSH_COLLISION'
+  | 'GRAPPLE_LEAP'
   | 'CONSUMABLE_USE'
   | 'END_TURN'
   | 'UNDO'
@@ -249,6 +264,8 @@ export interface ActionFeedbackEvent {
   apGained?: number;
   splashHits?: GridPos[];
   unfocusedSplashHits?: GridPos[];
+  pulledUnitTo?: GridPos;
+  recoilTo?: GridPos;
   spawnedRifts?: GridPos[];
   friendlyFireHits?: GridPos[];
   turnSteps?: EnemyTurnStep[];
