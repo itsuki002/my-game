@@ -197,7 +197,7 @@ export const ROGUELIKE_NODES: ReadonlyArray<RoguelikeNodeDef> = [
     index: 2,
     biomeId: 'town',
     zoneId: 'town-plaza',
-    title: '暮雾河镇 · 水岸深层',
+    title: '晴昼河镇 · 水岸深层',
     shortTitle: '水岸深层',
     stage: {
       width: 8,

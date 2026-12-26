@@ -1,4 +1,11 @@
-import type { GameStatus, PreviewTone, SkillType } from '../logic/types';
+import { CONSUMABLES_LIST } from '../logic/RpgInventory';
+import type {
+  ConsumableBag,
+  ConsumableId,
+  GameStatus,
+  PreviewTone,
+  SkillType,
+} from '../logic/types';
 
 export interface HUDUnitItem {
   id: string;
@@ -8,6 +15,7 @@ export interface HUDUnitItem {
   maxHp: number;
   hasMoved: boolean;
   hasActed: boolean;
+  freeMoveReady?: boolean;
 }
 
 export interface ApGainVisualEvent {
@@ -44,11 +52,17 @@ export interface TacticalHUDState {
   hideGuide?: boolean;
   suppressVictoryModal?: boolean;
   returnLabel?: string;
+  showBagButton?: boolean;
+  battleBag?: ConsumableBag;
+  consumableUsedThisTurn?: boolean;
+  activeConsumableId?: ConsumableId | null;
+  victoryGoldGained?: number;
 }
 
 export interface TacticalHUDCallbacks {
   onSelectUnit: (unitId: string) => void;
   onSelectSkill: (skill: SkillType) => void;
+  onSelectConsumable?: (id: ConsumableId | null) => void;
   onUndo: () => void;
   onReset: () => void;
   onEndTurn: () => void;
@@ -84,6 +98,12 @@ export function mountTacticalHUD(
   pillEl.className = 'tactical-preview-pill';
   pillEl.style.opacity = '0';
   root.appendChild(pillEl);
+
+  // 2.5 RPG-only floating consumable tray above the bottom dock
+  const bagTray = document.createElement('div');
+  bagTray.className = 'tactical-bag-tray';
+  bagTray.style.display = 'none';
+  root.appendChild(bagTray);
 
   // 3. Compact frosted bottom dock
   const dock = document.createElement('div');
@@ -176,6 +196,8 @@ export function mountTacticalHUD(
   let lastRenderedAp = 0;
   let apFlashUntil = 0;
   let apFlashFromIndex = 0;
+  let bagTrayOpen = false;
+  let lastRenderedState: TacticalHUDState | null = null;
   const floatTimers = new Set<number>();
 
   const clearFloats = () => {
@@ -205,6 +227,50 @@ export function mountTacticalHUD(
     }
   };
 
+  const syncBagTray = (state: TacticalHUDState) => {
+    const canShow =
+      Boolean(state.showBagButton) &&
+      state.status === 'PLAYING' &&
+      bagTrayOpen;
+    if (!canShow) {
+      bagTray.style.display = 'none';
+      pillEl.classList.remove('has-bag-tray');
+      return;
+    }
+
+    const bag = state.battleBag;
+    const used = Boolean(state.consumableUsedThisTurn);
+    const locked = Boolean(state.inputLocked);
+    const items = bag
+      ? CONSUMABLES_LIST.filter((c) => (bag[c.id] ?? 0) > 0)
+      : [];
+
+    bagTray.innerHTML = '';
+    if (items.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'tactical-bag-empty';
+      empty.textContent = '背包为空（可在晴昼河镇林伯杂货铺购入）';
+      bagTray.appendChild(empty);
+    } else {
+      for (const item of items) {
+        const count = bag ? (bag[item.id] ?? 0) : 0;
+        const isActive = state.activeConsumableId === item.id;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `tactical-bag-chip${isActive ? ' is-active' : ''}`;
+        chip.textContent = `${item.name} ×${count}`;
+        chip.title = item.description;
+        chip.disabled = locked || used;
+        chip.addEventListener('click', () => {
+          callbacks.onSelectConsumable?.(isActive ? null : item.id);
+        });
+        bagTray.appendChild(chip);
+      }
+    }
+    bagTray.style.display = 'flex';
+    pillEl.classList.add('has-bag-tray');
+  };
+
   modalLeftBtn.addEventListener('click', () => {
     if (currentStatus === 'DEFEAT') {
       callbacks.onUndo();
@@ -226,6 +292,9 @@ export function mountTacticalHUD(
         }
         clearFloats();
         apFlashUntil = 0;
+        bagTrayOpen = false;
+        bagTray.style.display = 'none';
+        pillEl.classList.remove('has-bag-tray');
         toastText = null;
         activePreviewText = null;
         activePreviewTone = 'neutral';
@@ -234,10 +303,14 @@ export function mountTacticalHUD(
     },
 
     render(state: TacticalHUDState) {
+      lastRenderedState = state;
       currentStatus = state.status;
       activePreviewText = state.previewText;
       activePreviewTone = state.previewTone ?? 'neutral';
       const locked = Boolean(state.inputLocked);
+      if (state.consumableUsedThisTurn || !state.showBagButton || state.status !== 'PLAYING') {
+        bagTrayOpen = false;
+      }
       updatePill();
 
       // Micro-guide
@@ -281,26 +354,62 @@ export function mountTacticalHUD(
         unitTabs.appendChild(tab);
       }
 
-      // Skill buttons with remaining uses & AP cost
+      // Skill buttons with remaining uses & AP cost (+ optional RPG-only bag toggle)
       const selectedAlly = state.allies.find((a) => a.id === state.selectedUnitId);
       skillRow.innerHTML = '';
       for (const skill of state.availableSkills) {
         const sBtn = document.createElement('button');
         sBtn.type = 'button';
-        const isActive = skill === state.selectedSkill;
+        const isActive = !state.activeConsumableId && skill === state.selectedSkill;
         const disabled = locked || !state.usableSkills.includes(skill);
         sBtn.className = `tactical-btn tactical-skill-btn${isActive && !disabled ? ' is-active' : ''}`;
         if (skill === 'MOVE') {
-          sBtn.textContent = selectedAlly?.hasMoved ? '已移动' : '移动 (1/1) · 1 AP';
+          if (selectedAlly?.hasMoved) {
+            sBtn.textContent = '已移动';
+          } else if (selectedAlly?.freeMoveReady) {
+            sBtn.textContent = '移动 (1/1) · 免费';
+          } else {
+            sBtn.textContent = '移动 (1/1) · 1 AP';
+          }
         } else if (skill === 'PUSH') {
           sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '推撞 (1/1) · 1 AP';
         } else {
           sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '识破 (1/1)';
         }
         sBtn.disabled = disabled;
-        sBtn.addEventListener('click', () => callbacks.onSelectSkill(skill));
+        sBtn.addEventListener('click', () => {
+          bagTrayOpen = false;
+          callbacks.onSelectSkill(skill);
+        });
         skillRow.appendChild(sBtn);
       }
+
+      if (state.showBagButton) {
+        const used = Boolean(state.consumableUsedThisTurn);
+        const totalStock = state.battleBag
+          ? CONSUMABLES_LIST.reduce((sum, c) => sum + (state.battleBag?.[c.id] ?? 0), 0)
+          : 0;
+        const bagBtn = document.createElement('button');
+        bagBtn.type = 'button';
+        bagBtn.className = `tactical-btn tactical-skill-btn tactical-bag-btn${bagTrayOpen || state.activeConsumableId ? ' is-active' : ''}`;
+        bagBtn.textContent = used ? '道具 (0/1)' : `🎒 道具 (1/1)`;
+        bagBtn.disabled = locked || state.status !== 'PLAYING' || used;
+        bagBtn.title = totalStock > 0 ? `剩余 ${totalStock} 件道具` : '背包为空';
+        bagBtn.addEventListener('click', () => {
+          if (bagTrayOpen) {
+            bagTrayOpen = false;
+            if (state.activeConsumableId) {
+              callbacks.onSelectConsumable?.(null);
+            }
+          } else {
+            bagTrayOpen = true;
+          }
+          if (lastRenderedState) syncBagTray(lastRenderedState);
+        });
+        skillRow.appendChild(bagBtn);
+      }
+
+      syncBagTray(state);
 
       // System controls
       undoBtn.disabled = locked || !state.canUndo;
@@ -313,7 +422,11 @@ export function mountTacticalHUD(
       if (state.status === 'VICTORY' && !state.suppressVictoryModal) {
         modalBackdrop.style.display = 'flex';
         modalTitle.textContent = '幻觉已收束';
-        modalSub.textContent = `第 ${state.turn} 回合 · 所有真实异常体已收束`;
+        const goldPart =
+          state.victoryGoldGained && state.victoryGoldGained > 0
+            ? ` · 获得 +${state.victoryGoldGained} G`
+            : '';
+        modalSub.textContent = `第 ${state.turn} 回合 · 所有真实异常体已收束${goldPart}`;
         modalLeftBtn.textContent = state.returnLabel ?? '返回站台漫步';
         modalRightBtn.textContent = '再次推演';
       } else if (state.status === 'DEFEAT') {

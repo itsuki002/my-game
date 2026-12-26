@@ -38,7 +38,7 @@ export interface IntentVisualDesc {
 export interface TileOverlayDesc {
   col: number;
   row: number;
-  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE';
+  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING';
 }
 
 export type BurstKind =
@@ -141,10 +141,12 @@ interface BurstState {
 
 interface TileNode {
   key: string;
-  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE';
+  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING';
   group: THREE.Group;
   glitchLayer?: THREE.Mesh;
   glitchMat?: THREE.MeshBasicMaterial;
+  smokePuffs?: THREE.Mesh[];
+  springPad?: THREE.Mesh;
   popAge: number;
 }
 
@@ -358,6 +360,35 @@ export function createTacticalUnitsView(
     emissiveIntensity: 0.22,
     roughness: 0.58,
     metalness: 0.06,
+  });
+
+  // Shared tactical item tile overlays (Smoke Bomb & Pocket Spring)
+  const smokePuffGeo = new THREE.DodecahedronGeometry(0.24, 0);
+  const smokePuffMat = new THREE.MeshStandardMaterial({
+    color: '#d8e3ea',
+    emissive: new THREE.Color('#95b2c2'),
+    emissiveIntensity: 0.22,
+    roughness: 0.95,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+  });
+  const springBaseGeo = new THREE.CylinderGeometry(0.32, 0.36, 0.04, 8);
+  const springCoilGeo = new THREE.TorusGeometry(0.18, 0.032, 6, 12);
+  springCoilGeo.rotateX(Math.PI / 2);
+  const springPadGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.045, 8);
+  const springBaseMat = new THREE.MeshStandardMaterial({
+    color: '#46505e',
+    roughness: 0.45,
+    metalness: 0.72,
+  });
+  const springBrassMat = new THREE.MeshStandardMaterial({
+    color: '#e5ba62',
+    emissive: new THREE.Color('#a37b2c'),
+    emissiveIntensity: 0.25,
+    roughness: 0.35,
+    metalness: 0.68,
   });
 
   const intentFrameGeo = makeHollowRingGeo(0.44, 0.38);
@@ -961,7 +992,7 @@ export function createTacticalUnitsView(
   const syncTileOverlays = (tiles: TileOverlayDesc[]) => {
     const seen = new Set<string>();
     for (const td of tiles) {
-      const key = `${td.col},${td.row}`;
+      const key = `${td.col},${td.row}:${td.kind}`;
       seen.add(key);
       const existing = tileNodes.get(key);
       if (existing && existing.kind === td.kind) continue;
@@ -995,7 +1026,7 @@ export function createTacticalUnitsView(
 
         tileGroup.add(tg);
         tileNodes.set(key, { key, kind: td.kind, group: tg, glitchLayer, glitchMat, popAge: 1 });
-      } else {
+      } else if (td.kind === 'LUCID_BRIDGE') {
         const slab = new THREE.Mesh(bridgeGeo, bridgeMat);
         slab.position.y = 0.01;
         slab.receiveShadow = true;
@@ -1005,6 +1036,39 @@ export function createTacticalUnitsView(
 
         tileGroup.add(tg);
         tileNodes.set(key, { key, kind: td.kind, group: tg, popAge: 0 });
+      } else if (td.kind === 'SMOKE') {
+        const offsets: Array<[number, number, number, number]> = [
+          [-0.16, 0.34, 0.08, 1.05],
+          [0.18, 0.44, -0.1, 1.2],
+          [0.0, 0.56, 0.14, 0.92],
+        ];
+        const smokePuffs: THREE.Mesh[] = [];
+        for (const [ox, oy, oz, s] of offsets) {
+          const puff = new THREE.Mesh(smokePuffGeo, smokePuffMat);
+          puff.position.set(ox, oy, oz);
+          puff.scale.setScalar(s);
+          puff.castShadow = false;
+          puff.receiveShadow = false;
+          tg.add(puff);
+          smokePuffs.push(puff);
+        }
+        tileGroup.add(tg);
+        tileNodes.set(key, { key, kind: td.kind, group: tg, smokePuffs, popAge: 0 });
+      } else {
+        const base = new THREE.Mesh(springBaseGeo, springBaseMat);
+        base.position.y = 0.03;
+        base.receiveShadow = true;
+        const coil1 = new THREE.Mesh(springCoilGeo, springBrassMat);
+        coil1.position.y = 0.07;
+        const coil2 = new THREE.Mesh(springCoilGeo, springBrassMat);
+        coil2.position.y = 0.12;
+        const pad = new THREE.Mesh(springPadGeo, springBrassMat);
+        pad.position.y = 0.16;
+        pad.castShadow = true;
+        tg.add(base, coil1, coil2, pad);
+        tg.scale.setScalar(1.08);
+        tileGroup.add(tg);
+        tileNodes.set(key, { key, kind: td.kind, group: tg, springPad: pad, popAge: 0 });
       }
     }
 
@@ -1437,6 +1501,22 @@ export function createTacticalUnitsView(
           const t = tn.popAge / 0.26;
           const s = THREE.MathUtils.lerp(1.12, 1.0, 1 - Math.pow(1 - t, 3));
           tn.group.scale.setScalar(s);
+        } else if (tn.kind === 'SMOKE' && tn.smokePuffs) {
+          tn.smokePuffs.forEach((p, idx) => {
+            p.position.y =
+              (idx === 0 ? 0.34 : idx === 1 ? 0.44 : 0.56) +
+              Math.sin(elapsed * 2.2 + idx * 1.7 + tn.group.position.x) * 0.045;
+            p.rotation.y = elapsed * (0.28 + idx * 0.12);
+          });
+        } else if (tn.kind === 'SPRING') {
+          if (tn.popAge < 0.22) {
+            tn.popAge = Math.min(0.22, tn.popAge + dt);
+            const t = tn.popAge / 0.22;
+            tn.group.scale.setScalar(THREE.MathUtils.lerp(1.16, 1.0, 1 - Math.pow(1 - t, 3)));
+          }
+          if (tn.springPad) {
+            tn.springPad.position.y = 0.16 + Math.sin(elapsed * 3.8 + tn.group.position.x) * 0.014;
+          }
         }
       }
 
@@ -1548,6 +1628,13 @@ export function createTacticalUnitsView(
       riftBaseMat.dispose();
       bridgeGeo.dispose();
       bridgeMat.dispose();
+      smokePuffGeo.dispose();
+      smokePuffMat.dispose();
+      springBaseGeo.dispose();
+      springCoilGeo.dispose();
+      springPadGeo.dispose();
+      springBaseMat.dispose();
+      springBrassMat.dispose();
       intentFrameGeo.dispose();
       intentFillGeo.dispose();
       intentFrameMat.dispose();

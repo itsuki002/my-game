@@ -8,6 +8,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 export interface PostProcessHandle {
   composer: EffectComposer;
   setSize: (width: number, height: number, pixelRatio: number) => void;
+  setParams: (opts: {
+    bloomStrength?: number;
+    bloomThreshold?: number;
+    vignetteStrength?: number;
+  }) => void;
   dispose: () => void;
 }
 
@@ -142,6 +147,13 @@ export function createPostProcess(
         newHeight * newPixelRatio,
       );
       tiltShiftPass.uniforms.uMaxBlur.value = 4.5 * newPixelRatio;
+    },
+    setParams(opts) {
+      if (opts.bloomStrength !== undefined) bloomPass.strength = opts.bloomStrength;
+      if (opts.bloomThreshold !== undefined) bloomPass.threshold = opts.bloomThreshold;
+      if (opts.vignetteStrength !== undefined) {
+        tiltShiftPass.uniforms.uVignetteStrength.value = opts.vignetteStrength;
+      }
     },
     dispose() {
       bloomPass.dispose();

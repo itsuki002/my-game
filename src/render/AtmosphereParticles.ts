@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type ParticleMode = 'rain_dust' | 'golden_dust' | 'dusk_mist';
+export type ParticleMode = 'rain_dust' | 'golden_dust' | 'dusk_mist' | 'sunny_breeze';
 
 export interface AtmosphereBounds {
   minX: number;
@@ -77,6 +77,9 @@ function buildMoteLayer(
     anchorRatio?: number;
     anchorRadiusMax?: number;
     area?: { minX: number; maxX: number; minZ: number; maxZ: number };
+    blending?: THREE.Blending;
+    windX?: number;
+    windZ?: number;
   },
 ): {
   points: THREE.Points;
@@ -86,6 +89,9 @@ function buildMoteLayer(
   positions: Float32Array;
   posAttr: THREE.BufferAttribute;
   motes: MoteState[];
+  area: { minX: number; maxX: number; minZ: number; maxZ: number };
+  windX: number;
+  windZ: number;
 } {
   const positions = new Float32Array(count * 3);
   const motes: MoteState[] = [];
@@ -140,12 +146,23 @@ function buildMoteLayer(
     sizeAttenuation: true,
     transparent: true,
     opacity: opts.opacity,
-    blending: THREE.AdditiveBlending,
+    blending: opts.blending ?? THREE.AdditiveBlending,
     depthWrite: false,
   });
 
   const points = new THREE.Points(geo, mat);
-  return { points, geo, mat, tex, positions, posAttr, motes };
+  return {
+    points,
+    geo,
+    mat,
+    tex,
+    positions,
+    posAttr,
+    motes,
+    area,
+    windX: opts.windX ?? 0,
+    windZ: opts.windZ ?? 0,
+  };
 }
 
 export function createAtmosphereParticles(
@@ -156,7 +173,14 @@ export function createAtmosphereParticles(
 ): AtmosphereHandle {
   const group = new THREE.Group();
 
-  let seed = mode === 'rain_dust' ? 918273 : mode === 'dusk_mist' ? 739151 : 514829;
+  let seed =
+    mode === 'rain_dust'
+      ? 918273
+      : mode === 'dusk_mist'
+        ? 739151
+        : mode === 'sunny_breeze'
+          ? 342817
+          : 514829;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
@@ -221,6 +245,51 @@ export function createAtmosphereParticles(
     });
     group.add(goldLayer.points, mistLayer.points);
     moteLayers.push(goldLayer, mistLayer);
+  } else if (mode === 'sunny_breeze') {
+    // 72 total particles (<= 80 daytime budget): 48 sunlit cream motes + 24 gentle pink/cream breeze petals
+    const area = bounds
+      ? { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ }
+      : { minX: -11.5, maxX: 11.5, minZ: -8.5, maxZ: 8.5 };
+    const sunlitLayer = buildMoteLayer(48, [], rand, {
+      color: '#fff9e8',
+      size: 0.14,
+      opacity: 0.68,
+      minVy: 0.025,
+      maxVy: 0.06,
+      driftAmpMin: 0.16,
+      driftAmpMax: 0.34,
+      minY: bounds?.minY ?? 0.25,
+      maxY: bounds?.maxY ?? 3.6,
+      anchorRatio: 0,
+      area,
+      blending: THREE.NormalBlending,
+      windX: 0.18,
+      windZ: 0.06,
+      innerRgba: 'rgba(255, 253, 240, 0.95)',
+      midRgba: 'rgba(255, 244, 210, 0.56)',
+      outerRgba: 'rgba(255, 244, 210, 0.0)',
+    });
+    const petalLayer = buildMoteLayer(24, [], rand, {
+      color: '#ffdbe3',
+      size: 0.18,
+      opacity: 0.78,
+      minVy: -0.22,
+      maxVy: -0.1,
+      driftAmpMin: 0.25,
+      driftAmpMax: 0.48,
+      minY: 0.15,
+      maxY: bounds?.maxY ?? 3.8,
+      anchorRatio: 0,
+      area,
+      blending: THREE.NormalBlending,
+      windX: 0.38,
+      windZ: 0.14,
+      innerRgba: 'rgba(255, 232, 238, 0.96)',
+      midRgba: 'rgba(255, 206, 220, 0.7)',
+      outerRgba: 'rgba(255, 206, 220, 0.0)',
+    });
+    group.add(sunlitLayer.points, petalLayer.points);
+    moteLayers.push(sunlitLayer, petalLayer);
   } else {
     const goldLayer = buildMoteLayer(60, lampAnchors, rand, {
       color: '#ffd98a',
@@ -307,11 +376,24 @@ export function createAtmosphereParticles(
     update(dt: number, elapsed: number) {
       for (const layer of moteLayers) {
         const count = layer.motes.length;
+        const { minX, maxX, minZ, maxZ } = layer.area;
         for (let i = 0; i < count; i++) {
           const m = layer.motes[i];
           m.y += m.vy * dt;
           if (m.y > m.maxY) {
             m.y = m.minY;
+          } else if (m.y < m.minY) {
+            m.y = m.maxY;
+          }
+          if (layer.windX !== 0) {
+            m.baseX += layer.windX * dt;
+            if (m.baseX > maxX) m.baseX = minX;
+            else if (m.baseX < minX) m.baseX = maxX;
+          }
+          if (layer.windZ !== 0) {
+            m.baseZ += layer.windZ * dt;
+            if (m.baseZ > maxZ) m.baseZ = minZ;
+            else if (m.baseZ < minZ) m.baseZ = maxZ;
           }
           const x = m.baseX + Math.sin(elapsed * m.driftFreq + m.phase) * m.driftAmp;
           const z = m.baseZ + Math.cos(elapsed * m.driftFreq * 0.8 + m.phase * 1.3) * m.driftAmp;

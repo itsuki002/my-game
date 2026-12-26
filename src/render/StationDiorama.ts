@@ -42,7 +42,7 @@ export interface DioramaResult {
     platformTopY: number;
     trackTopY: number;
   };
-  update: (elapsed: number) => void;
+  update: (elapsed: number, camera?: THREE.Camera) => void;
   dispose: () => void;
 }
 

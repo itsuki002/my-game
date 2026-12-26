@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import { getBiome } from '../biomes';
-import type { AnomalyAnchor, BiomeId, TacticalZone } from '../biomes/BiomeTypes';
+import type {
+  AnomalyAnchor,
+  BiomeId,
+  TacticalZone,
+  WorldInteractable,
+} from '../biomes/BiomeTypes';
+import {
+  CHEST_PLATEAU_ID,
+  RPG_VICTORY_GOLD,
+  RpgProfileManager,
+  createEmptyBag,
+  type RpgActionResult,
+  type RpgProfileState,
+} from '../logic/RpgInventory';
 import {
   RoguelikeRun,
   type RoguelikeRunSnapshot,
@@ -9,8 +22,13 @@ import { TacticalEngine } from '../logic/TacticalEngine';
 import type {
   ActionFeedbackEvent,
   ActionPreview,
+  AllyUnitId,
+  ConsumableId,
   DepthModifierId,
+  EquipmentId,
+  EquipmentSlot,
   MemoryShardId,
+  RpgBattleOptions,
   SkillType,
 } from '../logic/types';
 import type { StationSceneContext } from '../render/SceneSetup';
@@ -34,7 +52,8 @@ export type AppMode = 'RPG' | 'ROGUELIKE';
 
 type ExplorePrompt =
   | { kind: 'portal'; label: string }
-  | { kind: 'anomaly'; zoneId: string; label: string };
+  | { kind: 'anomaly'; zoneId: string; label: string }
+  | { kind: 'interactable'; interactable: WorldInteractable; label: string };
 
 export interface SceneBridgeHandle {
   getMode: () => SceneMode;
@@ -42,6 +61,7 @@ export interface SceneBridgeHandle {
   getBiomeId: () => BiomeId;
   getActiveZoneName: () => string | null;
   getRoguelikeSnapshot: () => RoguelikeRunSnapshot;
+  getRpgProfile: () => RpgProfileState;
   setMode: (nextMode: SceneMode) => void;
   toggleMode: () => void;
   enterTacticalZone: (zoneId?: string) => void;
@@ -55,8 +75,18 @@ export interface SceneBridgeHandle {
   chooseRoguelikeShard: (id: MemoryShardId) => void;
   restartRoguelikeRun: () => void;
   exitRoguelikeToRpg: () => void;
+  buyConsumable: (id: ConsumableId) => RpgActionResult;
+  buyEquipment: (id: EquipmentId) => RpgActionResult;
+  equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
+  unequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
+  openChest: (chestId: string) => RpgActionResult;
+  acceptParcelQuest: () => RpgActionResult;
+  collectParcel: () => RpgActionResult;
+  completeParcelQuest: () => RpgActionResult;
+  setModalBlocked: (blocked: boolean) => void;
   selectUnit: (unitId: string) => void;
   selectSkill: (skill: SkillType) => void;
+  selectConsumable: (id: ConsumableId | null) => void;
   undo: () => void;
   reset: () => void;
   endTurn: () => void;
@@ -71,6 +101,8 @@ export interface SceneBridgeHandle {
   onWorldFloat: (listener: (ev: WorldFloatEvent) => void) => () => void;
   onEnemyInspect: (listener: (data: EnemyInspectData | null) => void) => () => void;
   onRoguelikeChange: (listener: (snapshot: RoguelikeRunSnapshot) => void) => () => void;
+  onRpgProfileChange: (listener: (profile: RpgProfileState) => void) => () => void;
+  onWorldInteract: (listener: (interactable: WorldInteractable) => void) => () => void;
   dispose: () => void;
 }
 
@@ -174,9 +206,26 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     return best;
   };
 
+  const rpgProfile = new RpgProfileManager();
+  const getRpgBattleOptions = (): RpgBattleOptions => {
+    const p = rpgProfile.getState();
+    return {
+      loadouts: p.loadouts,
+      battleBag: p.consumables,
+    };
+  };
+  const syncWorldInteractableVisuals = () => {
+    const p = rpgProfile.getState();
+    ctx.diorama.syncWorldState?.({
+      chestOpened: p.openedChests.includes(CHEST_PLATEAU_ID),
+      parcelVisible: p.questState === 'ACCEPTED',
+    });
+  };
+  syncWorldInteractableVisuals();
+
   let activeZone: TacticalZone = getZonesForCurrentBiome()[0];
   let loadedZoneId: string | null = activeZone.id;
-  const rpgEngine = new TacticalEngine(activeZone.stage);
+  const rpgEngine = new TacticalEngine(activeZone.stage, undefined, getRpgBattleOptions());
   const rogueEngine = new TacticalEngine(activeZone.stage);
   const rogueRun = new RoguelikeRun();
 
@@ -184,6 +233,12 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const getEngine = () => (appMode === 'ROGUELIKE' ? rogueEngine : rpgEngine);
   let savedRpgState: { biomeId: BiomeId; heroX: number; heroZ: number } | null = null;
   let rewardTimer: number | null = null;
+
+  let rpgProfileDirty = false;
+  let isOverlayModalOpen = false;
+  let activeConsumableId: ConsumableId | null = null;
+  let rpgVictoryRewarded = false;
+  let victoryGoldGained = 0;
 
   let mode: SceneMode = 'EXPLORE';
   let isSwitchingBiome = false;
@@ -213,7 +268,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const worldFloatListeners = new Set<(ev: WorldFloatEvent) => void>();
   const inspectListeners = new Set<(data: EnemyInspectData | null) => void>();
   const roguelikeListeners = new Set<(snapshot: RoguelikeRunSnapshot) => void>();
+  const rpgProfileListeners = new Set<(profile: RpgProfileState) => void>();
+  const worldInteractListeners = new Set<(interactable: WorldInteractable) => void>();
   const projVec = new THREE.Vector3();
+
+  const emitRpgProfile = () => {
+    syncWorldInteractableVisuals();
+    const p = rpgProfile.getState();
+    for (const cb of rpgProfileListeners) cb(p);
+  };
 
   const emitRoguelike = () => {
     const snap = rogueRun.getSnapshot();
@@ -555,7 +618,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     if (state.status !== 'PLAYING') return false;
     const unit = state.units.find((u) => u.id === unitId && u.team === 'ALLY');
     if (!unit) return false;
-    if (skill === 'MOVE') return state.ap > 0 && !unit.hasMoved;
+    if (skill === 'MOVE') return (engine.canMoveForFree(unit.id) || state.ap > 0) && !unit.hasMoved;
     if (skill === 'PUSH') return state.ap > 0 && !unit.hasActed;
     return !unit.hasActed && (state.ap > 0 || engine.getValidTargets(unit.id, 'INSIGHT').length > 0);
   };
@@ -585,7 +648,14 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const buildPreviewVisual = (preview: ActionPreview | null): PreviewVisual | null => {
-    if (!preview || !selectedUnitId) return null;
+    if (!preview) return null;
+    if (preview.consumableId) {
+      return {
+        kind: 'ITEM',
+        targetCell: { col: preview.targetX, row: preview.targetY },
+      };
+    }
+    if (!selectedUnitId) return null;
     const state = getEngine().getState();
     const actor = state.units.find((u) => u.id === selectedUnitId);
 
@@ -678,7 +748,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       anchored: Boolean(u.anchored),
       unfocused: Boolean(u.unfocused),
       dimmed: u.team === 'ALLY' && u.hasMoved && u.hasActed,
-      selected: u.id === selectedUnitId && state.status === 'PLAYING',
+      selected: u.id === selectedUnitId && state.status === 'PLAYING' && !activeConsumableId,
       hasMoved: u.hasMoved,
       hasActed: u.hasActed,
       incomingDamage: u.team === 'ALLY' ? (incomingDmg[u.id] ?? 0) : 0,
@@ -721,28 +791,56 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         }
       }
     }
+    for (const s of state.smokeTiles) {
+      tileDescs.push({ col: s.x, row: s.y, kind: 'SMOKE' });
+    }
+    for (const sp of state.springTiles) {
+      tileDescs.push({ col: sp.x, row: sp.y, kind: 'SPRING' });
+    }
 
     tacticalUnits.syncState(unitDescs, intentDescs, tileDescs);
     ctx.requestShadowUpdate();
 
-    if (mode === 'TACTICAL' && selectedUnitId && state.status === 'PLAYING') {
-      const valid = engine.getValidTargets(selectedUnitId, selectedSkill);
-      tacticalGrid.setValidTargets(
-        valid.map((p) => ({ col: p.x, row: p.y })),
-        selectedSkill,
-      );
+    if (appMode === 'RPG' && activeConsumableId && !rpgEngine.canUseConsumable(activeConsumableId)) {
+      activeConsumableId = null;
+    }
+
+    if (mode === 'TACTICAL' && state.status === 'PLAYING') {
+      if (appMode === 'RPG' && activeConsumableId) {
+        const valid = rpgEngine.getValidConsumableTargets(activeConsumableId);
+        tacticalGrid.setValidTargets(
+          valid.map((p) => ({ col: p.x, row: p.y })),
+          'ITEM',
+        );
+      } else if (selectedUnitId) {
+        const valid = engine.getValidTargets(selectedUnitId, selectedSkill);
+        tacticalGrid.setValidTargets(
+          valid.map((p) => ({ col: p.x, row: p.y })),
+          selectedSkill,
+        );
+      } else {
+        tacticalGrid.clearValidTargets();
+      }
     } else {
       tacticalGrid.clearValidTargets();
     }
 
     let previewObj: ActionPreview | null = null;
-    if (mode === 'TACTICAL' && selectedUnitId && pendingTarget && state.status === 'PLAYING') {
-      previewObj = engine.previewAction(
-        selectedUnitId,
-        selectedSkill,
-        pendingTarget.col,
-        pendingTarget.row,
-      );
+    if (mode === 'TACTICAL' && pendingTarget && state.status === 'PLAYING') {
+      if (appMode === 'RPG' && activeConsumableId) {
+        previewObj = rpgEngine.previewConsumable(
+          activeConsumableId,
+          pendingTarget.col,
+          pendingTarget.row,
+        );
+      } else if (selectedUnitId) {
+        previewObj = engine.previewAction(
+          selectedUnitId,
+          selectedSkill,
+          pendingTarget.col,
+          pendingTarget.row,
+        );
+      }
       if (!previewObj) {
         pendingTarget = null;
       }
@@ -769,6 +867,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         maxHp: u.maxHp,
         hasMoved: u.hasMoved,
         hasActed: u.hasActed,
+        freeMoveReady: engine.canMoveForFree(u.id),
       }));
 
     const availableSkills = selectedUnitId ? engine.getSkillsForUnit(selectedUnitId) : [];
@@ -794,6 +893,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       showGuide,
       hideGuide: appMode === 'ROGUELIKE',
       suppressVictoryModal: appMode === 'ROGUELIKE',
+      showBagButton: appMode === 'RPG',
+      battleBag: appMode === 'RPG' ? state.battleBag : undefined,
+      consumableUsedThisTurn: appMode === 'RPG' ? state.consumableUsedThisTurn : false,
+      activeConsumableId: appMode === 'RPG' ? activeConsumableId : null,
+      victoryGoldGained: appMode === 'RPG' ? victoryGoldGained : 0,
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
@@ -845,6 +949,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     } else if (evt.kind === 'PUSH_HIT' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
       ctx.triggerJuice(0.04, 0.08);
+    } else if (evt.kind === 'CONSUMABLE_USE' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
+      ctx.triggerJuice(0.04, 0.06);
     } else if (
       !skipEndTurnBursts &&
       evt.kind === 'END_TURN' &&
@@ -863,7 +970,22 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       }
     }
 
-    if (evt.message) {
+    // Commit RPG victory reward BEFORE syncTacticalVisuals so modal displays +25 G immediately
+    let victoryToast: string | null = null;
+    if (appMode === 'RPG' && !rpgVictoryRewarded) {
+      const st = rpgEngine.getState();
+      if (st.status === 'VICTORY') {
+        rpgVictoryRewarded = true;
+        victoryGoldGained = RPG_VICTORY_GOLD;
+        rpgProfile.commitBattleVictory(st.battleBag ?? createEmptyBag(), RPG_VICTORY_GOLD);
+        emitRpgProfile();
+        victoryToast = `战斗胜利！获得 +${RPG_VICTORY_GOLD} G`;
+      }
+    }
+
+    if (victoryToast) {
+      emitToast(victoryToast);
+    } else if (evt.message) {
       emitToast(evt.message);
     }
 
@@ -906,6 +1028,13 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const executeOnCell = (col: number, row: number) => {
+    if (appMode === 'RPG' && activeConsumableId) {
+      const itemId = activeConsumableId;
+      activeConsumableId = null;
+      const evt = rpgEngine.executeConsumable(itemId, col, row);
+      handleFeedback(evt, false);
+      return;
+    }
     if (!selectedUnitId) return;
     const engine = getEngine();
     let evt: ActionFeedbackEvent;
@@ -947,7 +1076,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
 
     activeZone = targetZone;
-    if (loadedZoneId !== targetZone.id) {
+    const needsReload =
+      loadedZoneId !== targetZone.id ||
+      rpgEngine.getState().status !== 'PLAYING' ||
+      (rpgProfileDirty && !rpgEngine.canUndo());
+    if (needsReload) {
       ctx.setActiveGridSpec({
         originX: targetZone.originX,
         originZ: targetZone.originZ,
@@ -956,16 +1089,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         cellSize: targetZone.cellSize,
         elevation: targetZone.elevation,
       });
-      rpgEngine.loadStage(targetZone.stage);
+      rpgEngine.loadStage(targetZone.stage, undefined, getRpgBattleOptions());
+      rpgProfileDirty = false;
+      rpgVictoryRewarded = false;
+      victoryGoldGained = 0;
+      activeConsumableId = null;
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       showGuide = true;
       loadedZoneId = targetZone.id;
-    } else if (rpgEngine.getState().status !== 'PLAYING') {
-      rpgEngine.loadStage(targetZone.stage);
-      selectedUnitId = 'ally-observer';
-      selectedSkill = 'INSIGHT';
-      showGuide = true;
     }
 
     mode = 'TACTICAL';
@@ -1036,6 +1168,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
 
     mode = 'EXPLORE';
+    activeConsumableId = null;
     const pose = computePresetPose('EXPLORE', w, h);
 
     controls.enabled = false;
@@ -1100,10 +1233,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       switchTimer = null;
       const targetBiome = getBiome(targetId);
       ctx.loadBiome(targetBiome);
+      syncWorldInteractableVisuals();
 
       activeZone = getZonesForCurrentBiome()[0];
       loadedZoneId = activeZone.id;
-      rpgEngine.loadStage(activeZone.stage);
+      rpgEngine.loadStage(activeZone.stage, undefined, getRpgBattleOptions());
+      rpgProfileDirty = false;
+      rpgVictoryRewarded = false;
+      victoryGoldGained = 0;
+      activeConsumableId = null;
 
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
@@ -1291,6 +1429,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       if (restore && ctx.currentBiome.id !== restore.biomeId) {
         ctx.loadBiome(getBiome(restore.biomeId));
       }
+      syncWorldInteractableVisuals();
 
       const zones = getZonesForCurrentBiome();
       activeZone = zones[0];
@@ -1302,6 +1441,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
+      activeConsumableId = null;
       pendingTarget = null;
       hoveredCell = null;
 
@@ -1341,7 +1481,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }, BIOME_FADE_MS);
   }
 
-  // --- Raycasting for Multi-Surface Terrain, Tactical Plane, Portal Door & Anomalies ---
+  const activateInteractable = (target: WorldInteractable) => {
+    forcedPrompt = null;
+    setExplorePrompt(null);
+    pressedKeys.clear();
+    character.stopMovement();
+    if (target.kind === 'bench_rest') {
+      openRoguelikePrep();
+      return;
+    }
+    for (const cb of worldInteractListeners) cb(target);
+  };
+
+  // --- Raycasting for Multi-Surface Terrain, Tactical Plane, Portal Door, Anomalies & Interactables ---
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const worldNormal = new THREE.Vector3();
@@ -1370,6 +1522,18 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     for (const anomaly of list) {
       const hits = raycaster.intersectObjects(anomaly.hitMeshes, false);
       if (hits.length > 0) return anomaly;
+    }
+    return null;
+  };
+
+  const pickInteractable = (clientX: number, clientY: number): WorldInteractable | null => {
+    const list = ctx.diorama.interactables;
+    if (!list || list.length === 0) return null;
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    for (const item of list) {
+      if (item.isAvailable && !item.isAvailable()) continue;
+      const hits = raycaster.intersectObjects(item.hitMeshes, false);
+      if (hits.length > 0) return item;
     }
     return null;
   };
@@ -1425,6 +1589,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       mode !== 'TACTICAL' ||
       isSwitchingBiome ||
       isPlayingEnemyTurn ||
+      isOverlayModalOpen ||
       (appMode === 'ROGUELIKE' && rogueRun.getSnapshot().phase !== 'BATTLE') ||
       e.pointerType !== 'mouse' ||
       e.buttons !== 0
@@ -1458,11 +1623,18 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     const hoveredEnemy = state.units.find(
       (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
     );
-    if (!inspectPinned) {
+    if (!inspectPinned && !activeConsumableId) {
       setInspectedEnemy(hoveredEnemy ? hoveredEnemy.id : null, false);
     }
 
-    if (selectedUnitId) {
+    if (appMode === 'RPG' && activeConsumableId) {
+      const preview = rpgEngine.previewConsumable(activeConsumableId, cell.col, cell.row);
+      if (preview) {
+        pendingTarget = cell;
+        syncTacticalVisuals(false);
+        return;
+      }
+    } else if (selectedUnitId) {
       const preview = engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row);
       if (preview) {
         pendingTarget = cell;
@@ -1481,7 +1653,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const onPointerUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
-    const modalBlocking = rogueRun.getSnapshot().phase !== 'INACTIVE' && rogueRun.getSnapshot().phase !== 'BATTLE';
+    const modalBlocking =
+      isOverlayModalOpen ||
+      (rogueRun.getSnapshot().phase !== 'INACTIVE' && rogueRun.getSnapshot().phase !== 'BATTLE');
     if (
       primaryPointerId === e.pointerId &&
       !wasMultiTouch &&
@@ -1492,8 +1666,27 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist < TAP_THRESHOLD_PX) {
         if (mode === 'EXPLORE') {
-          const hitAnomaly = pickAnomaly(e.clientX, e.clientY);
-          if (hitAnomaly) {
+          const hitInteractable = pickInteractable(e.clientX, e.clientY);
+          const hitAnomaly = !hitInteractable ? pickAnomaly(e.clientX, e.clientY) : null;
+          if (hitInteractable) {
+            const pos = character.getPosition();
+            const d = Math.hypot(
+              pos.x - hitInteractable.position.x,
+              pos.z - hitInteractable.position.z,
+            );
+            if (d <= hitInteractable.interactRadius) {
+              activateInteractable(hitInteractable);
+            } else {
+              character.moveTo(hitInteractable.position.x, hitInteractable.position.z);
+              const prompt: ExplorePrompt = {
+                kind: 'interactable',
+                interactable: hitInteractable,
+                label: hitInteractable.label,
+              };
+              forcedPrompt = prompt;
+              setExplorePrompt(prompt);
+            }
+          } else if (hitAnomaly) {
             const pos = character.getPosition();
             const d = Math.hypot(pos.x - hitAnomaly.position.x, pos.z - hitAnomaly.position.z);
             if (d <= hitAnomaly.interactRadius) {
@@ -1536,8 +1729,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
             );
             const isValidTarget =
-              selectedUnitId !== null &&
-              engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row) !== null;
+              appMode === 'RPG' && activeConsumableId
+                ? rpgEngine.previewConsumable(activeConsumableId, cell.col, cell.row) !== null
+                : selectedUnitId !== null &&
+                  engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row) !== null;
 
             if (isValidTarget) {
               const sameAsPending =
@@ -1556,7 +1751,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
                 executeOnCell(cell.col, cell.row);
               } else {
                 pendingTarget = cell;
-                if (clickedEnemy) {
+                if (clickedEnemy && !activeConsumableId) {
                   setInspectedEnemy(clickedEnemy.id, true);
                 } else {
                   setInspectedEnemy(null);
@@ -1567,7 +1762,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               const clickedAlly = state.units.find(
                 (u) => u.team === 'ALLY' && u.x === cell.col && u.y === cell.row,
               );
-              if (clickedAlly) {
+              if (activeConsumableId) {
+                activeConsumableId = null;
+                pendingTarget = null;
+                syncTacticalVisuals(false);
+              } else if (clickedAlly) {
                 selectedUnitId = clickedAlly.id;
                 pendingTarget = null;
                 setInspectedEnemy(null);
@@ -1613,6 +1812,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const worldUp = new THREE.Vector3(0, 1, 0);
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (isOverlayModalOpen) return;
     const k = e.key.toLowerCase();
     if (k === 'q' || k === 'e') {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1731,8 +1931,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
 
     if (mode === 'EXPLORE' && !isSwitchingBiome) {
-      // Keyboard roaming
-      if (pressedKeys.size > 0) {
+      // Keyboard roaming (paused while dialogue / shop / inventory modal is open)
+      if (!isOverlayModalOpen && pressedKeys.size > 0) {
         let fwdInput = 0;
         let rightInput = 0;
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) fwdInput += 1;
@@ -1762,7 +1962,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
       const pos = character.getPosition();
 
-      // Combined proximity check for Portal Door + Anomaly Tactical Slices
+      // Combined proximity check for Portal Door + Anomaly Tactical Slices + Town Interactables
       let bestPrompt: ExplorePrompt | null = null;
       let bestDist = Infinity;
 
@@ -1783,10 +1983,32 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         }
       }
 
-      if (bestPrompt) {
+      if (ctx.diorama.interactables) {
+        for (const item of ctx.diorama.interactables) {
+          if (item.isAvailable && !item.isAvailable()) continue;
+          const di = Math.hypot(pos.x - item.position.x, pos.z - item.position.z);
+          if (di <= item.interactRadius && di < bestDist) {
+            bestDist = di;
+            bestPrompt = { kind: 'interactable', interactable: item, label: item.label };
+          }
+        }
+      }
+
+      if (isOverlayModalOpen) {
+        setExplorePrompt(null);
+      } else if (bestPrompt) {
         setExplorePrompt(bestPrompt);
       } else if (forcedPrompt) {
-        setExplorePrompt(forcedPrompt);
+        if (
+          forcedPrompt.kind === 'interactable' &&
+          forcedPrompt.interactable.isAvailable &&
+          !forcedPrompt.interactable.isAvailable()
+        ) {
+          forcedPrompt = null;
+          setExplorePrompt(null);
+        } else {
+          setExplorePrompt(forcedPrompt);
+        }
       } else {
         setExplorePrompt(null);
       }
@@ -1842,9 +2064,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     getActiveZoneName: () =>
       (ctx.currentBiome.tacticalZones?.length ?? 0) > 1 ? activeZone.name : null,
     getRoguelikeSnapshot: () => rogueRun.getSnapshot(),
+    getRpgProfile: () => rpgProfile.getState(),
     setMode: applyMode,
     toggleMode() {
-      if (isPlayingEnemyTurn) return;
+      if (isPlayingEnemyTurn || isOverlayModalOpen) return;
       if (appMode === 'ROGUELIKE') {
         exitRoguelikeToRpg();
         return;
@@ -1858,9 +2081,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       switchBiome(ctx.diorama.portal.targetBiomeId);
     },
     activateExplorePrompt() {
-      if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG') return;
+      if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG' || isOverlayModalOpen) return;
       if (activePrompt.kind === 'portal') {
         switchBiome(ctx.diorama.portal.targetBiomeId);
+      } else if (activePrompt.kind === 'interactable') {
+        activateInteractable(activePrompt.interactable);
       } else {
         enterTacticalZone(activePrompt.zoneId);
       }
@@ -1871,8 +2096,78 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     chooseRoguelikeShard,
     restartRoguelikeRun,
     exitRoguelikeToRpg,
+    buyConsumable(id: ConsumableId) {
+      const res = rpgProfile.buyConsumable(id);
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    buyEquipment(id: EquipmentId) {
+      const res = rpgProfile.buyEquipment(id);
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    equipItem(unitId: AllyUnitId, itemId: EquipmentId) {
+      const res = rpgProfile.equipItem(unitId, itemId);
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    unequipSlot(unitId: AllyUnitId, slot: EquipmentSlot) {
+      const res = rpgProfile.unequipSlot(unitId, slot);
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    openChest(chestId: string) {
+      const res = rpgProfile.openChest(chestId);
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    acceptParcelQuest() {
+      const res = rpgProfile.acceptParcelQuest();
+      if (res.ok) {
+        emitRpgProfile();
+      }
+      return res;
+    },
+    collectParcel() {
+      const res = rpgProfile.collectParcel();
+      if (res.ok) {
+        emitRpgProfile();
+      }
+      return res;
+    },
+    completeParcelQuest() {
+      const res = rpgProfile.completeParcelQuest();
+      if (res.ok) {
+        rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    setModalBlocked(blocked: boolean) {
+      isOverlayModalOpen = blocked;
+      if (blocked) {
+        pressedKeys.clear();
+        character.stopMovement();
+      }
+    },
     selectUnit(unitId: string) {
       if (isPlayingEnemyTurn) return;
+      activeConsumableId = null;
       selectedUnitId = unitId;
       pendingTarget = null;
       setInspectedEnemy(null);
@@ -1880,27 +2175,66 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     },
     selectSkill(skill: SkillType) {
       if (isPlayingEnemyTurn) return;
+      activeConsumableId = null;
       selectedSkill = skill;
       pendingTarget = null;
       setInspectedEnemy(null);
       syncTacticalVisuals(false);
     },
+    selectConsumable(id: ConsumableId | null) {
+      if (isPlayingEnemyTurn || appMode !== 'RPG' || mode !== 'TACTICAL') return;
+      pendingTarget = null;
+      setInspectedEnemy(null);
+      if (!id) {
+        activeConsumableId = null;
+        syncTacticalVisuals(false);
+        return;
+      }
+      if (id === 'HOT_COCOA') {
+        activeConsumableId = null;
+        const evt = rpgEngine.executeConsumable('HOT_COCOA');
+        handleFeedback(evt, false);
+        return;
+      }
+      if (rpgEngine.getValidConsumableTargets(id).length === 0) {
+        activeConsumableId = null;
+        emitToast(
+          id === 'HERB_BANDAGE' ? '全员生命已满，无需使用草药绷带' : '当前没有可用目标格',
+        );
+        syncTacticalVisuals(false);
+        return;
+      }
+      activeConsumableId = id;
+      syncTacticalVisuals(false);
+    },
     undo() {
       if (isPlayingEnemyTurn) return;
+      activeConsumableId = null;
       setInspectedEnemy(null);
       const evt = getEngine().undo();
       handleFeedback(evt, true);
     },
     reset() {
       if (isPlayingEnemyTurn) return;
+      activeConsumableId = null;
       setInspectedEnemy(null);
-      const evt = getEngine().reset();
+      let evt: ActionFeedbackEvent;
+      if (appMode === 'RPG') {
+        rpgEngine.loadStage(activeZone.stage, undefined, getRpgBattleOptions());
+        rpgProfileDirty = false;
+        rpgVictoryRewarded = false;
+        victoryGoldGained = 0;
+        evt = { kind: 'RESET', message: '已重塑本局' };
+      } else {
+        evt = rogueEngine.reset();
+      }
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       handleFeedback(evt, true);
     },
     endTurn() {
       if (isPlayingEnemyTurn) return;
+      activeConsumableId = null;
       setInspectedEnemy(null);
       pendingTarget = null;
       const evt = getEngine().endTurn();
@@ -2032,6 +2366,14 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       roguelikeListeners.add(listener);
       return () => roguelikeListeners.delete(listener);
     },
+    onRpgProfileChange(listener) {
+      rpgProfileListeners.add(listener);
+      return () => rpgProfileListeners.delete(listener);
+    },
+    onWorldInteract(listener) {
+      worldInteractListeners.add(listener);
+      return () => worldInteractListeners.delete(listener);
+    },
     dispose() {
       clearRewardTimer();
       clearPlaybackTimers();
@@ -2058,6 +2400,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       worldFloatListeners.clear();
       inspectListeners.clear();
       roguelikeListeners.clear();
+      rpgProfileListeners.clear();
+      worldInteractListeners.clear();
       controls.enabled = true;
     },
   };

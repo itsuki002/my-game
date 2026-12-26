@@ -34,6 +34,9 @@ export interface BiomeAtmosphere {
   particleMode: ParticleMode;
   shadowExtent?: number;
   particleBounds?: ParticleBounds;
+  bloomStrength?: number;
+  bloomThreshold?: number;
+  vignetteStrength?: number;
 }
 
 export interface PortalAnchor {
@@ -65,10 +68,30 @@ export interface AnomalyAnchor {
   hitMeshes: THREE.Object3D[];
 }
 
+export type WorldInteractableKind =
+  | 'npc_lin'
+  | 'npc_fisherman'
+  | 'npc_painter'
+  | 'chest_plateau'
+  | 'quest_parcel'
+  | 'bench_rest';
+
+export interface WorldInteractable {
+  id: string;
+  kind: WorldInteractableKind;
+  label: string;
+  position: THREE.Vector3;
+  interactRadius: number;
+  hitMeshes: THREE.Object3D[];
+  isAvailable?: () => boolean;
+}
+
 export interface BiomeDioramaResult extends DioramaResult {
   portal: PortalAnchor;
   anomalyPosition: THREE.Vector3;
   anomalies?: AnomalyAnchor[];
+  interactables?: WorldInteractable[];
+  syncWorldState?: (state: { chestOpened: boolean; parcelVisible: boolean }) => void;
   walkableMeshes?: THREE.Object3D[];
   getElevation?: (x: number, z: number) => number;
 }

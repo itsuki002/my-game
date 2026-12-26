@@ -8,6 +8,7 @@ import type {
   BiomeDefinition,
   BiomeDioramaResult,
   TacticalZone,
+  WorldInteractable,
 } from '../BiomeTypes';
 import { generateTownTextures } from './TownTextures';
 
@@ -132,108 +133,108 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   const grassMat = trackMat(new THREE.MeshStandardMaterial({ map: grassTopTex, roughness: 0.9, metalness: 0.02 }));
   const cobbleSouthMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobbleSouthTex, roughness: 0.42, metalness: 0.12 }),
+    new THREE.MeshStandardMaterial({ map: cobbleSouthTex, roughness: 0.68, metalness: 0.04 }),
   );
   const cobblePromMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobblePromTex, roughness: 0.44, metalness: 0.12 }),
+    new THREE.MeshStandardMaterial({ map: cobblePromTex, roughness: 0.68, metalness: 0.04 }),
   );
   const cobbleWallMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.04 }),
   );
   const timberWallMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.84, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.82, metalness: 0.03 }),
   );
   const roofShingleMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: roofMatTex, roughness: 0.78, metalness: 0.06 }),
+      new THREE.MeshStandardMaterial({ map: roofMatTex, roughness: 0.78, metalness: 0.04 }),
     ),
   );
   const darkBeamMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.82, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({ color: '#5c3e28', roughness: 0.82, metalness: 0.04 }),
   );
   const stoneTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#4c5263', roughness: 0.74, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({ color: '#8d96a3', roughness: 0.74, metalness: 0.04 }),
   );
   // Dedicated shared cottage structural materials (cutout applies ONLY to cottages & trees)
   const cottageTimberMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.84, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.82, metalness: 0.03 }),
     ),
   );
   const cottageStoneMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.06 }),
+      new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.8, metalness: 0.04 }),
     ),
   );
   const cottageBeamMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.82, metalness: 0.05 }),
+      new THREE.MeshStandardMaterial({ color: '#5c3e28', roughness: 0.82, metalness: 0.04 }),
     ),
   );
   const cottagePlinthMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#4c5263', roughness: 0.74, metalness: 0.08 }),
+      new THREE.MeshStandardMaterial({ color: '#8d96a3', roughness: 0.74, metalness: 0.04 }),
     ),
   );
   const ironMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#252830', roughness: 0.48, metalness: 0.72 }),
+    new THREE.MeshStandardMaterial({ color: '#39404d', roughness: 0.45, metalness: 0.65 }),
   );
   const dirtPathMat = trackMat(
     new THREE.MeshStandardMaterial({ map: dirtPathTex, roughness: 0.92, metalness: 0.02 }),
   );
   const woodBoardMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: woodBoardTex, roughness: 0.72, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ map: woodBoardTex, roughness: 0.74, metalness: 0.04 }),
   );
   const baseSideXMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: earthSideX, roughness: 0.95, metalness: 0.0 }),
+    new THREE.MeshStandardMaterial({ map: earthSideX, roughness: 0.94, metalness: 0.0 }),
   );
   const baseSideZMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: earthSideZ, roughness: 0.95, metalness: 0.0 }),
+    new THREE.MeshStandardMaterial({ map: earthSideZ, roughness: 0.94, metalness: 0.0 }),
   );
   const darkBottomMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#17141f', roughness: 0.96, metalness: 0.0 }),
+    new THREE.MeshStandardMaterial({ color: '#433935', roughness: 0.95, metalness: 0.0 }),
   );
   const riverbedMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#141d26', roughness: 0.92, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({ color: '#24596b', roughness: 0.9, metalness: 0.04 }),
   );
   const waterMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: waterAnimTex,
-      emissive: new THREE.Color('#0e2d3b'),
+      emissive: new THREE.Color('#2c8499'),
       emissiveMap: waterAnimTex,
-      emissiveIntensity: 0.55,
-      roughness: 0.38,
-      metalness: 0.08,
-      opacity: 0.84,
+      emissiveIntensity: 0.18,
+      roughness: 0.42,
+      metalness: 0.05,
+      opacity: 0.86,
       transparent: true,
     }),
   );
-  // ZERO PointLights on houses: warm emissive window planes drive subtle Bloom
+  // Daytime windows reflect cool sky softly (no strong night emissive glow)
   const houseWindowMat = applyOccluderCutout(
     trackMat(
       new THREE.MeshStandardMaterial({
         map: townTex.houseWindowWarm,
-        emissive: new THREE.Color('#ffba52'),
+        emissive: new THREE.Color('#dbeeff'),
         emissiveMap: townTex.houseWindowWarm,
-        emissiveIntensity: 1.55,
-        roughness: 0.35,
-        metalness: 0.05,
+        emissiveIntensity: 0.12,
+        roughness: 0.25,
+        metalness: 0.1,
       }),
     ),
   );
   const treeTrunkMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#452e20', roughness: 0.9, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: '#6e4a31', roughness: 0.9, metalness: 0.02 }),
     ),
   );
   const foliageDarkMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#2b4232', roughness: 0.88, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: '#3d6e43', roughness: 0.86, metalness: 0.02 }),
     ),
   );
   const foliageWarmMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#485d3c', roughness: 0.86, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: '#689950', roughness: 0.84, metalness: 0.02 }),
     ),
   );
 
@@ -631,10 +632,10 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     hood.position.set(l.x, l.baseY + 2.22, l.z);
     const bulbMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ffe8b5',
-        emissive: new THREE.Color('#ffaa44'),
-        emissiveIntensity: 2.15,
-        roughness: 0.2,
+        color: '#f2ead8',
+        emissive: new THREE.Color('#ffe0a8'),
+        emissiveIntensity: 0.25,
+        roughness: 0.25,
       }),
     );
     emissiveBulbs.push(bulbMat);
@@ -652,10 +653,10 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   const doorPanelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#5a3d28',
-      emissive: new THREE.Color('#e8b264'),
-      emissiveIntensity: 0.4,
-      roughness: 0.65,
+      color: '#7a5436',
+      emissive: new THREE.Color('#e8c47d'),
+      emissiveIntensity: 0.22,
+      roughness: 0.68,
     }),
   );
   const doorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.12, 1.82, 0.2)), darkBeamMat);
@@ -669,7 +670,245 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   const portalHitMeshes: THREE.Object3D[] = [doorFrame, doorFace, doorLintel];
 
-  // --- 12. Two Animated Anomaly Anchors (Slice A & Slice B) ---
+  // --- 12. Everyday Town NPCs, Shop Stall, Easel, Chest, Parcel & Rest Bench ---
+  const npcStandeeGeo = trackGeo(new THREE.PlaneGeometry(0.75, 1.0));
+  const bubbleGeo = trackGeo(new THREE.PlaneGeometry(0.42, 0.42));
+  const bubbleMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: townTex.interactBubbleTex,
+      transparent: true,
+      alphaTest: 0.2,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#e5b85c',
+      emissive: new THREE.Color('#b5842a'),
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+      metalness: 0.7,
+    }),
+  );
+  const awningMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#c45b4b', roughness: 0.85, metalness: 0.02 }),
+  );
+  const awningStripeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#f7eedb', roughness: 0.85, metalness: 0.02 }),
+  );
+  const shimmerGeo = trackGeo(new THREE.OctahedronGeometry(0.11, 0));
+  const shimmerMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffe899',
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    }),
+  );
+  const benchDreamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#b8e8ff',
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    }),
+  );
+
+  const billboardNodes: THREE.Object3D[] = [];
+  const animatedBubbles: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
+
+  const createNpcStandee = (
+    tex: THREE.CanvasTexture,
+    x: number,
+    baseY: number,
+    z: number,
+    phase: number,
+  ): { root: THREE.Group; hitMesh: THREE.Mesh; bubble: THREE.Mesh } => {
+    const root = new THREE.Group();
+    root.position.set(x, baseY, z);
+
+    const mat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        alphaTest: 0.5,
+        transparent: false,
+        side: THREE.DoubleSide,
+        roughness: 0.85,
+        metalness: 0.02,
+      }),
+    );
+    const mesh = new THREE.Mesh(npcStandeeGeo, mat);
+    mesh.position.y = 0.5;
+    root.add(mesh);
+
+    const bubble = new THREE.Mesh(bubbleGeo, bubbleMat);
+    bubble.position.y = 1.24;
+    bubble.userData.noCastShadow = true;
+    root.add(bubble);
+
+    group.add(root);
+    billboardNodes.push(root);
+    animatedBubbles.push({ mesh: bubble, baseY: 1.24, phase });
+    return { root, hitMesh: mesh, bubble };
+  };
+
+  // 1) Plaza Shopkeeper Lin Bo + mini wooden counter & striped awning
+  const npcLin = createNpcStandee(townTex.npcLinSprite, 8.0, 0.0, 6.2, 0.0);
+  const shopGroup = new THREE.Group();
+  shopGroup.position.set(8.62, 0.0, 5.5);
+  const shopCounter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.62, 1.18)), timberWallMat);
+  shopCounter.position.y = 0.31;
+  const shopTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.07, 1.26)), woodBoardMat);
+  shopTop.position.y = 0.65;
+  const shopPostGeo = trackGeo(new THREE.BoxGeometry(0.06, 1.55, 0.06));
+  const shopPostA = new THREE.Mesh(shopPostGeo, darkBeamMat);
+  shopPostA.position.set(0.28, 0.77, -0.52);
+  const shopPostB = new THREE.Mesh(shopPostGeo, darkBeamMat);
+  shopPostB.position.set(0.28, 0.77, 0.52);
+  const shopAwningA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.07, 0.68)), awningMat);
+  shopAwningA.position.set(-0.04, 1.48, -0.32);
+  shopAwningA.rotation.z = 0.28;
+  const shopAwningB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.07, 0.68)), awningStripeMat);
+  shopAwningB.position.set(-0.04, 1.48, 0.32);
+  shopAwningB.rotation.z = 0.28;
+  shopGroup.add(shopCounter, shopTop, shopPostA, shopPostB, shopAwningA, shopAwningB);
+  group.add(shopGroup);
+
+  // 2) Riverside Old Fisherman
+  const npcFisherman = createNpcStandee(townTex.npcFishermanSprite, -2.6, 0.0, 3.65, 1.6);
+
+  // 3) Plateau Sketching Girl + wooden easel
+  const npcPainter = createNpcStandee(townTex.npcPainterSprite, -1.4, 0.8, -5.6, 3.1);
+  const easelGroup = new THREE.Group();
+  easelGroup.position.set(-1.85, 0.8, -5.85);
+  easelGroup.rotation.y = 0.55;
+  const legGeo = trackGeo(new THREE.BoxGeometry(0.045, 0.92, 0.045));
+  const legL = new THREE.Mesh(legGeo, darkBeamMat);
+  legL.position.set(-0.14, 0.44, 0.06);
+  legL.rotation.z = -0.14;
+  const legR = new THREE.Mesh(legGeo, darkBeamMat);
+  legR.position.set(0.14, 0.44, 0.06);
+  legR.rotation.z = 0.14;
+  const legB = new THREE.Mesh(legGeo, darkBeamMat);
+  legB.position.set(0, 0.43, -0.16);
+  legB.rotation.x = 0.28;
+  const canvasBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.34, 0.04)), awningStripeMat);
+  canvasBoard.position.set(0, 0.66, 0.09);
+  canvasBoard.rotation.x = -0.14;
+  easelGroup.add(legL, legR, legB, canvasBoard);
+  group.add(easelGroup);
+
+  // 4) Plateau Treasure Chest (opens to grant 30 G + BOOT_WADING)
+  const chestGroup = new THREE.Group();
+  chestGroup.position.set(6.8, 0.8, -7.6);
+  const chestBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.28, 0.4)), timberWallMat);
+  chestBase.position.y = 0.14;
+  const chestBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.61, 0.06, 0.43)), brassMat);
+  chestBand.position.y = 0.24;
+  const chestLidGroup = new THREE.Group();
+  chestLidGroup.position.set(0, 0.28, -0.2);
+  const chestLid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.14, 0.42)), darkBeamMat);
+  chestLid.position.set(0, 0.07, 0.2);
+  const chestClasp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.1, 0.06)), brassMat);
+  chestClasp.position.set(0, 0.01, 0.41);
+  chestLidGroup.add(chestLid, chestClasp);
+  const chestShimmer = new THREE.Mesh(shimmerGeo, shimmerMat);
+  chestShimmer.position.y = 0.68;
+  chestShimmer.userData.noCastShadow = true;
+  chestGroup.add(chestBase, chestBand, chestLidGroup, chestShimmer);
+  group.add(chestGroup);
+
+  // 5) Quest Parcel Pickup (visible only when parcel quest is ACCEPTED)
+  const parcelGroup = new THREE.Group();
+  parcelGroup.position.set(8.6, 0.8, -4.4);
+  parcelGroup.visible = false;
+  const parcelBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.26, 0.3)), woodBoardMat);
+  parcelBox.position.y = 0.13;
+  const parcelStrap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.41, 0.06, 0.33)), brassMat);
+  parcelStrap.position.y = 0.14;
+  const parcelShimmer = new THREE.Mesh(shimmerGeo, shimmerMat);
+  parcelShimmer.position.y = 0.56;
+  parcelShimmer.userData.noCastShadow = true;
+  parcelGroup.add(parcelBox, parcelStrap, parcelShimmer);
+  group.add(parcelGroup);
+
+  // 6) Riverside Shaded Rest Bench (natural Roguelike entry)
+  const restBenchGroup = new THREE.Group();
+  restBenchGroup.position.set(-4.6, 0.0, 4.1);
+  const benchSeat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.96, 0.08, 0.38)), woodBoardMat);
+  benchSeat.position.y = 0.28;
+  const benchBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.96, 0.26, 0.06)), darkBeamMat);
+  benchBack.position.set(0, 0.45, -0.16);
+  const benchLegGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.28, 0.34));
+  const benchLegL = new THREE.Mesh(benchLegGeo, ironMat);
+  benchLegL.position.set(-0.36, 0.14, 0);
+  const benchLegR = new THREE.Mesh(benchLegGeo, ironMat);
+  benchLegR.position.set(0.36, 0.14, 0);
+  const benchMote = new THREE.Mesh(shimmerGeo, benchDreamMat);
+  benchMote.position.set(0, 0.88, 0);
+  benchMote.scale.setScalar(0.9);
+  benchMote.userData.noCastShadow = true;
+  restBenchGroup.add(benchSeat, benchBack, benchLegL, benchLegR, benchMote);
+  group.add(restBenchGroup);
+
+  let chestOpenedState = false;
+  let parcelVisibleState = false;
+
+  const interactables: WorldInteractable[] = [
+    {
+      id: 'npc-lin',
+      kind: 'npc_lin',
+      label: '交谈：林伯（杂货铺）',
+      position: new THREE.Vector3(8.0, 0.0, 6.2),
+      interactRadius: 2.0,
+      hitMeshes: [npcLin.hitMesh, npcLin.bubble, shopCounter, shopTop],
+    },
+    {
+      id: 'npc-fisherman',
+      kind: 'npc_fisherman',
+      label: '交谈：老渔夫',
+      position: new THREE.Vector3(-2.6, 0.0, 3.65),
+      interactRadius: 1.9,
+      hitMeshes: [npcFisherman.hitMesh, npcFisherman.bubble],
+    },
+    {
+      id: 'npc-painter',
+      kind: 'npc_painter',
+      label: '交谈：写生少女',
+      position: new THREE.Vector3(-1.4, 0.8, -5.6),
+      interactRadius: 1.9,
+      hitMeshes: [npcPainter.hitMesh, npcPainter.bubble, canvasBoard],
+    },
+    {
+      id: 'chest-plateau',
+      kind: 'chest_plateau',
+      label: '开启：旧宝箱',
+      position: new THREE.Vector3(6.8, 0.8, -7.6),
+      interactRadius: 1.85,
+      hitMeshes: [chestBase, chestLid, chestShimmer],
+      isAvailable: () => !chestOpenedState,
+    },
+    {
+      id: 'quest-parcel',
+      kind: 'quest_parcel',
+      label: '调查：黄铜包裹',
+      position: new THREE.Vector3(8.6, 0.8, -4.4),
+      interactRadius: 1.85,
+      hitMeshes: [parcelBox, parcelStrap, parcelShimmer],
+      isAvailable: () => parcelVisibleState,
+    },
+    {
+      id: 'bench-rest',
+      kind: 'bench_rest',
+      label: '小憩 · 潜入深层推演',
+      position: new THREE.Vector3(-4.6, 0.0, 4.1),
+      interactRadius: 1.9,
+      hitMeshes: [benchSeat, benchBack, benchMote],
+    },
+  ];
+
+  // --- 13. Two Animated Anomaly Anchors (Slice A & Slice B) ---
   const anomalyCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.18, 0));
   const anomalyWireGeo = trackGeo(new THREE.EdgesGeometry(new THREE.OctahedronGeometry(0.28, 0)));
   const anomalyHaloGeo = trackGeo(new THREE.PlaneGeometry(0.82, 0.82));
@@ -677,21 +916,21 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     new THREE.MeshStandardMaterial({
       color: '#ffe0a3',
       emissive: new THREE.Color('#ffaa44'),
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 0.72,
       roughness: 0.25,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.84,
       flatShading: true,
     }),
   );
   const anomalyWireMat = trackMat(
-    new THREE.LineBasicMaterial({ color: '#88d4e8', transparent: true, opacity: 0.48, depthWrite: false }),
+    new THREE.LineBasicMaterial({ color: '#45a3bd', transparent: true, opacity: 0.62, depthWrite: false }),
   );
   const anomalyHaloMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: sharedTextures.anomalyRune,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.56,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -739,15 +978,26 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const anomalyB = createAnomaly(SLICE_B_PLATEAU, -4.5, 0.8, -4.5);
   const anomalies: AnomalyAnchor[] = [anomalyA, anomalyB];
 
-  // Enforce shadow flags across all meshes
+  // Enforce shadow flags across all meshes (exclude transparent bubbles/shimmers/anomalies/water)
+  const noReceiveSet = new Set<THREE.Object3D>([
+    anomalyA.hitMeshes[0],
+    anomalyB.hitMeshes[0],
+    waterPlane,
+    npcLin.bubble,
+    npcFisherman.bubble,
+    npcPainter.bubble,
+    chestShimmer,
+    parcelShimmer,
+    benchMote,
+  ]);
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-      obj.receiveShadow = obj !== anomalyA.hitMeshes[0] && obj !== anomalyB.hitMeshes[0] && obj !== waterPlane;
+      obj.receiveShadow = !noReceiveSet.has(obj);
       obj.castShadow = !obj.userData.noCastShadow;
     }
   });
 
-  // --- 13. Complete Collision AABBs (keeping bridge, both stairs, Slice A & B clear) ---
+  // --- 14. Complete Collision AABBs (keeping bridge, both stairs, Slice A & B clear) ---
   const obstacles: ObstacleRect[] = [
     // River west & east of arched bridge
     { minX: -13.0, maxX: -1.3, minZ: 0.25, maxZ: 2.95 },
@@ -781,6 +1031,11 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     { minX: -2.68, maxX: -2.32, minZ: -5.68, maxZ: -5.32 }, // plateau lamp
     // Portal doorway backing
     { minX: -7.8, maxX: -6.6, minZ: 5.85, maxZ: 6.35 },
+    // Everyday RPG props outside tactical slices
+    { minX: 8.2, maxX: 9.0, minZ: 4.9, maxZ: 6.1 }, // shop counter
+    { minX: -2.05, maxX: -1.65, minZ: -6.1, maxZ: -5.6 }, // painter easel
+    { minX: 6.45, maxX: 7.15, minZ: -7.9, maxZ: -7.3 }, // plateau chest
+    { minX: -5.1, maxX: -4.1, minZ: 3.85, maxZ: 4.35 }, // riverside rest bench
   ];
 
   const gridSpec: GridSpec = {
@@ -809,6 +1064,14 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     anomalyPosition: anomalyA.position.clone(),
     anomalies,
+    interactables,
+    syncWorldState({ chestOpened, parcelVisible }) {
+      chestOpenedState = chestOpened;
+      parcelVisibleState = parcelVisible;
+      chestLidGroup.rotation.x = chestOpened ? -1.15 : 0;
+      chestShimmer.visible = !chestOpened;
+      parcelGroup.visible = parcelVisible;
+    },
     getElevation: getTownElevation,
     platformBounds: {
       minX: -12.6,
@@ -819,7 +1082,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
-    update(elapsed: number) {
+    update(elapsed: number, camera?: THREE.Camera) {
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
 
@@ -833,7 +1096,29 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
         a.wire.rotation.y = -elapsed * 0.48 + phase;
         a.halo.rotation.z = elapsed * 0.16;
       }
-      anomalyHaloMat.opacity = 0.48 + Math.sin(elapsed * 1.8) * 0.08;
+      anomalyHaloMat.opacity = 0.52 + Math.sin(elapsed * 1.8) * 0.08;
+
+      if (camera) {
+        for (const node of billboardNodes) {
+          node.rotation.y = Math.atan2(
+            camera.position.x - node.position.x,
+            camera.position.z - node.position.z,
+          );
+        }
+      }
+      for (const b of animatedBubbles) {
+        b.mesh.position.y = b.baseY + Math.sin(elapsed * 2.5 + b.phase) * 0.045;
+      }
+      if (chestShimmer.visible) {
+        chestShimmer.position.y = 0.68 + Math.sin(elapsed * 2.8) * 0.05;
+        chestShimmer.rotation.y = elapsed * 1.2;
+      }
+      if (parcelGroup.visible) {
+        parcelShimmer.position.y = 0.56 + Math.sin(elapsed * 3.1 + 0.8) * 0.05;
+        parcelShimmer.rotation.y = elapsed * 1.4;
+      }
+      benchMote.position.y = 0.88 + Math.sin(elapsed * 1.9 + 0.5) * 0.06;
+      benchMote.rotation.y = elapsed * 0.8;
     },
     dispose() {
       for (const geo of trackedGeometries) geo.dispose();
@@ -846,26 +1131,26 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
 export const townBiome: BiomeDefinition = {
   id: 'town',
-  name: '暮雾河镇',
+  name: '晴昼河镇',
   worldWidth: 26,
   worldDepth: 20,
   atmosphere: {
-    backgroundColor: '#1c1a29',
-    fogColor: '#1c1a29',
-    fogDensity: 0.018,
-    hemiSkyColor: '#7a688c',
-    hemiGroundColor: '#2d2638',
-    hemiIntensity: 0.96,
-    dirColor: '#ffbe7a',
-    dirIntensity: 1.05,
-    dirPosition: [-14, 11, -10],
-    fillColor: '#7382ad',
-    fillIntensity: 0.44,
+    backgroundColor: '#cde4f5',
+    fogColor: '#d9ebf7',
+    fogDensity: 0.011,
+    hemiSkyColor: '#dff1ff',
+    hemiGroundColor: '#7a8a6c',
+    hemiIntensity: 1.25,
+    dirColor: '#fff4dc',
+    dirIntensity: 1.85,
+    dirPosition: [-12, 16, -8],
+    fillColor: '#c9e0f5',
+    fillIntensity: 0.55,
     fillPosition: [6, 6, 16],
-    pointLightColor: '#ffaa44',
-    pointLightIntensity: 4.2,
-    pointLightDistance: 12,
-    particleMode: 'dusk_mist',
+    pointLightColor: '#ffe0a8',
+    pointLightIntensity: 0.55,
+    pointLightDistance: 7,
+    particleMode: 'sunny_breeze',
     shadowExtent: 15.5,
     particleBounds: {
       minX: -11.5,
@@ -875,6 +1160,9 @@ export const townBiome: BiomeDefinition = {
       minY: 0.25,
       maxY: 3.4,
     },
+    bloomStrength: 0.14,
+    bloomThreshold: 1.08,
+    vignetteStrength: 0.12,
   },
   exploreSpawn: { x: -0.2, z: 4.4 },
   tacticalStage: TOWN_PLAZA_STAGE,

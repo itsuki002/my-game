@@ -84,6 +84,42 @@ export interface BattleRules {
   seed?: number;
 }
 
+export type ConsumableId = 'HOT_COCOA' | 'HERB_BANDAGE' | 'SMOKE_BOMB' | 'POCKET_SPRING';
+
+export type EquipmentSlot = 'FOOTWEAR' | 'KEEPSAKE';
+
+export type EquipmentId =
+  | 'BOOT_LIGHT'
+  | 'BOOT_CLEATS'
+  | 'BOOT_WADING'
+  | 'KEEP_WATCH'
+  | 'KEEP_KNUCKLE'
+  | 'KEEP_WHISTLE';
+
+export type AllyUnitId = 'ally-observer' | 'ally-pusher';
+
+export interface UnitLoadout {
+  footwear: EquipmentId | null;
+  keepsake: EquipmentId | null;
+}
+
+export type RpgLoadoutMap = Record<AllyUnitId, UnitLoadout>;
+
+export type ConsumableBag = Record<ConsumableId, number>;
+
+export type QuestStatus = 'NOT_STARTED' | 'ACCEPTED' | 'PARCEL_FOUND' | 'COMPLETED';
+
+export interface RpgBattleOptions {
+  loadouts: RpgLoadoutMap;
+  battleBag: ConsumableBag;
+}
+
+export interface SmokeTile {
+  x: number;
+  y: number;
+  turnsLeft: number;
+}
+
 export interface GameState {
   width: number;
   height: number;
@@ -96,6 +132,11 @@ export interface GameState {
   status: GameStatus;
   lucidAnchorUsed: boolean;
   rngState: number;
+  smokeTiles: SmokeTile[];
+  springTiles: GridPos[];
+  battleBag?: ConsumableBag;
+  consumableUsedThisTurn: boolean;
+  whistleUsedIds: string[];
 }
 
 export interface StageConfig {
@@ -125,6 +166,7 @@ export interface PushPreviewResult {
   breaksAnchor: boolean;
   symbiosisReduced?: boolean;
   aftershockDamage?: number;
+  springTriggered?: boolean;
   unfocusedBonus: number;
   secondaryUnfocusedBonus: number;
   totalDamage: number;
@@ -145,6 +187,7 @@ export interface ActionPreview {
   apRefund: number;
   label: string;
   previewTone?: PreviewTone;
+  consumableId?: ConsumableId;
   movePath?: GridPos[];
   pushResult?: PushPreviewResult;
   friendlyFire?: FriendlyFirePreview;
@@ -178,6 +221,7 @@ export type ActionFeedbackKind =
   | 'INSIGHT_SWAP'
   | 'PUSH_HIT'
   | 'PUSH_COLLISION'
+  | 'CONSUMABLE_USE'
   | 'END_TURN'
   | 'UNDO'
   | 'RESET'

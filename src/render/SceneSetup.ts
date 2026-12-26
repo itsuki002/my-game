@@ -192,10 +192,18 @@ export function initStationScene(
   let baseBulbIntensities: number[] = [];
   const flickerPhases = [0.0, 2.35, 4.18, 1.15];
 
+  const postProcess = createPostProcess(renderer, scene, camera, width, height, pixelRatio);
+
   const applyAtmosphereLights = (biome: BiomeDefinition) => {
     const atm = biome.atmosphere;
     scene.background = new THREE.Color(atm.backgroundColor);
     scene.fog = new THREE.FogExp2(atm.fogColor, atm.fogDensity);
+
+    postProcess.setParams({
+      bloomStrength: atm.bloomStrength ?? 0.35,
+      bloomThreshold: atm.bloomThreshold ?? 0.82,
+      vignetteStrength: atm.vignetteStrength ?? 0.28,
+    });
 
     hemiLight.color.set(atm.hemiSkyColor);
     hemiLight.groundColor.set(atm.hemiGroundColor);
@@ -265,8 +273,6 @@ export function initStationScene(
 
   applyAtmosphereLights(initialBiome);
 
-  const postProcess = createPostProcess(renderer, scene, camera, width, height, pixelRatio);
-
   let frameHook: ((dt: number, elapsed: number) => void) | null = null;
   let resizeHook: ((w: number, h: number) => void) | null = null;
 
@@ -329,7 +335,7 @@ export function initStationScene(
       }
     }
 
-    diorama.update(elapsed);
+    diorama.update(elapsed, camera);
     frameHook?.(simDt, elapsed);
     character.update(simDt, elapsed, camera);
     const obsPos = character.getPosition();

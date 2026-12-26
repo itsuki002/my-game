@@ -24,6 +24,7 @@ export interface RoguelikeUIHandle {
 export function mountRoguelikeUI(
   container: HTMLElement,
   callbacks: RoguelikeUICallbacks,
+  entryMount?: HTMLElement,
 ): RoguelikeUIHandle {
   // 1. RPG Explore top-right quick entry button
   const entryBtn = document.createElement('button');
@@ -31,7 +32,7 @@ export function mountRoguelikeUI(
   entryBtn.className = 'rogue-entry-btn';
   entryBtn.textContent = '✦ 深层推演';
   entryBtn.addEventListener('click', callbacks.onOpenPrep);
-  container.appendChild(entryBtn);
+  (entryMount ?? container).appendChild(entryBtn);
 
   // 2. Compact in-battle active badges strip (equipped shards & depth count)
   const activeBar = document.createElement('div');

@@ -1,0 +1,435 @@
+import type {
+  AllyUnitId,
+  ConsumableBag,
+  ConsumableId,
+  EquipmentId,
+  EquipmentSlot,
+  QuestStatus,
+  RpgLoadoutMap,
+} from './types';
+
+export const CONSUMABLE_MAX_STACK = 5;
+export const INITIAL_RPG_GOLD = 60;
+export const RPG_VICTORY_GOLD = 25;
+export const CHEST_PLATEAU_ID = 'plateau-chest';
+export const CHEST_PLATEAU_GOLD = 30;
+export const QUEST_PARCEL_GOLD = 40;
+export const RPG_STORAGE_KEY = 'hd2d_sunny_town_rpg_profile_v1';
+
+export interface ConsumableMeta {
+  id: ConsumableId;
+  name: string;
+  price: number;
+  targetMode: 'INSTANT' | 'ALLY' | 'EMPTY_TILE';
+  description: string;
+}
+
+export interface EquipmentMeta {
+  id: EquipmentId;
+  name: string;
+  slot: EquipmentSlot;
+  price: number | null;
+  source: 'SHOP' | 'CHEST' | 'QUEST';
+  description: string;
+}
+
+export interface RpgProfileState {
+  gold: number;
+  consumables: ConsumableBag;
+  ownedEquipment: EquipmentId[];
+  loadouts: RpgLoadoutMap;
+  openedChests: string[];
+  questState: QuestStatus;
+}
+
+export interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}
+
+export const CONSUMABLES_LIST: ReadonlyArray<ConsumableMeta> = [
+  {
+    id: 'HOT_COCOA',
+    name: '热可可',
+    price: 15,
+    targetMode: 'INSTANT',
+    description: '立即回复 +1 AP（最高至上限 +2）。',
+  },
+  {
+    id: 'HERB_BANDAGE',
+    name: '草药绷带',
+    price: 20,
+    targetMode: 'ALLY',
+    description: '为指定我方单位回复 2 HP（不超上限）。',
+  },
+  {
+    id: 'SMOKE_BOMB',
+    name: '烟雾弹',
+    price: 25,
+    targetMode: 'EMPTY_TILE',
+    description: '在指定空地生成持续 1 回合的烟雾格（可通行，阻断错焦放映机光柱）。',
+  },
+  {
+    id: 'POCKET_SPRING',
+    name: '便携弹簧',
+    price: 30,
+    targetMode: 'EMPTY_TILE',
+    description: '在指定空地埋设弹簧，任意单位移入或被推入时沿方向再弹飞 1 格（可触发互撞）。',
+  },
+];
+
+export const EQUIPMENT_LIST: ReadonlyArray<EquipmentMeta> = [
+  {
+    id: 'BOOT_LIGHT',
+    name: '轻便皮靴',
+    slot: 'FOOTWEAR',
+    price: 45,
+    source: 'SHOP',
+    description: '每场战斗第 1 回合，该角色首次移动不耗 AP。',
+  },
+  {
+    id: 'BOOT_CLEATS',
+    name: '防滑钉鞋',
+    slot: 'FOOTWEAR',
+    price: 50,
+    source: 'SHOP',
+    description: '免疫位移击退，且主动移动范围 +1 格。',
+  },
+  {
+    id: 'BOOT_WADING',
+    name: '涉水短靴',
+    slot: 'FOOTWEAR',
+    price: null,
+    source: 'CHEST',
+    description: '移动时可跨越 1 格障碍物或裂隙。',
+  },
+  {
+    id: 'KEEP_WATCH',
+    name: '旧怀表',
+    slot: 'KEEPSAKE',
+    price: 55,
+    source: 'SHOP',
+    description: '战斗第 1 回合全队额外 +1 AP。',
+  },
+  {
+    id: 'KEEP_KNUCKLE',
+    name: '铜指虎',
+    slot: 'KEEPSAKE',
+    price: null,
+    source: 'QUEST',
+    description: '该角色推撞触发单位互撞时，碰撞双方额外 +1 伤害。',
+  },
+  {
+    id: 'KEEP_WHISTLE',
+    name: '急救哨',
+    slot: 'KEEPSAKE',
+    price: 40,
+    source: 'SHOP',
+    description: '每场战斗首次受击时抵消 1 点伤害。',
+  },
+];
+
+export const CONSUMABLE_MAP: Readonly<Record<ConsumableId, ConsumableMeta>> = Object.fromEntries(
+  CONSUMABLES_LIST.map((c) => [c.id, c]),
+) as Record<ConsumableId, ConsumableMeta>;
+
+export const EQUIPMENT_MAP: Readonly<Record<EquipmentId, EquipmentMeta>> = Object.fromEntries(
+  EQUIPMENT_LIST.map((e) => [e.id, e]),
+) as Record<EquipmentId, EquipmentMeta>;
+
+function cloneValue<T>(value: T): T {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export function createEmptyBag(): ConsumableBag {
+  return {
+    HOT_COCOA: 0,
+    HERB_BANDAGE: 0,
+    SMOKE_BOMB: 0,
+    POCKET_SPRING: 0,
+  };
+}
+
+export function createInitialRpgProfile(): RpgProfileState {
+  return {
+    gold: INITIAL_RPG_GOLD,
+    consumables: createEmptyBag(),
+    ownedEquipment: [],
+    loadouts: {
+      'ally-observer': { footwear: null, keepsake: null },
+      'ally-pusher': { footwear: null, keepsake: null },
+    },
+    openedChests: [],
+    questState: 'NOT_STARTED',
+  };
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
+  const base = createInitialRpgProfile();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Partial<RpgProfileState>;
+
+  if (typeof obj.gold === 'number' && Number.isFinite(obj.gold) && obj.gold >= 0) {
+    base.gold = Math.floor(obj.gold);
+  }
+  if (obj.consumables && typeof obj.consumables === 'object') {
+    for (const meta of CONSUMABLES_LIST) {
+      const val = (obj.consumables as Record<string, unknown>)[meta.id];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        base.consumables[meta.id] = Math.max(0, Math.min(CONSUMABLE_MAX_STACK, Math.floor(val)));
+      }
+    }
+  }
+  if (Array.isArray(obj.ownedEquipment)) {
+    const valid = new Set<EquipmentId>();
+    for (const item of obj.ownedEquipment) {
+      if (typeof item === 'string' && item in EQUIPMENT_MAP) {
+        valid.add(item as EquipmentId);
+      }
+    }
+    base.ownedEquipment = [...valid];
+  }
+  const ownedSet = new Set(base.ownedEquipment);
+  if (obj.loadouts && typeof obj.loadouts === 'object') {
+    const used = new Set<EquipmentId>();
+    for (const unitId of ['ally-observer', 'ally-pusher'] as AllyUnitId[]) {
+      const slotRaw = (obj.loadouts as Record<string, unknown>)[unitId];
+      if (!slotRaw || typeof slotRaw !== 'object') continue;
+      const sr = slotRaw as { footwear?: unknown; keepsake?: unknown };
+      if (
+        typeof sr.footwear === 'string' &&
+        ownedSet.has(sr.footwear as EquipmentId) &&
+        EQUIPMENT_MAP[sr.footwear as EquipmentId].slot === 'FOOTWEAR' &&
+        !used.has(sr.footwear as EquipmentId)
+      ) {
+        base.loadouts[unitId].footwear = sr.footwear as EquipmentId;
+        used.add(sr.footwear as EquipmentId);
+      }
+      if (
+        typeof sr.keepsake === 'string' &&
+        ownedSet.has(sr.keepsake as EquipmentId) &&
+        EQUIPMENT_MAP[sr.keepsake as EquipmentId].slot === 'KEEPSAKE' &&
+        !used.has(sr.keepsake as EquipmentId)
+      ) {
+        base.loadouts[unitId].keepsake = sr.keepsake as EquipmentId;
+        used.add(sr.keepsake as EquipmentId);
+      }
+    }
+  }
+  if (Array.isArray(obj.openedChests)) {
+    base.openedChests = [...new Set(obj.openedChests.filter((c): c is string => typeof c === 'string'))];
+  }
+  if (
+    obj.questState === 'NOT_STARTED' ||
+    obj.questState === 'ACCEPTED' ||
+    obj.questState === 'PARCEL_FOUND' ||
+    obj.questState === 'COMPLETED'
+  ) {
+    base.questState = obj.questState;
+  }
+  return base;
+}
+
+export interface RpgActionResult {
+  ok: boolean;
+  message: string;
+  goldDelta?: number;
+  equipmentGained?: EquipmentId;
+}
+
+export class RpgProfileManager {
+  private state: RpgProfileState;
+  private storage: StorageLike | null;
+
+  constructor(storage?: StorageLike | null) {
+    this.storage = storage === undefined ? getDefaultStorage() : storage;
+    this.state = this.loadFromStorage();
+  }
+
+  private loadFromStorage(): RpgProfileState {
+    if (!this.storage) return createInitialRpgProfile();
+    try {
+      const text = this.storage.getItem(RPG_STORAGE_KEY);
+      if (!text) return createInitialRpgProfile();
+      return sanitizeLoadedProfile(JSON.parse(text));
+    } catch {
+      return createInitialRpgProfile();
+    }
+  }
+
+  private persist(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(RPG_STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Ignore quota/sandbox failures
+    }
+  }
+
+  public getState(): RpgProfileState {
+    return cloneValue(this.state);
+  }
+
+  public buyConsumable(id: ConsumableId): RpgActionResult {
+    const meta = CONSUMABLE_MAP[id];
+    const current = this.state.consumables[id];
+    if (current >= CONSUMABLE_MAX_STACK) {
+      return { ok: false, message: `${meta.name}已达持有上限（${CONSUMABLE_MAX_STACK}）` };
+    }
+    if (this.state.gold < meta.price) {
+      return { ok: false, message: `金币不足（需要 ${meta.price} G）` };
+    }
+    this.state.gold -= meta.price;
+    this.state.consumables[id] = current + 1;
+    this.persist();
+    return { ok: true, message: `已购入「${meta.name}」`, goldDelta: -meta.price };
+  }
+
+  public buyEquipment(id: EquipmentId): RpgActionResult {
+    const meta = EQUIPMENT_MAP[id];
+    if (meta.price === null || meta.source !== 'SHOP') {
+      return { ok: false, message: '该装备无法在商店购买' };
+    }
+    if (this.state.ownedEquipment.includes(id)) {
+      return { ok: false, message: `已拥有「${meta.name}」` };
+    }
+    if (this.state.gold < meta.price) {
+      return { ok: false, message: `金币不足（需要 ${meta.price} G）` };
+    }
+    this.state.gold -= meta.price;
+    this.state.ownedEquipment.push(id);
+    this.persist();
+    return { ok: true, message: `已购入装备「${meta.name}」`, goldDelta: -meta.price, equipmentGained: id };
+  }
+
+  public getEquippedOwner(itemId: EquipmentId): AllyUnitId | null {
+    for (const unitId of ['ally-observer', 'ally-pusher'] as AllyUnitId[]) {
+      const l = this.state.loadouts[unitId];
+      if (l.footwear === itemId || l.keepsake === itemId) return unitId;
+    }
+    return null;
+  }
+
+  public equipItem(unitId: AllyUnitId, itemId: EquipmentId): RpgActionResult {
+    if (!this.state.ownedEquipment.includes(itemId)) {
+      return { ok: false, message: '尚未拥有该装备' };
+    }
+    const meta = EQUIPMENT_MAP[itemId];
+    // Auto-unequip if worn by the other ally
+    const previousOwner = this.getEquippedOwner(itemId);
+    if (previousOwner && previousOwner !== unitId) {
+      if (meta.slot === 'FOOTWEAR') this.state.loadouts[previousOwner].footwear = null;
+      else this.state.loadouts[previousOwner].keepsake = null;
+    }
+    if (meta.slot === 'FOOTWEAR') {
+      this.state.loadouts[unitId].footwear = itemId;
+    } else {
+      this.state.loadouts[unitId].keepsake = itemId;
+    }
+    this.persist();
+    const transferred = previousOwner && previousOwner !== unitId;
+    return {
+      ok: true,
+      message: transferred ? `已将「${meta.name}」转移并穿戴` : `已穿戴「${meta.name}」`,
+    };
+  }
+
+  public unequipSlot(unitId: AllyUnitId, slot: EquipmentSlot): RpgActionResult {
+    if (slot === 'FOOTWEAR') {
+      this.state.loadouts[unitId].footwear = null;
+    } else {
+      this.state.loadouts[unitId].keepsake = null;
+    }
+    this.persist();
+    return { ok: true, message: '已卸下装备' };
+  }
+
+  public isChestOpened(chestId: string): boolean {
+    return this.state.openedChests.includes(chestId);
+  }
+
+  public openChest(chestId: string): RpgActionResult {
+    if (this.state.openedChests.includes(chestId)) {
+      return { ok: false, message: '宝箱已经空了' };
+    }
+    if (chestId !== CHEST_PLATEAU_ID) {
+      return { ok: false, message: '未知的宝箱' };
+    }
+    this.state.openedChests.push(chestId);
+    this.state.gold += CHEST_PLATEAU_GOLD;
+    if (!this.state.ownedEquipment.includes('BOOT_WADING')) {
+      this.state.ownedEquipment.push('BOOT_WADING');
+    }
+    this.persist();
+    return {
+      ok: true,
+      message: `获得 ${CHEST_PLATEAU_GOLD} G 与鞋履「涉水短靴」`,
+      goldDelta: CHEST_PLATEAU_GOLD,
+      equipmentGained: 'BOOT_WADING',
+    };
+  }
+
+  public acceptParcelQuest(): RpgActionResult {
+    if (this.state.questState !== 'NOT_STARTED') {
+      return { ok: false, message: '已接取该委托' };
+    }
+    this.state.questState = 'ACCEPTED';
+    this.persist();
+    return { ok: true, message: '已接取支线《遗失的黄铜包裹》' };
+  }
+
+  public collectParcel(): RpgActionResult {
+    if (this.state.questState !== 'ACCEPTED') {
+      return { ok: false, message: '暂时没有需要拾取的包裹' };
+    }
+    this.state.questState = 'PARCEL_FOUND';
+    this.persist();
+    return { ok: true, message: '拾取了「遗失的黄铜包裹」' };
+  }
+
+  public completeParcelQuest(): RpgActionResult {
+    if (this.state.questState !== 'PARCEL_FOUND') {
+      return { ok: false, message: '尚未找回黄铜包裹' };
+    }
+    this.state.questState = 'COMPLETED';
+    this.state.gold += QUEST_PARCEL_GOLD;
+    if (!this.state.ownedEquipment.includes('KEEP_KNUCKLE')) {
+      this.state.ownedEquipment.push('KEEP_KNUCKLE');
+    }
+    this.persist();
+    return {
+      ok: true,
+      message: `完成《遗失的黄铜包裹》！获得 ${QUEST_PARCEL_GOLD} G 与随身物件「铜指虎」`,
+      goldDelta: QUEST_PARCEL_GOLD,
+      equipmentGained: 'KEEP_KNUCKLE',
+    };
+  }
+
+  public commitBattleVictory(remainingBag: ConsumableBag, goldReward = RPG_VICTORY_GOLD): void {
+    for (const meta of CONSUMABLES_LIST) {
+      const next = remainingBag[meta.id] ?? 0;
+      this.state.consumables[meta.id] = Math.max(0, Math.min(CONSUMABLE_MAX_STACK, Math.floor(next)));
+    }
+    this.state.gold += Math.max(0, Math.floor(goldReward));
+    this.persist();
+  }
+
+  public resetProfile(): void {
+    this.state = createInitialRpgProfile();
+    this.persist();
+  }
+}

@@ -6,10 +6,10 @@ export interface GridCell {
   row: number;
 }
 
-export type TargetRangeStyle = 'MOVE' | 'INSIGHT' | 'PUSH';
+export type TargetRangeStyle = 'MOVE' | 'INSIGHT' | 'PUSH' | 'ITEM';
 
 export interface PreviewVisual {
-  kind: 'MOVE' | 'INSIGHT' | 'PUSH';
+  kind: 'MOVE' | 'INSIGHT' | 'PUSH' | 'ITEM';
   targetCell: GridCell;
   movePath?: GridCell[];
   pushArrow?: {
@@ -336,6 +336,11 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         rangeFillMat.color.set('#ffbd5c');
         rangeBorderPeak = 0.6;
         rangeFillPeak = 0.16;
+      } else if (style === 'ITEM') {
+        rangeBorderMat.color.set('#6fd4c0');
+        rangeFillMat.color.set('#6fd4c0');
+        rangeBorderPeak = 0.62;
+        rangeFillPeak = 0.17;
       } else {
         rangeBorderMat.color.set('#e8945a');
         rangeFillMat.color.set('#e8945a');
@@ -432,6 +437,12 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         }
       } else if (preview.kind === 'INSIGHT') {
         const tw = cellToWorld(preview.targetCell.col, preview.targetCell.row);
+        reticleMat.color.set('#88d4e8');
+        reticleMesh.position.set(tw.x, 0.036, tw.z);
+        reticleMesh.visible = true;
+      } else if (preview.kind === 'ITEM') {
+        const tw = cellToWorld(preview.targetCell.col, preview.targetCell.row);
+        reticleMat.color.set('#6fd4c0');
         reticleMesh.position.set(tw.x, 0.036, tw.z);
         reticleMesh.visible = true;
       }

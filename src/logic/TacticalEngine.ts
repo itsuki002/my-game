@@ -1,14 +1,19 @@
+import { CONSUMABLE_MAP } from './RpgInventory.ts';
 import type {
   ActionFeedbackEvent,
   ActionPreview,
+  AllyUnitId,
   BattleRules,
+  ConsumableId,
   DepthModifierId,
   EnemyIntent,
   EnemyTurnStep,
+  EquipmentId,
   FriendlyFirePreview,
   GameState,
   GridPos,
   MemoryShardId,
+  RpgBattleOptions,
   SkillType,
   StageConfig,
   TileType,
@@ -489,9 +494,31 @@ function nextRng(state: GameState): number {
   return step.value;
 }
 
+function hasUnitEquipped(
+  rpgOptions: RpgBattleOptions | undefined,
+  unitId: string,
+  eqId: EquipmentId,
+): boolean {
+  if (!rpgOptions) return false;
+  if (unitId !== 'ally-observer' && unitId !== 'ally-pusher') return false;
+  const l = rpgOptions.loadouts[unitId as AllyUnitId];
+  return l.footwear === eqId || l.keepsake === eqId;
+}
+
+function anyAllyEquipped(
+  rpgOptions: RpgBattleOptions | undefined,
+  eqId: EquipmentId,
+): boolean {
+  return (
+    hasUnitEquipped(rpgOptions, 'ally-observer', eqId) ||
+    hasUnitEquipped(rpgOptions, 'ally-pusher', eqId)
+  );
+}
+
 function createInitialState(
   config: StageConfig,
   rules: BattleRules = DEFAULT_RULES,
+  rpgOptions?: RpgBattleOptions,
 ): GameState {
   const grid: TileType[][] = Array.from({ length: config.height }, () =>
     Array.from({ length: config.width }, () => 'STONE' as TileType),
@@ -510,18 +537,24 @@ function createInitialState(
   }
 
   const firstMoverBonus = rules.shards.includes('FIRST_MOVER') ? 2 : 0;
+  const watchBonus = anyAllyEquipped(rpgOptions, 'KEEP_WATCH') ? 1 : 0;
   const state: GameState = {
     width: config.width,
     height: config.height,
     grid,
     units: cloneValue(config.units),
     turn: 1,
-    ap: config.maxAp + firstMoverBonus,
+    ap: config.maxAp + firstMoverBonus + watchBonus,
     maxAp: config.maxAp,
     intents: [],
     status: 'PLAYING',
     lucidAnchorUsed: false,
     rngState: (rules.seed ?? 104729) >>> 0,
+    smokeTiles: [],
+    springTiles: [],
+    battleBag: rpgOptions ? cloneValue(rpgOptions.battleBag) : undefined,
+    consumableUsedThisTurn: false,
+    whistleUsedIds: [],
   };
 
   if (rules.depths.includes('PHANTOM_PROLIFERATION')) {
@@ -616,6 +649,114 @@ function applyDamage(
   return { dealt, consumedUnfocused };
 }
 
+function applyDamageWithRpg(
+  state: GameState,
+  unit: Unit,
+  baseDamage: number,
+  rpgOptions?: RpgBattleOptions,
+): { dealt: number; consumedUnfocused: boolean; whistleBlocked: boolean } {
+  if (baseDamage <= 0) {
+    return { dealt: 0, consumedUnfocused: false, whistleBlocked: false };
+  }
+  const consumedUnfocused = Boolean(unit.unfocused);
+  let dealt = baseDamage + (consumedUnfocused ? 1 : 0);
+  if (consumedUnfocused) {
+    unit.unfocused = false;
+  }
+  let whistleBlocked = false;
+  if (
+    unit.team === 'ALLY' &&
+    dealt > 0 &&
+    hasUnitEquipped(rpgOptions, unit.id, 'KEEP_WHISTLE') &&
+    !state.whistleUsedIds.includes(unit.id)
+  ) {
+    dealt = Math.max(0, dealt - 1);
+    state.whistleUsedIds.push(unit.id);
+    whistleBlocked = true;
+  }
+  unit.hp -= dealt;
+  return { dealt, consumedUnfocused, whistleBlocked };
+}
+
+function hasSmokeAt(state: GameState, x: number, y: number): boolean {
+  return state.smokeTiles.some((s) => s.x === x && s.y === y);
+}
+
+function hasSpringAt(state: GameState, x: number, y: number): boolean {
+  return state.springTiles.some((s) => s.x === x && s.y === y);
+}
+
+function consumeSpringAt(state: GameState, x: number, y: number): boolean {
+  const idx = state.springTiles.findIndex((s) => s.x === x && s.y === y);
+  if (idx < 0) return false;
+  state.springTiles.splice(idx, 1);
+  return true;
+}
+
+function shiftEnemyIntent(state: GameState, enemyId: string, newX: number, newY: number): void {
+  const intent = state.intents.find((it) => it.enemyId === enemyId);
+  if (!intent) return;
+  const aimDx = intent.targetX - intent.attackFromX;
+  const aimDy = intent.targetY - intent.attackFromY;
+  intent.movePath = [];
+  intent.attackFromX = newX;
+  intent.attackFromY = newY;
+  if (intent.kind !== 'SNIPER_RAY') {
+    intent.targetX = newX + aimDx;
+    intent.targetY = newY + aimDy;
+  }
+}
+
+function triggerSpringChain(
+  state: GameState,
+  unit: Unit,
+  dx: number,
+  dy: number,
+  rpgOptions: RpgBattleOptions | undefined,
+  hasAftershock: boolean,
+): { bounced: boolean; collided: boolean; brokeAnchor: boolean; aftershockAp: number } {
+  let bounced = false;
+  let collided = false;
+  let brokeAnchor = false;
+  let aftershockAp = 0;
+  if (dx === 0 && dy === 0) return { bounced, collided, brokeAnchor, aftershockAp };
+
+  let safety = 0;
+  while (safety++ < 6 && hasSpringAt(state, unit.x, unit.y)) {
+    consumeSpringAt(state, unit.x, unit.y);
+    bounced = true;
+    if (unit.anchored || hasUnitEquipped(rpgOptions, unit.id, 'BOOT_CLEATS')) {
+      break;
+    }
+    const bx = unit.x + dx;
+    const by = unit.y + dy;
+    if (!isInBounds(state, bx, by) || !isTilePassable(state.grid[by][bx])) {
+      break;
+    }
+    const blocker = state.units.find((u) => u.hp > 0 && u.id !== unit.id && u.x === bx && u.y === by);
+    if (blocker) {
+      collided = true;
+      applyDamageWithRpg(state, unit, 1, rpgOptions);
+      applyDamageWithRpg(state, blocker, 1, rpgOptions);
+      if (blocker.anchored) {
+        blocker.anchored = false;
+        brokeAnchor = true;
+        if (hasAftershock) {
+          blocker.hp -= 1;
+          aftershockAp += 1;
+        }
+      }
+      break;
+    }
+    unit.x = bx;
+    unit.y = by;
+    if (unit.team === 'ENEMY') {
+      shiftEnemyIntent(state, unit.id, bx, by);
+    }
+  }
+  return { bounced, collided, brokeAnchor, aftershockAp };
+}
+
 interface ReachableNode {
   x: number;
   y: number;
@@ -665,15 +806,19 @@ function computeMovePath(
   targetX: number,
   targetY: number,
   maxRange: number,
+  allowCrossOne = false,
 ): GridPos[] | null {
   if (!isInBounds(state, targetX, targetY)) return null;
   if (!isTilePassable(state.grid[targetY][targetX])) return null;
   if (getUnitAt(state, targetX, targetY)) return null;
   if (unit.x === targetX && unit.y === targetY) return null;
 
-  const queue: Array<{ x: number; y: number; dist: number }> = [{ x: unit.x, y: unit.y, dist: 0 }];
-  const visited = new Set<string>([posKey(unit.x, unit.y)]);
-  const parent = new Map<string, GridPos>();
+  const stateKey = (x: number, y: number, c: number) => `${x},${y},${c}`;
+  const queue: Array<{ x: number; y: number; dist: number; crossed: 0 | 1 }> = [
+    { x: unit.x, y: unit.y, dist: 0, crossed: 0 },
+  ];
+  const visited = new Set<string>([stateKey(unit.x, unit.y, 0)]);
+  const parent = new Map<string, { x: number; y: number; crossed: 0 | 1 }>();
 
   while (queue.length > 0) {
     const curr = queue.shift()!;
@@ -682,33 +827,42 @@ function computeMovePath(
     for (const [dx, dy] of ORTHO_DIRS) {
       const nx = curr.x + dx;
       const ny = curr.y + dy;
-      const nk = posKey(nx, ny);
-      if (visited.has(nk) || !isInBounds(state, nx, ny)) continue;
-      if (!isTilePassable(state.grid[ny][nx])) continue;
+      if (!isInBounds(state, nx, ny)) continue;
+
+      const tile = state.grid[ny][nx];
+      let nextCrossed: 0 | 1 = curr.crossed;
+      if (!isTilePassable(tile)) {
+        if (!allowCrossOne || curr.crossed === 1) continue;
+        nextCrossed = 1;
+      }
 
       const occupant = getUnitAt(state, nx, ny);
       // Allies may be passed through; enemies block pathing
       if (occupant && occupant.team !== unit.team) continue;
 
+      const nk = stateKey(nx, ny, nextCrossed);
+      if (visited.has(nk)) continue;
       visited.add(nk);
-      parent.set(nk, { x: curr.x, y: curr.y });
+      parent.set(nk, { x: curr.x, y: curr.y, crossed: curr.crossed });
 
       if (nx === targetX && ny === targetY) {
         const path: GridPos[] = [];
         let cx = targetX;
         let cy = targetY;
+        let cc: 0 | 1 = nextCrossed;
         while (!(cx === unit.x && cy === unit.y)) {
           path.push({ x: cx, y: cy });
-          const p = parent.get(posKey(cx, cy));
+          const p = parent.get(stateKey(cx, cy, cc));
           if (!p) break;
           cx = p.x;
           cy = p.y;
+          cc = p.crossed;
         }
         path.reverse();
         return path;
       }
 
-      queue.push({ x: nx, y: ny, dist: curr.dist + 1 });
+      queue.push({ x: nx, y: ny, dist: curr.dist + 1, crossed: nextCrossed });
     }
   }
 
@@ -746,6 +900,10 @@ function traceSniperRay(
   let cy = originY + rayDy;
   while (isInBounds(state, cx, cy)) {
     rayPath.push({ x: cx, y: cy });
+    // Smoke tile completely blocks the projector beam
+    if (hasSmokeAt(state, cx, cy)) {
+      return { rayPath, targetX: cx, targetY: cy, hitUnitId: undefined };
+    }
     // Ray ignores OBSTACLE and FAKE_RIFT; stops at first living entity unit
     const hit = state.units.find((u) => u.hp > 0 && u.id !== shooterId && u.x === cx && u.y === cy);
     if (hit) {
@@ -1076,6 +1234,7 @@ function evaluateStatus(state: GameState): void {
 export class TacticalEngine {
   private stageConfig: StageConfig;
   private rules: BattleRules;
+  private rpgOptions?: RpgBattleOptions;
   private state: GameState;
   private historyStack: GameState[] = [];
   private battleUndoCount = 0;
@@ -1084,11 +1243,13 @@ export class TacticalEngine {
   constructor(
     config: StageConfig = DEFAULT_STATION_STAGE,
     rules: BattleRules = DEFAULT_RULES,
+    rpgOptions?: RpgBattleOptions,
   ) {
     this.stageConfig = cloneValue(config);
     this.rules = cloneValue(rules);
+    this.rpgOptions = rpgOptions ? cloneValue(rpgOptions) : undefined;
     this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
-    this.state = createInitialState(this.stageConfig, this.rules);
+    this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
   }
 
   private hasShard(id: MemoryShardId): boolean {
@@ -1097,6 +1258,211 @@ export class TacticalEngine {
 
   private hasDepth(id: DepthModifierId): boolean {
     return this.rules.depths.includes(id);
+  }
+
+  private hasEquipped(unitId: string, eqId: EquipmentId): boolean {
+    return hasUnitEquipped(this.rpgOptions, unitId, eqId);
+  }
+
+  public getMoveRangeForUnit(unitId: string): number {
+    return MOVE_RANGE + (this.hasEquipped(unitId, 'BOOT_CLEATS') ? 1 : 0);
+  }
+
+  public canMoveForFree(unitId: string): boolean {
+    const unit = this.state.units.find((u) => u.id === unitId && u.team === 'ALLY');
+    if (!unit || unit.hasMoved) return false;
+    return this.state.turn === 1 && this.hasEquipped(unitId, 'BOOT_LIGHT');
+  }
+
+  public hasBattleBag(): boolean {
+    return this.state.battleBag !== undefined;
+  }
+
+  public canUseConsumable(id: ConsumableId): boolean {
+    if (this.state.status !== 'PLAYING') return false;
+    if (!this.state.battleBag || this.state.consumableUsedThisTurn) return false;
+    return (this.state.battleBag[id] ?? 0) > 0;
+  }
+
+  public getValidConsumableTargets(id: ConsumableId): GridPos[] {
+    if (!this.canUseConsumable(id)) return [];
+    const results: GridPos[] = [];
+    if (id === 'HOT_COCOA') return results;
+    if (id === 'HERB_BANDAGE') {
+      for (const u of this.state.units) {
+        if (u.team === 'ALLY' && u.hp < u.maxHp) {
+          results.push({ x: u.x, y: u.y });
+        }
+      }
+      return results;
+    }
+    for (let y = 0; y < this.state.height; y++) {
+      for (let x = 0; x < this.state.width; x++) {
+        if (!isTilePassable(this.state.grid[y][x])) continue;
+        if (getUnitAt(this.state, x, y)) continue;
+        if (id === 'SMOKE_BOMB' && hasSmokeAt(this.state, x, y)) continue;
+        if (id === 'POCKET_SPRING' && hasSpringAt(this.state, x, y)) continue;
+        results.push({ x, y });
+      }
+    }
+    return results;
+  }
+
+  public previewConsumable(
+    id: ConsumableId,
+    targetX: number,
+    targetY: number,
+  ): ActionPreview | null {
+    if (!this.canUseConsumable(id)) return null;
+    const meta = CONSUMABLE_MAP[id];
+    if (id === 'HOT_COCOA') {
+      const cap = this.state.maxAp + MAX_BONUS_AP;
+      const gain = Math.min(cap, this.state.ap + 1) - this.state.ap;
+      return {
+        skill: 'MOVE',
+        actorId: 'ally-observer',
+        targetX: 0,
+        targetY: 0,
+        apCost: 0,
+        apRefund: gain,
+        consumableId: id,
+        previewTone: 'free',
+        label: gain > 0 ? `${meta.name} · 免费，立即回复 +${gain} AP` : `${meta.name} · AP 已达临时上限`,
+      };
+    }
+    if (!isInBounds(this.state, targetX, targetY)) return null;
+    if (id === 'HERB_BANDAGE') {
+      const ally = getUnitAt(this.state, targetX, targetY);
+      if (!ally || ally.team !== 'ALLY' || ally.hp >= ally.maxHp) return null;
+      const heal = Math.min(ally.maxHp - ally.hp, 2);
+      return {
+        skill: 'MOVE',
+        actorId: ally.id,
+        targetX,
+        targetY,
+        apCost: 0,
+        apRefund: 0,
+        consumableId: id,
+        previewTone: 'free',
+        label: `${meta.name} · 不耗 AP，为${ally.name}回复 +${heal} HP`,
+      };
+    }
+    if (!isTilePassable(this.state.grid[targetY][targetX]) || getUnitAt(this.state, targetX, targetY)) {
+      return null;
+    }
+    if (id === 'SMOKE_BOMB') {
+      if (hasSmokeAt(this.state, targetX, targetY)) return null;
+      const sim = cloneValue(this.state);
+      const beforeHits = sim.intents.filter((it) => it.kind === 'SNIPER_RAY' && it.hitUnitId).length;
+      sim.smokeTiles.push({ x: targetX, y: targetY, turnsLeft: 1 });
+      refreshSniperRays(sim);
+      const afterHits = sim.intents.filter((it) => it.kind === 'SNIPER_RAY' && it.hitUnitId).length;
+      const blocksBeam = afterHits < beforeHits;
+      return {
+        skill: 'MOVE',
+        actorId: 'ally-observer',
+        targetX,
+        targetY,
+        apCost: 0,
+        apRefund: 0,
+        consumableId: id,
+        previewTone: 'free',
+        label: blocksBeam
+          ? `${meta.name} · 不耗 AP，持续 1 回合（将阻断错焦放映机光柱！）`
+          : `${meta.name} · 不耗 AP，部署 1 回合烟雾格（阻断直线光柱）`,
+      };
+    }
+    if (id === 'POCKET_SPRING') {
+      if (hasSpringAt(this.state, targetX, targetY)) return null;
+      return {
+        skill: 'MOVE',
+        actorId: 'ally-observer',
+        targetX,
+        targetY,
+        apCost: 0,
+        apRefund: 0,
+        consumableId: id,
+        previewTone: 'free',
+        label: `${meta.name} · 不耗 AP，单位移入或推入时额外弹飞 1 格`,
+      };
+    }
+    return null;
+  }
+
+  public executeConsumable(
+    id: ConsumableId,
+    targetX = 0,
+    targetY = 0,
+  ): ActionFeedbackEvent {
+    if (!this.canUseConsumable(id) || !this.state.battleBag) {
+      return {
+        kind: 'INVALID',
+        message: this.state.consumableUsedThisTurn ? '本回合已使用过道具（每回合限 1 次）' : '当前无法使用该道具',
+      };
+    }
+    const meta = CONSUMABLE_MAP[id];
+    if (id === 'HOT_COCOA') {
+      this.historyStack.push(cloneValue(this.state));
+      this.state.battleBag.HOT_COCOA -= 1;
+      this.state.consumableUsedThisTurn = true;
+      const cap = this.state.maxAp + MAX_BONUS_AP;
+      const prevAp = this.state.ap;
+      this.state.ap = Math.min(cap, this.state.ap + 1);
+      const gained = this.state.ap - prevAp;
+      const obs = this.state.units.find((u) => u.role === 'OBSERVER');
+      return {
+        kind: 'CONSUMABLE_USE',
+        x: obs?.x,
+        y: obs?.y,
+        apGained: gained,
+        message: gained > 0 ? `使用${meta.name} · 回复 +${gained} AP` : `使用${meta.name}（AP 已达临时上限）`,
+        triggerJuice: true,
+      };
+    }
+
+    const preview = this.previewConsumable(id, targetX, targetY);
+    if (!preview) {
+      return { kind: 'INVALID', message: '无效的道具目标格' };
+    }
+
+    this.historyStack.push(cloneValue(this.state));
+    this.state.battleBag[id] -= 1;
+    this.state.consumableUsedThisTurn = true;
+
+    if (id === 'HERB_BANDAGE') {
+      const ally = getUnitAt(this.state, targetX, targetY)!;
+      const heal = Math.min(ally.maxHp - ally.hp, 2);
+      ally.hp += heal;
+      return {
+        kind: 'CONSUMABLE_USE',
+        x: targetX,
+        y: targetY,
+        message: `使用${meta.name} · ${ally.name}回复 +${heal} HP`,
+        triggerJuice: true,
+      };
+    }
+
+    if (id === 'SMOKE_BOMB') {
+      this.state.smokeTiles.push({ x: targetX, y: targetY, turnsLeft: 1 });
+      refreshSniperRays(this.state);
+      return {
+        kind: 'CONSUMABLE_USE',
+        x: targetX,
+        y: targetY,
+        message: `部署${meta.name} · 阻断直线光柱（持续 1 回合）`,
+        triggerJuice: true,
+      };
+    }
+
+    // POCKET_SPRING
+    this.state.springTiles.push({ x: targetX, y: targetY });
+    return {
+      kind: 'CONSUMABLE_USE',
+      x: targetX,
+      y: targetY,
+      message: `埋设${meta.name} · 移入或推入单位将额外弹飞 1 格`,
+      triggerJuice: true,
+    };
   }
 
   private hasActivePhantom(): boolean {
@@ -1118,12 +1484,25 @@ export class TacticalEngine {
       const enemy = sim.units.find((u) => u.id === intent.enemyId && u.hp > 0);
       if (!enemy) continue;
 
+      let lastDx = 0;
+      let lastDy = 0;
       for (const step of intent.movePath) {
         if (!isInBounds(sim, step.x, step.y)) break;
         if (!isTilePassable(sim.grid[step.y][step.x])) break;
         if (getUnitAt(sim, step.x, step.y)) break;
+        lastDx = step.x - enemy.x;
+        lastDy = step.y - enemy.y;
         enemy.x = step.x;
         enemy.y = step.y;
+        if (hasSpringAt(sim, enemy.x, enemy.y)) {
+          triggerSpringChain(sim, enemy, lastDx, lastDy, this.rpgOptions, this.hasShard('SHATTER_AFTERSHOCK'));
+          break;
+        }
+      }
+
+      if (enemy.hp <= 0) {
+        sim.units = sim.units.filter((u) => u.team === 'ALLY' || u.hp > 0);
+        continue;
       }
 
       let victim: Unit | undefined;
@@ -1147,11 +1526,22 @@ export class TacticalEngine {
 
       if (victim) {
         const baseDmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-        const actual = baseDmg + (victim.unfocused ? 1 : 0);
+        let actual = baseDmg + (victim.unfocused ? 1 : 0);
         if (victim.unfocused) {
           victim.unfocused = false;
         }
-        dmgMap[victim.id] = (dmgMap[victim.id] ?? 0) + actual;
+        if (
+          victim.team === 'ALLY' &&
+          actual > 0 &&
+          hasUnitEquipped(this.rpgOptions, victim.id, 'KEEP_WHISTLE') &&
+          !sim.whistleUsedIds.includes(victim.id)
+        ) {
+          actual = Math.max(0, actual - 1);
+          sim.whistleUsedIds.push(victim.id);
+        }
+        if (actual > 0) {
+          dmgMap[victim.id] = (dmgMap[victim.id] ?? 0) + actual;
+        }
         if (victim.team === 'ENEMY') {
           victim.hp -= actual;
         }
@@ -1164,13 +1554,18 @@ export class TacticalEngine {
     return dmgMap;
   }
 
-  public loadStage(config: StageConfig, rules?: BattleRules): void {
+  public loadStage(
+    config: StageConfig,
+    rules?: BattleRules,
+    rpgOptions?: RpgBattleOptions,
+  ): void {
     this.stageConfig = cloneValue(config);
     this.rules = cloneValue(rules ?? DEFAULT_RULES);
+    this.rpgOptions = rpgOptions ? cloneValue(rpgOptions) : undefined;
     this.historyStack = [];
     this.battleUndoCount = 0;
     this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
-    this.state = createInitialState(this.stageConfig, this.rules);
+    this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
   }
 
   public getRules(): BattleRules {
@@ -1211,11 +1606,14 @@ export class TacticalEngine {
     if (!unit) return [];
 
     if (skill === 'MOVE') {
-      if (this.state.ap <= 0 || unit.hasMoved) return [];
+      const freeMove = this.canMoveForFree(unit.id);
+      if ((!freeMove && this.state.ap <= 0) || unit.hasMoved) return [];
+      const range = this.getMoveRangeForUnit(unit.id);
+      const allowCrossOne = this.hasEquipped(unit.id, 'BOOT_WADING');
       const results: GridPos[] = [];
       for (let y = 0; y < this.state.height; y++) {
         for (let x = 0; x < this.state.width; x++) {
-          if (computeMovePath(this.state, unit, x, y, MOVE_RANGE)) {
+          if (computeMovePath(this.state, unit, x, y, range, allowCrossOne)) {
             results.push({ x, y });
           }
         }
@@ -1284,19 +1682,50 @@ export class TacticalEngine {
     if (!actor) return null;
 
     if (skill === 'MOVE') {
-      if (this.state.ap <= 0 || actor.hasMoved) return null;
-      const movePath = computeMovePath(this.state, actor, targetX, targetY, MOVE_RANGE);
+      const freeMove = this.canMoveForFree(actor.id);
+      if ((!freeMove && this.state.ap <= 0) || actor.hasMoved) return null;
+      const moveRange = this.getMoveRangeForUnit(actor.id);
+      const allowCrossOne = this.hasEquipped(actor.id, 'BOOT_WADING');
+      const movePath = computeMovePath(this.state, actor, targetX, targetY, moveRange, allowCrossOne);
       if (!movePath) return null;
 
-      // Dry-run to detect if stepping out of a sniper ray exposes an enemy
+      // Dry-run to detect springs and whether stepping out of a sniper ray exposes an enemy
       const simState = cloneValue(this.state);
       const simActor = simState.units.find((u) => u.id === actor.id)!;
-      simActor.x = targetX;
-      simActor.y = targetY;
+      let springBounced = false;
+      let lastDx = 0;
+      let lastDy = 0;
+      for (const step of movePath) {
+        lastDx = step.x - simActor.x;
+        lastDy = step.y - simActor.y;
+        simActor.x = step.x;
+        simActor.y = step.y;
+        if (hasSpringAt(simState, simActor.x, simActor.y)) {
+          const sp = triggerSpringChain(
+            simState,
+            simActor,
+            lastDx,
+            lastDy,
+            this.rpgOptions,
+            this.hasShard('SHATTER_AFTERSHOCK'),
+          );
+          springBounced = sp.bounced;
+          break;
+        }
+      }
+      simState.units = simState.units.filter((u) => u.hp > 0);
+      const aliveIds = new Set(simState.units.map((u) => u.id));
+      simState.intents = simState.intents.filter((it) => aliveIds.has(it.enemyId));
       refreshSniperRays(simState);
       const friendlyFire = detectFriendlyFire(simState);
 
-      let label = `移动至 (${targetX}, ${targetY}) · 消耗 1 AP`;
+      const apCost = freeMove ? 0 : 1;
+      let label = freeMove
+        ? `移动至 (${targetX}, ${targetY}) · 免耗 AP（轻便皮靴）`
+        : `移动至 (${targetX}, ${targetY}) · 消耗 1 AP`;
+      if (springBounced) {
+        label += ' · 触发弹簧弹飞';
+      }
       if (friendlyFire) {
         const ffTag = this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : '';
         label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}${ffTag}）`;
@@ -1307,10 +1736,11 @@ export class TacticalEngine {
         actorId: actor.id,
         targetX,
         targetY,
-        apCost: 1,
+        apCost,
         apRefund: 0,
         movePath,
         friendlyFire,
+        previewTone: freeMove ? 'free' : 'neutral',
         label,
       };
     }
@@ -1445,6 +1875,7 @@ export class TacticalEngine {
       const dx = targetX - actor.x;
       const dy = targetY - actor.y;
       const maxSteps = this.hasShard('INERTIA_RESIDUE') ? 2 : 1;
+      const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
       const symbiosisReduced =
         this.hasDepth('OBSESSION_SYMBIOSIS') && this.hasActivePhantom() && !target.isPhantom;
       const directBase = symbiosisReduced ? 0 : 1;
@@ -1462,12 +1893,16 @@ export class TacticalEngine {
       let dominoToX: number | undefined;
       let dominoToY: number | undefined;
       let breaksAnchor = false;
+      let springTriggered = false;
       let secondaryUnfocusedBonus = 0;
       let secondaryDamage = 0;
       let aftershockDamage = 0;
+      const consumedSpringKeys = new Set<string>();
 
       if (!immuneToKnockback) {
-        for (let step = 1; step <= maxSteps; step++) {
+        let stepsRemaining = maxSteps;
+        let safety = 0;
+        for (let step = 0; step < stepsRemaining && safety++ < 8; step++) {
           const nx = curX + dx;
           const ny = curY + dy;
           if (!isInBounds(this.state, nx, ny)) {
@@ -1485,10 +1920,15 @@ export class TacticalEngine {
             breaksAnchor = Boolean(behindUnit.anchored);
             aftershockDamage =
               breaksAnchor && this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0;
+            const knuckleBonus = hasKnuckle ? 1 : 0;
             secondaryUnfocusedBonus = behindUnit.unfocused ? 1 : 0;
-            secondaryDamage = 1 + secondaryUnfocusedBonus + aftershockDamage;
+            secondaryDamage = 1 + knuckleBonus + secondaryUnfocusedBonus + aftershockDamage;
 
-            if (this.hasShard('INERTIA_RESIDUE') && !behindUnit.anchored) {
+            if (
+              this.hasShard('INERTIA_RESIDUE') &&
+              !behindUnit.anchored &&
+              !this.hasEquipped(behindUnit.id, 'BOOT_CLEATS')
+            ) {
               const dnx = nx + dx;
               const dny = ny + dy;
               if (
@@ -1513,12 +1953,19 @@ export class TacticalEngine {
           } else {
             curX = nx;
             curY = ny;
+            const sk = posKey(curX, curY);
+            if (hasSpringAt(this.state, curX, curY) && !consumedSpringKeys.has(sk)) {
+              consumedSpringKeys.add(sk);
+              springTriggered = true;
+              stepsRemaining += 1;
+            }
           }
         }
       }
 
+      const knuckleBonus = collided && hasKnuckle ? 1 : 0;
       const knockbackSteps = Math.abs(curX - targetX) + Math.abs(curY - targetY);
-      const baseTotal = collided ? directBase + 1 : directBase;
+      const baseTotal = collided ? directBase + 1 + knuckleBonus : directBase;
       const unfocusedBonus = baseTotal > 0 && target.unfocused ? 1 : 0;
       const totalDamage = baseTotal + unfocusedBonus;
       const willKillTarget = target.hp - totalDamage <= 0;
@@ -1527,6 +1974,10 @@ export class TacticalEngine {
       const simState = cloneValue(this.state);
       const simTarget = simState.units.find((u) => u.id === target.id)!;
       applyDamage(simTarget, baseTotal);
+      for (const sk of consumedSpringKeys) {
+        const [sxStr, syStr] = sk.split(',');
+        consumeSpringAt(simState, Number(sxStr), Number(syStr));
+      }
       if (knockbackSteps > 0) {
         const shiftX = curX - targetX;
         const shiftY = curY - targetY;
@@ -1548,7 +1999,7 @@ export class TacticalEngine {
       if (collided && collidedUnitId) {
         const simOther = simState.units.find((u) => u.id === collidedUnitId);
         if (simOther) {
-          applyDamage(simOther, 1);
+          applyDamageWithRpg(simState, simOther, 1 + knuckleBonus, this.rpgOptions);
           if (simOther.anchored) {
             simOther.anchored = false;
             if (this.hasShard('SHATTER_AFTERSHOCK')) {
@@ -1587,6 +2038,8 @@ export class TacticalEngine {
       const triggersFriendlyFire = Boolean(friendlyFire);
 
       const bonusTag = unfocusedBonus > 0 ? ' +1 失焦易伤' : '';
+      const knuckleTag = knuckleBonus > 0 ? '（铜指虎 +1）' : '';
+      const springTag = springTriggered ? ' · 弹簧弹飞' : '';
       const symTag = symbiosisReduced ? '（执念共生 -1）' : '';
       let label: string;
       if (immuneToKnockback) {
@@ -1599,14 +2052,14 @@ export class TacticalEngine {
             : '，震碎稳固'
           : '';
         const dominoTag = dominoUnitId ? '，多米诺击退' : '';
-        label = `推撞互撞 · ${totalDamage} 伤${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${anchorTag}${dominoTag}`;
+        label = `推撞互撞 · ${totalDamage} 伤${bonusTag}${knuckleTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${anchorTag}${dominoTag}${springTag}`;
       } else if (blockedNoDamage) {
         const blockText =
           blockedKind === 'EDGE' ? '站台边缘' : blockedKind === 'RIFT' ? '裂隙' : '掩体';
         const stepNote = knockbackSteps > 0 ? `击退 ${knockbackSteps} 格后` : '';
-        label = `推撞 · ${totalDamage} 伤${bonusTag}${symTag}（${stepNote}${blockText}阻挡，无额外撞伤）${willKillTarget ? '（击杀）' : ''}`;
+        label = `推撞 · ${totalDamage} 伤${bonusTag}${symTag}（${stepNote}${blockText}阻挡，无额外撞伤）${springTag}${willKillTarget ? '（击杀）' : ''}`;
       } else {
-        label = `推撞 · 造成 ${totalDamage} 点伤害并击退 ${knockbackSteps} 格${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `推撞 · 造成 ${totalDamage} 点伤害并击退 ${knockbackSteps} 格${bonusTag}${symTag}${springTag}${willKillTarget ? '（击杀）' : ''}`;
       }
 
       if (friendlyFire) {
@@ -1639,6 +2092,7 @@ export class TacticalEngine {
           dominoToX,
           dominoToY,
           breaksAnchor,
+          springTriggered,
           symbiosisReduced,
           aftershockDamage,
           unfocusedBonus,
@@ -1657,17 +2111,68 @@ export class TacticalEngine {
 
   public executeMove(unitId: string, targetX: number, targetY: number): ActionFeedbackEvent {
     const preview = this.previewAction(unitId, 'MOVE', targetX, targetY);
-    if (!preview) {
+    if (!preview || !preview.movePath) {
       return { kind: 'INVALID', message: '无法移动到该格' };
     }
     this.historyStack.push(cloneValue(this.state));
     const unit = this.state.units.find((u) => u.id === unitId)!;
-    unit.x = targetX;
-    unit.y = targetY;
+    const freeMove = this.canMoveForFree(unit.id);
+    let springBounced = false;
+    let springCollided = false;
+    let apGained = 0;
+    let lastDx = 0;
+    let lastDy = 0;
+    for (const step of preview.movePath) {
+      lastDx = step.x - unit.x;
+      lastDy = step.y - unit.y;
+      unit.x = step.x;
+      unit.y = step.y;
+      if (hasSpringAt(this.state, unit.x, unit.y)) {
+        const sp = triggerSpringChain(
+          this.state,
+          unit,
+          lastDx,
+          lastDy,
+          this.rpgOptions,
+          this.hasShard('SHATTER_AFTERSHOCK'),
+        );
+        springBounced = sp.bounced;
+        springCollided = sp.collided;
+        if (sp.aftershockAp > 0) {
+          const cap = this.state.maxAp + MAX_BONUS_AP;
+          const prevAp = this.state.ap;
+          this.state.ap = Math.min(cap, this.state.ap + sp.aftershockAp);
+          apGained = this.state.ap - prevAp;
+        }
+        break;
+      }
+    }
     unit.hasMoved = true;
-    this.state.ap = Math.max(0, this.state.ap - 1);
+    if (!freeMove) {
+      this.state.ap = Math.max(0, this.state.ap - 1);
+    }
+    const aliveIds = new Set<string>();
+    this.state.units = this.state.units.filter((u) => {
+      if (u.hp > 0) {
+        aliveIds.add(u.id);
+        return true;
+      }
+      return false;
+    });
+    this.state.intents = this.state.intents.filter((it) => aliveIds.has(it.enemyId));
     refreshSniperRays(this.state);
-    return { kind: 'MOVE', x: targetX, y: targetY };
+    evaluateStatus(this.state);
+    const notes: string[] = [];
+    if (freeMove) notes.push('轻便皮靴免耗 AP');
+    if (springBounced) notes.push(springCollided ? '触发弹簧弹飞并发生碰撞' : '触发弹簧弹飞');
+    return {
+      kind: 'MOVE',
+      x: unit.x,
+      y: unit.y,
+      apGained,
+      triggerJuice: springBounced,
+      message: notes.length > 0 ? notes.join(' · ') : undefined,
+    };
   }
 
   public executeInsight(unitId: string, targetX: number, targetY: number): ActionFeedbackEvent {
@@ -1852,24 +2357,22 @@ export class TacticalEngine {
     actor.hasActed = true;
 
     const directBase = pr.symbiosisReduced ? 0 : 1;
-    applyDamage(target, pr.collided ? directBase + 1 : directBase);
+    const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
+    const knuckleBonus = pr.collided && hasKnuckle ? 1 : 0;
+    applyDamage(target, pr.collided ? directBase + 1 + knuckleBonus : directBase);
 
     if (pr.knockbackSteps > 0) {
+      let stepX = targetX;
+      let stepY = targetY;
+      for (let s = 0; s < pr.knockbackSteps; s++) {
+        stepX += pr.dx;
+        stepY += pr.dy;
+        consumeSpringAt(this.state, stepX, stepY);
+      }
       target.x = pr.knockbackX;
       target.y = pr.knockbackY;
       // Shift enemy's locked intent along knockback vector, preserving relative aim direction
-      const intent = this.state.intents.find((it) => it.enemyId === target.id);
-      if (intent) {
-        const aimDx = intent.targetX - intent.attackFromX;
-        const aimDy = intent.targetY - intent.attackFromY;
-        intent.movePath = [];
-        intent.attackFromX = target.x;
-        intent.attackFromY = target.y;
-        if (intent.kind !== 'SNIPER_RAY') {
-          intent.targetX = target.x + aimDx;
-          intent.targetY = target.y + aimDy;
-        }
-      }
+      shiftEnemyIntent(this.state, target.id, target.x, target.y);
     }
 
     let brokeAnchor = false;
@@ -1877,7 +2380,7 @@ export class TacticalEngine {
     if (pr.collided && pr.collidedUnitId) {
       const other = this.state.units.find((u) => u.id === pr.collidedUnitId);
       if (other) {
-        applyDamage(other, 1);
+        applyDamageWithRpg(this.state, other, 1 + knuckleBonus, this.rpgOptions);
         if (other.anchored) {
           other.anchored = false;
           brokeAnchor = true;
@@ -1896,18 +2399,7 @@ export class TacticalEngine {
         ) {
           other.x = pr.dominoToX;
           other.y = pr.dominoToY;
-          const otherIntent = this.state.intents.find((it) => it.enemyId === other.id);
-          if (otherIntent) {
-            const oAimDx = otherIntent.targetX - otherIntent.attackFromX;
-            const oAimDy = otherIntent.targetY - otherIntent.attackFromY;
-            otherIntent.movePath = [];
-            otherIntent.attackFromX = other.x;
-            otherIntent.attackFromY = other.y;
-            if (otherIntent.kind !== 'SNIPER_RAY') {
-              otherIntent.targetX = other.x + oAimDx;
-              otherIntent.targetY = other.y + oAimDy;
-            }
-          }
+          shiftEnemyIntent(this.state, other.id, other.x, other.y);
         }
       }
     }
@@ -1926,7 +2418,9 @@ export class TacticalEngine {
     refreshSniperRays(this.state);
     evaluateStatus(this.state);
 
+    const springSuffix = pr.springTriggered ? ' · 弹簧弹飞' : '';
     if (pr.collided) {
+      const knuckleSuffix = knuckleBonus > 0 ? ' · 铜指虎 +1' : '';
       const anchorSuffix = brokeAnchor
         ? apGained > 0
           ? ` · 稳固震碎（余震 +1 伤/+${apGained} AP）`
@@ -1942,8 +2436,8 @@ export class TacticalEngine {
         brokeAnchor,
         apGained,
         message: pr.willKillTarget
-          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${anchorSuffix}${dominoSuffix}`
-          : `触发互撞！造成 ${pr.totalDamage} 点伤害${anchorSuffix}${dominoSuffix}`,
+          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${knuckleSuffix}${anchorSuffix}${dominoSuffix}${springSuffix}`
+          : `触发互撞！造成 ${pr.totalDamage} 点伤害${knuckleSuffix}${anchorSuffix}${dominoSuffix}${springSuffix}`,
         triggerJuice: true,
       };
     }
@@ -1965,7 +2459,7 @@ export class TacticalEngine {
         x: pr.knockbackX,
         y: pr.knockbackY,
         apGained: 0,
-        message: `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}`,
+        message: `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${springSuffix}`,
         triggerJuice: true,
       };
     }
@@ -1976,8 +2470,8 @@ export class TacticalEngine {
       y: pr.knockbackY,
       apGained: 0,
       message: pr.willKillTarget
-        ? `推撞击破目标（${pr.totalDamage} 伤）`
-        : `推撞造成 ${pr.totalDamage} 点伤害并击退 ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}`,
+        ? `推撞击破目标（${pr.totalDamage} 伤）${springSuffix}`
+        : `推撞造成 ${pr.totalDamage} 点伤害并击退 ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${springSuffix}`,
       triggerJuice: true,
     };
   }
@@ -2001,12 +2495,31 @@ export class TacticalEngine {
 
       const fromX = enemy.x;
       const fromY = enemy.y;
+      let lastDx = 0;
+      let lastDy = 0;
       for (const step of intent.movePath) {
         if (!isInBounds(this.state, step.x, step.y)) break;
         if (!isTilePassable(this.state.grid[step.y][step.x])) break;
         if (getUnitAt(this.state, step.x, step.y)) break;
+        lastDx = step.x - enemy.x;
+        lastDy = step.y - enemy.y;
         enemy.x = step.x;
         enemy.y = step.y;
+        if (hasSpringAt(this.state, enemy.x, enemy.y)) {
+          triggerSpringChain(
+            this.state,
+            enemy,
+            lastDx,
+            lastDy,
+            this.rpgOptions,
+            this.hasShard('SHATTER_AFTERSHOCK'),
+          );
+          break;
+        }
+      }
+      if (enemy.hp <= 0) {
+        this.state.units = this.state.units.filter((u) => u.hp > 0);
+        continue;
       }
       const toX = enemy.x;
       const toY = enemy.y;
@@ -2016,11 +2529,11 @@ export class TacticalEngine {
           const victim = getUnitAt(this.state, intent.targetX, intent.targetY);
           if (victim) {
             const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-            const res = applyDamage(victim, dmg);
+            const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
-            if (res.dealt > 0) {
+            if (res.dealt > 0 || res.whistleBlocked) {
               turnSteps.push({
                 enemyId: enemy.id,
                 kind: 'MELEE',
@@ -2060,7 +2573,7 @@ export class TacticalEngine {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
             const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
-            const res = applyDamage(victim, dmg);
+            const res = applyDamageWithRpg(this.state, victim, dmg, this.rpgOptions);
             hitUnitId = victim.id;
             hitX = victim.x;
             hitY = victim.y;
@@ -2107,12 +2620,31 @@ export class TacticalEngine {
 
       const fromX = enemy.x;
       const fromY = enemy.y;
+      let lastDx = 0;
+      let lastDy = 0;
       for (const step of intent.movePath) {
         if (!isInBounds(this.state, step.x, step.y)) break;
         if (!isTilePassable(this.state.grid[step.y][step.x])) break;
         if (getUnitAt(this.state, step.x, step.y)) break;
+        lastDx = step.x - enemy.x;
+        lastDy = step.y - enemy.y;
         enemy.x = step.x;
         enemy.y = step.y;
+        if (hasSpringAt(this.state, enemy.x, enemy.y)) {
+          triggerSpringChain(
+            this.state,
+            enemy,
+            lastDx,
+            lastDy,
+            this.rpgOptions,
+            this.hasShard('SHATTER_AFTERSHOCK'),
+          );
+          break;
+        }
+      }
+      if (enemy.hp <= 0) {
+        this.state.units = this.state.units.filter((u) => u.hp > 0);
+        continue;
       }
       const toX = enemy.x;
       const toY = enemy.y;
@@ -2181,6 +2713,12 @@ export class TacticalEngine {
     evaluateStatus(this.state);
 
     if (this.state.status === 'PLAYING') {
+      // Decay smoke clouds placed during the turn
+      this.state.smokeTiles = this.state.smokeTiles
+        .map((s) => ({ ...s, turnsLeft: s.turnsLeft - 1 }))
+        .filter((s) => s.turnsLeft > 0);
+      this.state.consumableUsedThisTurn = false;
+
       // EDGE_UNFOCUS: outer-ring random empty STONE degrades into FAKE_RIFT
       if (this.hasDepth('EDGE_UNFOCUS')) {
         const edgeCandidates: GridPos[] = [];
@@ -2277,7 +2815,7 @@ export class TacticalEngine {
   }
 
   public reset(): ActionFeedbackEvent {
-    this.state = createInitialState(this.stageConfig, this.rules);
+    this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
     this.historyStack = [];
     this.battleUndoCount = 0;
     this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
