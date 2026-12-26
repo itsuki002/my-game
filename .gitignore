@@ -1,0 +1,25 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.local
+
+# Standalone single-file HTML exports
+station_stage*.html
+diorama_stage*.html
+
+# OS junk
+.DS_Store
+
+# Home directory dotfiles and folders (workspace is $HOME)
+/.android/
+/.bash_logout
+/.bashrc
+/.cache/
+/.config/
+/.gemini/
+/.gradle/
+/.local/
+/.npm/
+/.profile
+/.ssh/
+/.wget-hsts

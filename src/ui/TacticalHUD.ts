@@ -1,0 +1,363 @@
+import type { GameStatus, SkillType } from '../logic/types';
+
+export interface HUDUnitItem {
+  id: string;
+  name: string;
+  role: 'OBSERVER' | 'PUSHER';
+  hp: number;
+  maxHp: number;
+  hasMoved: boolean;
+  hasActed: boolean;
+}
+
+export interface ApGainVisualEvent {
+  amount: number;
+  screenX?: number;
+  screenY?: number;
+}
+
+export interface TacticalHUDState {
+  turn: number;
+  ap: number;
+  maxAp: number;
+  status: GameStatus;
+  allies: HUDUnitItem[];
+  selectedUnitId: string | null;
+  selectedSkill: SkillType;
+  availableSkills: SkillType[];
+  usableSkills: SkillType[];
+  canUndo: boolean;
+  undoCount: number;
+  previewText: string | null;
+  showGuide: boolean;
+  returnLabel?: string;
+}
+
+export interface TacticalHUDCallbacks {
+  onSelectUnit: (unitId: string) => void;
+  onSelectSkill: (skill: SkillType) => void;
+  onUndo: () => void;
+  onReset: () => void;
+  onEndTurn: () => void;
+  onReturnExplore: () => void;
+}
+
+export interface TacticalHUDHandle {
+  setVisible: (visible: boolean) => void;
+  render: (state: TacticalHUDState) => void;
+  showToast: (message: string) => void;
+  triggerApGain: (info: ApGainVisualEvent) => void;
+  dispose: () => void;
+}
+
+const SKILL_LABELS: Record<SkillType, string> = {
+  MOVE: '移动',
+  INSIGHT: '识破',
+  PUSH: '推撞',
+};
+
+export function mountTacticalHUD(
+  container: HTMLElement,
+  callbacks: TacticalHUDCallbacks,
+): TacticalHUDHandle {
+  const root = document.createElement('div');
+  root.className = 'tactical-hud';
+  root.style.display = 'none';
+
+  // 1. First-turn one-sentence micro-guide (top center)
+  const guideEl = document.createElement('div');
+  guideEl.className = 'tactical-guide';
+  guideEl.textContent =
+    '撞墙不再加伤；利用「识破」破除稳固/挂易伤，或推撞敌人触发互撞与误伤。';
+  root.appendChild(guideEl);
+
+  // 2. Preview / Toast pill (floats cleanly above bottom dock)
+  const pillEl = document.createElement('div');
+  pillEl.className = 'tactical-preview-pill';
+  pillEl.style.opacity = '0';
+  root.appendChild(pillEl);
+
+  // 3. Compact frosted bottom dock
+  const dock = document.createElement('div');
+  dock.className = 'tactical-dock';
+
+  // Left: Turn & warm-gold AP dots
+  const statusCol = document.createElement('div');
+  statusCol.className = 'tactical-status';
+  const turnLabel = document.createElement('span');
+  turnLabel.className = 'tactical-turn';
+  const apRow = document.createElement('div');
+  apRow.className = 'tactical-ap-row';
+  const apLabel = document.createElement('span');
+  apLabel.className = 'tactical-ap-label';
+  apLabel.textContent = 'AP';
+  const apDotsWrap = document.createElement('div');
+  apDotsWrap.className = 'tactical-ap-dots';
+  const apCount = document.createElement('span');
+  apCount.className = 'tactical-ap-count';
+  apRow.append(apLabel, apDotsWrap, apCount);
+  statusCol.append(turnLabel, apRow);
+
+  // Center: Ally selector + skill buttons
+  const actionCol = document.createElement('div');
+  actionCol.className = 'tactical-actions';
+  const unitTabs = document.createElement('div');
+  unitTabs.className = 'tactical-unit-tabs';
+  const skillRow = document.createElement('div');
+  skillRow.className = 'tactical-skill-row';
+  actionCol.append(unitTabs, skillRow);
+
+  // Right: Undo / Reset / End Turn
+  const sysCol = document.createElement('div');
+  sysCol.className = 'tactical-sys';
+
+  const undoBtn = document.createElement('button');
+  undoBtn.type = 'button';
+  undoBtn.className = 'tactical-btn tactical-btn-undo';
+  undoBtn.textContent = '清醒回溯';
+  undoBtn.addEventListener('click', callbacks.onUndo);
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'tactical-btn';
+  resetBtn.textContent = '重塑本局';
+  resetBtn.addEventListener('click', callbacks.onReset);
+
+  const endTurnBtn = document.createElement('button');
+  endTurnBtn.type = 'button';
+  endTurnBtn.className = 'tactical-btn tactical-btn-primary';
+  endTurnBtn.textContent = '结束回合';
+  endTurnBtn.addEventListener('click', callbacks.onEndTurn);
+
+  sysCol.append(undoBtn, resetBtn, endTurnBtn);
+  dock.append(statusCol, actionCol, sysCol);
+  root.appendChild(dock);
+
+  // 4. Victory / Defeat soft frosted modal
+  const modalBackdrop = document.createElement('div');
+  modalBackdrop.className = 'tactical-modal-backdrop';
+  modalBackdrop.style.display = 'none';
+
+  const modalCard = document.createElement('div');
+  modalCard.className = 'tactical-modal';
+  const modalTitle = document.createElement('div');
+  modalTitle.className = 'tactical-modal-title';
+  const modalSub = document.createElement('div');
+  modalSub.className = 'tactical-modal-sub';
+  const modalBtns = document.createElement('div');
+  modalBtns.className = 'tactical-modal-btns';
+
+  const modalLeftBtn = document.createElement('button');
+  modalLeftBtn.type = 'button';
+  modalLeftBtn.className = 'tactical-btn';
+  const modalRightBtn = document.createElement('button');
+  modalRightBtn.type = 'button';
+  modalRightBtn.className = 'tactical-btn tactical-btn-primary';
+  modalBtns.append(modalLeftBtn, modalRightBtn);
+  modalCard.append(modalTitle, modalSub, modalBtns);
+  modalBackdrop.appendChild(modalCard);
+  root.appendChild(modalBackdrop);
+
+  container.appendChild(root);
+
+  let currentStatus: GameStatus = 'PLAYING';
+  let activePreviewText: string | null = null;
+  let toastText: string | null = null;
+  let toastTimer: number | null = null;
+  let lastRenderedAp = 0;
+  let apFlashUntil = 0;
+  let apFlashFromIndex = 0;
+  const floatTimers = new Set<number>();
+
+  const clearFloats = () => {
+    for (const timer of floatTimers) {
+      window.clearTimeout(timer);
+    }
+    floatTimers.clear();
+    root.querySelectorAll('.tactical-ap-float, .tactical-world-ap-float').forEach((el) => {
+      el.remove();
+    });
+  };
+
+  const updatePill = () => {
+    const text = activePreviewText ?? toastText;
+    if (text) {
+      pillEl.textContent = text;
+      pillEl.style.display = 'block';
+      pillEl.style.opacity = '1';
+    } else {
+      pillEl.style.opacity = '0';
+      pillEl.style.display = 'none';
+    }
+  };
+
+  modalLeftBtn.addEventListener('click', () => {
+    if (currentStatus === 'DEFEAT') {
+      callbacks.onUndo();
+    } else {
+      callbacks.onReturnExplore();
+    }
+  });
+  modalRightBtn.addEventListener('click', () => {
+    callbacks.onReset();
+  });
+
+  return {
+    setVisible(visible: boolean) {
+      root.style.display = visible ? 'block' : 'none';
+      if (!visible) {
+        if (toastTimer !== null) {
+          window.clearTimeout(toastTimer);
+          toastTimer = null;
+        }
+        clearFloats();
+        apFlashUntil = 0;
+        toastText = null;
+        activePreviewText = null;
+        updatePill();
+      }
+    },
+
+    render(state: TacticalHUDState) {
+      currentStatus = state.status;
+      activePreviewText = state.previewText;
+      updatePill();
+
+      // Micro-guide
+      guideEl.classList.toggle('is-hidden', !state.showGuide || state.status !== 'PLAYING');
+
+      // Turn & AP (including temporary overflow bonus dots)
+      turnLabel.textContent = `第 ${state.turn} 回合`;
+      if (state.ap < lastRenderedAp) {
+        apFlashUntil = 0;
+      }
+      const now = performance.now();
+      const shouldFlash = now < apFlashUntil;
+      apDotsWrap.innerHTML = '';
+      const totalDots = Math.max(state.maxAp, state.ap);
+      for (let i = 0; i < totalDots; i++) {
+        const dot = document.createElement('span');
+        const isActive = i < state.ap;
+        const isOverflow = i >= state.maxAp;
+        const isGained = isActive && shouldFlash && i >= apFlashFromIndex;
+        dot.className = `tactical-ap-dot${isActive ? ' is-active' : ''}${isOverflow ? ' is-overflow' : ''}${isGained ? ' is-gained' : ''}`;
+        apDotsWrap.appendChild(dot);
+      }
+      apCount.textContent = `${state.ap}/${state.maxAp}`;
+      apCount.classList.toggle('is-overflow', state.ap > state.maxAp);
+      lastRenderedAp = state.ap;
+
+      // Ally tabs
+      unitTabs.innerHTML = '';
+      for (const ally of state.allies) {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        const isSelected = ally.id === state.selectedUnitId;
+        const exhausted = ally.hasMoved && ally.hasActed;
+        tab.className = `tactical-tab${isSelected ? ' is-selected' : ''}${exhausted ? ' is-dim' : ''}`;
+        tab.textContent = `${ally.name} ${ally.hp}/${ally.maxHp}`;
+        tab.addEventListener('click', () => callbacks.onSelectUnit(ally.id));
+        unitTabs.appendChild(tab);
+      }
+
+      // Skill buttons
+      skillRow.innerHTML = '';
+      for (const skill of state.availableSkills) {
+        const sBtn = document.createElement('button');
+        sBtn.type = 'button';
+        const isActive = skill === state.selectedSkill;
+        const disabled = !state.usableSkills.includes(skill);
+        sBtn.className = `tactical-btn tactical-skill-btn${isActive && !disabled ? ' is-active' : ''}`;
+        sBtn.textContent = SKILL_LABELS[skill];
+        sBtn.disabled = disabled;
+        sBtn.addEventListener('click', () => callbacks.onSelectSkill(skill));
+        skillRow.appendChild(sBtn);
+      }
+
+      // System controls
+      undoBtn.disabled = !state.canUndo;
+      undoBtn.textContent = state.undoCount > 0 ? `清醒回溯 (${state.undoCount})` : '清醒回溯';
+      endTurnBtn.disabled = state.status !== 'PLAYING';
+
+      // Victory / Defeat modal
+      if (state.status === 'VICTORY') {
+        modalBackdrop.style.display = 'flex';
+        modalTitle.textContent = '幻觉已收束';
+        modalSub.textContent = `第 ${state.turn} 回合 · 所有真实敌方单位已清除`;
+        modalLeftBtn.textContent = state.returnLabel ?? '返回站台漫步';
+        modalRightBtn.textContent = '再次推演';
+      } else if (state.status === 'DEFEAT') {
+        modalBackdrop.style.display = 'flex';
+        modalTitle.textContent = '意识陷入迷雾';
+        modalSub.textContent = '可回溯至上一刻，或重新开始本局';
+        modalLeftBtn.textContent = '清醒回溯';
+        modalRightBtn.textContent = '再次推演';
+      } else {
+        modalBackdrop.style.display = 'none';
+      }
+    },
+
+    showToast(message: string) {
+      toastText = message;
+      updatePill();
+      if (toastTimer !== null) {
+        window.clearTimeout(toastTimer);
+      }
+      toastTimer = window.setTimeout(() => {
+        toastText = null;
+        toastTimer = null;
+        updatePill();
+      }, 2400);
+    },
+
+    triggerApGain(info: ApGainVisualEvent) {
+      if (info.amount <= 0) return;
+      apFlashFromIndex = Math.max(0, lastRenderedAp - info.amount);
+      apFlashUntil = performance.now() + 950;
+      const dots = apDotsWrap.querySelectorAll('.tactical-ap-dot');
+      dots.forEach((dot, idx) => {
+        if (idx >= apFlashFromIndex && idx < lastRenderedAp) {
+          dot.classList.remove('is-gained');
+          void (dot as HTMLElement).offsetWidth;
+          dot.classList.add('is-gained');
+        }
+      });
+
+      const hudFloat = document.createElement('span');
+      hudFloat.className = 'tactical-ap-float';
+      hudFloat.textContent = `+${info.amount} AP`;
+      apRow.appendChild(hudFloat);
+      const t1 = window.setTimeout(() => {
+        hudFloat.remove();
+        floatTimers.delete(t1);
+      }, 1050);
+      floatTimers.add(t1);
+
+      if (info.screenX !== undefined && info.screenY !== undefined) {
+        const worldFloat = document.createElement('span');
+        worldFloat.className = 'tactical-world-ap-float';
+        worldFloat.textContent = `+${info.amount} AP`;
+        worldFloat.style.left = `${info.screenX}px`;
+        worldFloat.style.top = `${info.screenY}px`;
+        root.appendChild(worldFloat);
+        const t2 = window.setTimeout(() => {
+          worldFloat.remove();
+          floatTimers.delete(t2);
+        }, 1100);
+        floatTimers.add(t2);
+      }
+    },
+
+    dispose() {
+      if (toastTimer !== null) {
+        window.clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      clearFloats();
+      undoBtn.removeEventListener('click', callbacks.onUndo);
+      resetBtn.removeEventListener('click', callbacks.onReset);
+      endTurnBtn.removeEventListener('click', callbacks.onEndTurn);
+      root.remove();
+    },
+  };
+}

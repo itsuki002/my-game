@@ -1,0 +1,883 @@
+import * as THREE from 'three';
+import { TOWN_PLATEAU_STAGE, TOWN_PLAZA_STAGE } from '../../logic/TacticalEngine';
+import { applyOccluderCutout } from '../../render/OccluderCutout';
+import { clonePixelTexture, type PixelTextures } from '../../render/PixelTextureGen';
+import type { GridSpec, ObstacleRect } from '../../render/StationDiorama';
+import type {
+  AnomalyAnchor,
+  BiomeDefinition,
+  BiomeDioramaResult,
+  TacticalZone,
+} from '../BiomeTypes';
+import { generateTownTextures } from './TownTextures';
+
+/** Continuous terrain height function across plateau, stone stairs, arched bridge, and waterfront. */
+export function getTownElevation(x: number, z: number): number {
+  // North Upper Plateau (timber village)
+  if (z <= -3.0) {
+    return 0.8;
+  }
+  // West & East stone stair slopes connecting plateau (z=-3.0, y=0.8) to promenade (z=-1.0, y=0.0)
+  if (z > -3.0 && z < -1.0) {
+    const onWestStairs = x >= -6.4 && x <= -3.6;
+    const onEastStairs = x >= 3.6 && x <= 6.4;
+    if (onWestStairs || onEastStairs) {
+      return 0.8 * ((-1.0 - z) / 2.0);
+    }
+  }
+  // Central arched stone bridge spanning shallow river (z=0.2..3.0, peaking at y=0.45)
+  if (z > 0.2 && z < 3.0 && Math.abs(x) <= 1.45) {
+    return 0.45 * Math.sin(Math.PI * ((z - 0.2) / 2.8));
+  }
+  // North riverbank promenade & South waterfront cobblestone streets
+  return 0.0;
+}
+
+const SLICE_A_PLAZA: TacticalZone = {
+  id: 'town-plaza',
+  name: '水岸广场',
+  promptLabel: '推演：水岸广场',
+  originX: -2.0,
+  originZ: 3.5,
+  elevation: 0.0,
+  cols: 8,
+  rows: 6,
+  cellSize: 1.0,
+  stage: TOWN_PLAZA_STAGE,
+};
+
+const SLICE_B_PLATEAU: TacticalZone = {
+  id: 'town-plateau',
+  name: '高台空地',
+  promptLabel: '推演：高台空地',
+  originX: -10.0,
+  originZ: -9.0,
+  elevation: 0.8,
+  cols: 8,
+  rows: 6,
+  cellSize: 1.0,
+  stage: TOWN_PLATEAU_STAGE,
+};
+
+function makeBoxMaterials(
+  baseTex: THREE.CanvasTexture,
+  w: number,
+  h: number,
+  d: number,
+  density: number,
+  roughness: number,
+  metalness: number,
+  trackedTextures: THREE.Texture[],
+  trackedMaterials: THREE.Material[],
+): THREE.MeshStandardMaterial[] {
+  const specs: Array<[number, number]> = [
+    [d * density, h * density],
+    [d * density, h * density],
+    [w * density, d * density],
+    [w * density, d * density],
+    [w * density, h * density],
+    [w * density, h * density],
+  ];
+  return specs.map(([rx, ry]) => {
+    const map = clonePixelTexture(baseTex, rx, ry);
+    trackedTextures.push(map);
+    const mat = new THREE.MeshStandardMaterial({ map, roughness, metalness });
+    trackedMaterials.push(mat);
+    return mat;
+  });
+}
+
+function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
+  const townTex = generateTownTextures();
+  const group = new THREE.Group();
+  const trackedGeometries = new Set<THREE.BufferGeometry>();
+  const trackedMaterials: THREE.Material[] = [];
+  const trackedTextures: THREE.Texture[] = [];
+  const walkableMeshes: THREE.Object3D[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    trackedGeometries.add(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    trackedMaterials.push(m);
+    return m;
+  };
+
+  // --- Shared Materials (strictly reused across cottages, props, and instanced foliage) ---
+  const grassTopTex = clonePixelTexture(townTex.grassDusk, 13, 3.5);
+  const cobbleSouthTex = clonePixelTexture(townTex.cobbleWet, 13, 3.5);
+  const cobblePromTex = clonePixelTexture(townTex.cobbleWet, 13, 0.8);
+  const cobbleWallTex = clonePixelTexture(townTex.cobbleWet, 4, 1);
+  const timberMatTex = clonePixelTexture(townTex.timberWall, 1.5, 1.2);
+  const roofMatTex = clonePixelTexture(townTex.roofShingle, 2.2, 1.6);
+  const earthSideX = clonePixelTexture(sharedTextures.earthCrossSection, 10, 1.2);
+  const earthSideZ = clonePixelTexture(sharedTextures.earthCrossSection, 14, 1.2);
+  const waterAnimTex = clonePixelTexture(townTex.waterTile, 12, 1.8);
+  const dirtPathTex = clonePixelTexture(townTex.dirtPath, 6, 1.2);
+  const woodBoardTex = clonePixelTexture(sharedTextures.woodPlank, 12, 0.5);
+  trackedTextures.push(
+    grassTopTex,
+    cobbleSouthTex,
+    cobblePromTex,
+    cobbleWallTex,
+    timberMatTex,
+    roofMatTex,
+    earthSideX,
+    earthSideZ,
+    waterAnimTex,
+    dirtPathTex,
+    woodBoardTex,
+  );
+
+  const grassMat = trackMat(new THREE.MeshStandardMaterial({ map: grassTopTex, roughness: 0.9, metalness: 0.02 }));
+  const cobbleSouthMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: cobbleSouthTex, roughness: 0.42, metalness: 0.12 }),
+  );
+  const cobblePromMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: cobblePromTex, roughness: 0.44, metalness: 0.12 }),
+  );
+  const cobbleWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.06 }),
+  );
+  const timberWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.84, metalness: 0.04 }),
+  );
+  const roofShingleMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ map: roofMatTex, roughness: 0.78, metalness: 0.06 }),
+    ),
+  );
+  const darkBeamMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.82, metalness: 0.05 }),
+  );
+  const stoneTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#4c5263', roughness: 0.74, metalness: 0.08 }),
+  );
+  // Dedicated shared cottage structural materials (cutout applies ONLY to cottages & trees)
+  const cottageTimberMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.84, metalness: 0.04 }),
+    ),
+  );
+  const cottageStoneMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.06 }),
+    ),
+  );
+  const cottageBeamMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.82, metalness: 0.05 }),
+    ),
+  );
+  const cottagePlinthMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ color: '#4c5263', roughness: 0.74, metalness: 0.08 }),
+    ),
+  );
+  const ironMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#252830', roughness: 0.48, metalness: 0.72 }),
+  );
+  const dirtPathMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: dirtPathTex, roughness: 0.92, metalness: 0.02 }),
+  );
+  const woodBoardMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: woodBoardTex, roughness: 0.72, metalness: 0.06 }),
+  );
+  const baseSideXMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: earthSideX, roughness: 0.95, metalness: 0.0 }),
+  );
+  const baseSideZMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: earthSideZ, roughness: 0.95, metalness: 0.0 }),
+  );
+  const darkBottomMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#17141f', roughness: 0.96, metalness: 0.0 }),
+  );
+  const riverbedMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#141d26', roughness: 0.92, metalness: 0.05 }),
+  );
+  const waterMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: waterAnimTex,
+      emissive: new THREE.Color('#0e2d3b'),
+      emissiveMap: waterAnimTex,
+      emissiveIntensity: 0.55,
+      roughness: 0.38,
+      metalness: 0.08,
+      opacity: 0.84,
+      transparent: true,
+    }),
+  );
+  // ZERO PointLights on houses: warm emissive window planes drive subtle Bloom
+  const houseWindowMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: townTex.houseWindowWarm,
+        emissive: new THREE.Color('#ffba52'),
+        emissiveMap: townTex.houseWindowWarm,
+        emissiveIntensity: 1.55,
+        roughness: 0.35,
+        metalness: 0.05,
+      }),
+    ),
+  );
+  const treeTrunkMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ color: '#452e20', roughness: 0.9, metalness: 0.02 }),
+    ),
+  );
+  const foliageDarkMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ color: '#2b4232', roughness: 0.88, metalness: 0.02 }),
+    ),
+  );
+  const foliageWarmMat = applyOccluderCutout(
+    trackMat(
+      new THREE.MeshStandardMaterial({ color: '#485d3c', roughness: 0.86, metalness: 0.02 }),
+    ),
+  );
+
+  // --- 1. Cutaway Diorama Rock Base (25.4 x 1.6 x 19.4) ---
+  const rockBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(25.4, 1.6, 19.4)), [
+    baseSideXMat,
+    baseSideXMat,
+    darkBottomMat,
+    darkBottomMat,
+    baseSideZMat,
+    baseSideZMat,
+  ]);
+  rockBase.position.set(0, -1.6, 0);
+  rockBase.userData.noCastShadow = true;
+  group.add(rockBase);
+
+  // --- 2. South Waterfront Cobblestone Platform (z: 3.0..10.0, top y = 0.0) ---
+  const southPlatform = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(26.0, 0.8, 7.0)),
+    [cobbleWallMat, cobbleWallMat, cobbleSouthMat, darkBottomMat, cobbleWallMat, cobbleWallMat],
+  );
+  southPlatform.position.set(0, -0.4, 6.5);
+  southPlatform.userData.noCastShadow = true;
+  group.add(southPlatform);
+  walkableMeshes.push(southPlatform);
+
+  // Wooden waterfront boardwalk strip along south river quay
+  const boardwalkGeo = trackGeo(new THREE.BoxGeometry(10.8, 0.04, 0.72));
+  const boardWest = new THREE.Mesh(boardwalkGeo, woodBoardMat);
+  boardWest.position.set(-7.1, 0.008, 3.38);
+  boardWest.userData.noCastShadow = true;
+  const boardEast = new THREE.Mesh(boardwalkGeo, woodBoardMat);
+  boardEast.position.set(7.1, 0.008, 3.38);
+  boardEast.userData.noCastShadow = true;
+  group.add(boardWest, boardEast);
+
+  // Stone quay curbs framing river channel
+  const curbGeo = trackGeo(new THREE.BoxGeometry(26.0, 0.14, 0.24));
+  const northCurb = new THREE.Mesh(curbGeo, stoneTrimMat);
+  northCurb.position.set(0, -0.02, 0.12);
+  const southCurb = new THREE.Mesh(curbGeo, stoneTrimMat);
+  southCurb.position.set(0, -0.02, 3.08);
+  group.add(northCurb, southCurb);
+
+  // --- 3. North Riverbank Promenade (z: -1.0..0.2, top y = 0.0) ---
+  const northPromenade = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(26.0, 0.8, 1.2)),
+    [cobbleWallMat, cobbleWallMat, cobblePromMat, darkBottomMat, cobbleWallMat, cobbleWallMat],
+  );
+  northPromenade.position.set(0, -0.4, -0.4);
+  northPromenade.userData.noCastShadow = true;
+  group.add(northPromenade);
+  walkableMeshes.push(northPromenade);
+
+  // --- 4. Shallow River Channel (z: 0.2..3.0, water surface y = -0.35) ---
+  const riverbed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26.0, 0.1, 2.8)), riverbedMat);
+  riverbed.position.set(0, -0.78, 1.6);
+  riverbed.userData.noCastShadow = true;
+  group.add(riverbed);
+
+  const waterPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(26.0, 2.8)), waterMat);
+  waterPlane.rotation.x = -Math.PI / 2;
+  waterPlane.position.set(0, -0.35, 1.6);
+  waterPlane.userData.noCastShadow = true;
+  group.add(waterPlane);
+
+  // --- 5. North Upper Plateau (z: -10.0..-3.0, top y = 0.8) ---
+  const upperPlateau = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(26.0, 1.6, 7.0)),
+    [baseSideXMat, baseSideXMat, grassMat, darkBottomMat, cobbleWallMat, baseSideZMat],
+  );
+  upperPlateau.position.set(0, 0.0, -6.5);
+  upperPlateau.userData.noCastShadow = true;
+  group.add(upperPlateau);
+  walkableMeshes.push(upperPlateau);
+
+  // Rural dirt path strips (y = 0.806, NO negative polygonOffset)
+  const addPathStrip = (x: number, z: number, w: number, d: number) => {
+    const strip = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(w, d)), dirtPathMat);
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(x, 0.806, z);
+    strip.userData.noCastShadow = true;
+    group.add(strip);
+  };
+  addPathStrip(0.0, -4.4, 21.0, 1.25);
+  addPathStrip(-5.0, -3.6, 2.2, 1.6);
+  addPathStrip(5.0, -3.6, 2.2, 1.6);
+  addPathStrip(6.8, -5.6, 1.5, 4.0);
+
+  // Retaining stone embankment split around West (x=-6.2..-3.8) and East (x=3.8..6.2) stairs
+  const wallMats = makeBoxMaterials(townTex.cobbleWet, 1, 0.8, 2, 1, 0.8, 0.06, trackedTextures, trackedMaterials);
+  const embSegs: Array<[number, number, number]> = [
+    [-9.65, -2.0, 6.7],
+    [0.0, -2.0, 7.4],
+    [9.65, -2.0, 6.7],
+  ];
+  for (const [cx, cz, width] of embSegs) {
+    const emb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(width, 0.8, 2.0)), wallMats);
+    emb.position.set(cx, 0.4, cz);
+    group.add(emb);
+    walkableMeshes.push(emb);
+  }
+
+  // Two Stone Staircases (6 stepped treads each from y=0.8 to y=0.0)
+  const stairTreadGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.14, 0.36));
+  const stairSideGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.96, 2.06));
+  for (const stairX of [-5.0, 5.0]) {
+    for (let i = 0; i < 6; i++) {
+      const frac = (i + 0.5) / 6;
+      const topY = 0.8 * (1 - frac);
+      const tread = new THREE.Mesh(stairTreadGeo, stoneTrimMat);
+      tread.position.set(stairX, topY - 0.07, -3.0 + (i + 0.5) * (2.0 / 6));
+      group.add(tread);
+      walkableMeshes.push(tread);
+    }
+    const leftCheek = new THREE.Mesh(stairSideGeo, cobbleWallMat);
+    leftCheek.position.set(stairX - 1.28, 0.42, -2.0);
+    const rightCheek = new THREE.Mesh(stairSideGeo, cobbleWallMat);
+    rightCheek.position.set(stairX + 1.28, 0.42, -2.0);
+    group.add(leftCheek, rightCheek);
+  }
+
+  // --- 6. Central Arched Stone Bridge (9 deck segments peaking at y = 0.45) ---
+  const bridgeDeckGeo = trackGeo(new THREE.BoxGeometry(2.55, 0.16, 0.36));
+  const bridgeParapetGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.36, 0.36));
+  const bridgeSegs = 9;
+  for (let i = 0; i < bridgeSegs; i++) {
+    const u = (i + 0.5) / bridgeSegs;
+    const z = 0.2 + u * 2.8;
+    const y = 0.45 * Math.sin(Math.PI * u);
+    const slope = (0.45 * Math.PI / 2.8) * Math.cos(Math.PI * u);
+    const rotX = -Math.atan(slope);
+
+    const seg = new THREE.Mesh(bridgeDeckGeo, stoneTrimMat);
+    seg.position.set(0, y - 0.08, z);
+    seg.rotation.x = rotX;
+    group.add(seg);
+    walkableMeshes.push(seg);
+
+    const pL = new THREE.Mesh(bridgeParapetGeo, cobbleWallMat);
+    pL.position.set(-1.32, y + 0.14, z);
+    const pR = new THREE.Mesh(bridgeParapetGeo, cobbleWallMat);
+    pR.position.set(1.32, y + 0.14, z);
+    group.add(pL, pR);
+  }
+  // Curved stone arch piers anchoring bridge into riverbed
+  const pierGeo = trackGeo(new THREE.BoxGeometry(2.8, 0.72, 0.34));
+  const northPier = new THREE.Mesh(pierGeo, cobbleWallMat);
+  northPier.position.set(0, -0.42, 0.36);
+  const southPier = new THREE.Mesh(pierGeo, cobbleWallMat);
+  southPier.position.set(0, -0.42, 2.84);
+  group.add(northPier, southPier);
+
+  // --- 7. Shared Cottage Builder (0 PointLights; glowing emissive windows only) ---
+  const unitBoxGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+  const windowPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.46, 0.5));
+  const doorPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.52, 0.86));
+  const chimneyGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.75, 0.32));
+
+  const addCottage = (
+    cx: number,
+    baseY: number,
+    cz: number,
+    w: number,
+    h: number,
+    d: number,
+    rotY = 0,
+    isStoneLower = false,
+  ) => {
+    const house = new THREE.Group();
+    house.position.set(cx, baseY, cz);
+    house.rotation.y = rotY;
+
+    // Wall shell
+    const body = new THREE.Mesh(unitBoxGeo, isStoneLower ? cottageStoneMat : cottageTimberMat);
+    body.scale.set(w, h, d);
+    body.position.y = h * 0.5;
+    house.add(body);
+
+    // Timber foundation plinth
+    const plinth = new THREE.Mesh(unitBoxGeo, cottagePlinthMat);
+    plinth.scale.set(w + 0.1, 0.18, d + 0.1);
+    plinth.position.y = 0.09;
+    house.add(plinth);
+
+    // Pitched dual-slope shingled roof
+    const slopeLen = d * 0.58 + 0.25;
+    const roofAngle = 0.52;
+    const roofFront = new THREE.Mesh(unitBoxGeo, roofShingleMat);
+    roofFront.scale.set(w + 0.42, 0.12, slopeLen);
+    roofFront.position.set(0, h + Math.sin(roofAngle) * slopeLen * 0.44, d * 0.28);
+    roofFront.rotation.x = roofAngle;
+
+    const roofBack = new THREE.Mesh(unitBoxGeo, roofShingleMat);
+    roofBack.scale.set(w + 0.42, 0.12, slopeLen);
+    roofBack.position.set(0, h + Math.sin(roofAngle) * slopeLen * 0.44, -d * 0.28);
+    roofBack.rotation.x = -roofAngle;
+
+    const ridge = new THREE.Mesh(unitBoxGeo, cottageBeamMat);
+    ridge.scale.set(w + 0.48, 0.14, 0.18);
+    ridge.position.set(0, h + Math.sin(roofAngle) * slopeLen * 0.88, 0);
+
+    const gable = new THREE.Mesh(unitBoxGeo, isStoneLower ? cottageTimberMat : cottageBeamMat);
+    gable.scale.set(w - 0.04, 0.48, d * 0.46);
+    gable.position.set(0, h + 0.22, 0);
+    house.add(gable, roofFront, roofBack, ridge);
+
+    // Chimney
+    const chimney = new THREE.Mesh(chimneyGeo, cottageStoneMat);
+    chimney.position.set(w * 0.26, h + 0.65, -d * 0.18);
+    house.add(chimney);
+
+    // Glowing warm windows (front & side) + wooden door
+    const winL = new THREE.Mesh(windowPlaneGeo, houseWindowMat);
+    winL.position.set(-w * 0.26, h * 0.56, d * 0.5 + 0.015);
+    winL.userData.noCastShadow = true;
+    const winR = new THREE.Mesh(windowPlaneGeo, houseWindowMat);
+    winR.position.set(w * 0.26, h * 0.56, d * 0.5 + 0.015);
+    winR.userData.noCastShadow = true;
+    const winSide = new THREE.Mesh(windowPlaneGeo, houseWindowMat);
+    winSide.rotation.y = Math.PI * 0.5;
+    winSide.position.set(w * 0.5 + 0.015, h * 0.56, 0);
+    winSide.userData.noCastShadow = true;
+    const door = new THREE.Mesh(doorPlaneGeo, cottageBeamMat);
+    door.position.set(0, 0.44, d * 0.5 + 0.012);
+    house.add(winL, winR, winSide, door);
+
+    group.add(house);
+  };
+
+  // 5 Upper Plateau Timber Cottages
+  addCottage(-11.4, 0.8, -5.8, 1.9, 1.55, 2.2, Math.PI * 0.5);
+  addCottage(0.5, 0.8, -7.8, 2.5, 1.65, 2.0, 0);
+  addCottage(4.6, 0.8, -6.2, 2.3, 1.5, 2.0, 0);
+  addCottage(8.8, 0.8, -7.4, 2.5, 1.7, 2.1, -0.08);
+  addCottage(10.7, 0.8, -4.5, 2.1, 1.45, 1.9, -Math.PI * 0.5);
+
+  // 2 South Waterfront Stone-Timber Cottages
+  addCottage(-10.5, 0.0, 5.8, 2.5, 1.85, 2.3, Math.PI * 0.5, true);
+  addCottage(10.2, 0.0, 6.4, 2.5, 1.75, 2.2, -Math.PI * 0.5, true);
+
+  // --- 8. Slice A & Slice B Aligned Tactical Props ---
+  const addSolidBox = (x: number, baseY: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+    const m = new THREE.Mesh(unitBoxGeo, mat);
+    m.scale.set(w, h, d);
+    m.position.set(x, baseY + h * 0.5, z);
+    group.add(m);
+    return m;
+  };
+
+  // Slice A Props (originX = -2.0, originZ = 3.5, y = 0.0)
+  // [0, 0] -> (-1.5, 4.0): bridgehead crates
+  addSolidBox(-1.55, 0, 4.0, 0.62, 0.48, 0.58, timberWallMat);
+  addSolidBox(-1.26, 0, 4.18, 0.38, 0.32, 0.38, darkBeamMat);
+  // [5, 1] -> (3.5, 5.0): riverside wooden bench
+  addSolidBox(3.5, 0, 5.0, 0.88, 0.24, 0.38, woodBoardMat);
+  addSolidBox(3.5, 0.24, 4.86, 0.88, 0.26, 0.08, darkBeamMat);
+  // [1, 4] -> (-0.5, 8.0): stone planter
+  addSolidBox(-0.5, 0, 8.0, 0.72, 0.36, 0.72, stoneTrimMat);
+  addSolidBox(-0.5, 0.36, 8.0, 0.54, 0.16, 0.54, foliageWarmMat);
+  // [6, 4] -> (4.5, 8.0): quay stone bollard cluster
+  addSolidBox(4.5, 0, 8.0, 0.48, 0.58, 0.48, cobbleWallMat);
+
+  // Slice B Props (originX = -10.0, originZ = -9.0, y = 0.8)
+  // [0..1, 0] -> (-9.5, -8.5) & (-8.5, -8.5): firewood shed
+  addSolidBox(-9.0, 0.8, -8.5, 1.75, 0.86, 0.72, timberWallMat);
+  const shedRoof = new THREE.Mesh(unitBoxGeo, roofShingleMat);
+  shedRoof.scale.set(1.9, 0.1, 0.9);
+  shedRoof.position.set(-9.0, 1.7, -8.5);
+  shedRoof.rotation.x = 0.22;
+  group.add(shedRoof);
+  // [6..7, 0] -> (-3.5, -8.5) & (-2.5, -8.5): northeast wood fence corner
+  addSolidBox(-3.0, 0.8, -8.5, 1.85, 0.55, 0.16, darkBeamMat);
+  // [5, 2] -> (-4.5, -6.5): village stone well
+  const wellBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.46, 0.58, 8)), stoneTrimMat);
+  wellBase.position.set(-4.5, 1.09, -6.5);
+  const wellRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.56, 0.38, 4)), roofShingleMat);
+  wellRoof.position.set(-4.5, 2.02, -6.5);
+  wellRoof.rotation.y = Math.PI * 0.25;
+  group.add(wellBase, wellRoof);
+  addSolidBox(-4.84, 0.8, -6.5, 0.08, 1.05, 0.08, darkBeamMat);
+  addSolidBox(-4.16, 0.8, -6.5, 0.08, 1.05, 0.08, darkBeamMat);
+  // [5, 3] -> (-4.5, -5.5): rustic fence divider
+  addSolidBox(-4.5, 0.8, -5.5, 0.18, 0.58, 0.88, darkBeamMat);
+  // [0, 3] -> (-9.5, -5.5): west wooden barrel/post (emissive cap, NO PointLight)
+  const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.56, 8)), timberWallMat);
+  barrel.position.set(-9.5, 1.08, -5.5);
+  group.add(barrel);
+
+  // --- 9. InstancedMesh Batching: Trees (26), Wooden Fences (34), Bollards (16) ---
+  const dummy = new THREE.Object3D();
+
+  const treeCoords: Array<[number, number, number, number]> = [
+    [-12.0, 0.8, -8.5, 1.05], [-10.8, 0.8, -8.9, 0.92], [-7.2, 0.8, -8.8, 1.12],
+    [-1.4, 0.8, -8.8, 0.95], [2.4, 0.8, -8.6, 1.15], [6.8, 0.8, -8.6, 1.0],
+    [11.4, 0.8, -8.2, 1.1], [11.9, 0.8, -6.6, 0.94], [-11.8, 0.8, -3.9, 0.92],
+    [-8.2, 0.8, -3.6, 0.84], [2.5, 0.8, -3.8, 0.86], [7.8, 0.8, -4.1, 1.0],
+    [11.8, 0.8, -3.5, 0.9], [-12.0, 0.0, 3.8, 0.96], [-11.8, 0.0, 8.6, 1.08],
+    [-9.2, 0.0, 8.8, 0.9], [-5.2, 0.0, 8.9, 0.86], [-3.2, 0.0, 4.4, 0.82],
+    [7.5, 0.0, 4.3, 0.92], [8.8, 0.0, 8.7, 1.05], [11.8, 0.0, 8.4, 0.98],
+    [11.8, 0.0, 4.2, 0.88], [-7.5, 0.0, -0.4, 0.78], [7.8, 0.0, -0.4, 0.8],
+    [-2.4, 0.0, -0.45, 0.72], [2.6, 0.0, -0.45, 0.74],
+  ];
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.72, 6));
+  const coneLowGeo = trackGeo(new THREE.ConeGeometry(0.62, 1.05, 6));
+  const coneTopGeo = trackGeo(new THREE.ConeGeometry(0.45, 0.82, 6));
+
+  const trunkInst = new THREE.InstancedMesh(trunkGeo, treeTrunkMat, treeCoords.length);
+  const coneLowInst = new THREE.InstancedMesh(coneLowGeo, foliageDarkMat, treeCoords.length);
+  const coneTopInst = new THREE.InstancedMesh(coneTopGeo, foliageWarmMat, treeCoords.length);
+
+  treeCoords.forEach(([tx, ty, tz, s], i) => {
+    dummy.position.set(tx, ty + 0.36 * s, tz);
+    dummy.rotation.set(0, i * 0.7, 0);
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    trunkInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(tx, ty + 0.96 * s, tz);
+    dummy.updateMatrix();
+    coneLowInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(tx, ty + 1.44 * s, tz);
+    dummy.rotation.set(0, i * 0.7 + 0.5, 0);
+    dummy.updateMatrix();
+    coneTopInst.setMatrixAt(i, dummy.matrix);
+  });
+  trunkInst.instanceMatrix.needsUpdate = true;
+  coneLowInst.instanceMatrix.needsUpdate = true;
+  coneTopInst.instanceMatrix.needsUpdate = true;
+  group.add(trunkInst, coneLowInst, coneTopInst);
+
+  // Fence posts & rails
+  const fencePts: Array<[number, number, number, number]> = [];
+  for (let x = -12.0; x <= -6.8; x += 0.95) fencePts.push([x, 0.8, -3.12, 0]);
+  for (let x = -3.2; x <= 3.2; x += 1.05) fencePts.push([x, 0.8, -3.12, 0]);
+  for (let x = 6.8; x <= 12.0; x += 0.95) fencePts.push([x, 0.8, -3.12, 0]);
+  for (let x = -11.5; x <= -6.5; x += 1.25) fencePts.push([x, 0.0, 9.55, 0]);
+  for (let x = 6.5; x <= 11.5; x += 1.25) fencePts.push([x, 0.0, 9.55, 0]);
+
+  const fencePostGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.5, 0.11));
+  const fenceRailGeo = trackGeo(new THREE.BoxGeometry(1.02, 0.08, 0.07));
+  const postInst = new THREE.InstancedMesh(fencePostGeo, darkBeamMat, fencePts.length);
+  const railInst = new THREE.InstancedMesh(fenceRailGeo, timberWallMat, fencePts.length);
+  fencePts.forEach(([fx, fy, fz, ry], i) => {
+    dummy.position.set(fx, fy + 0.25, fz);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    postInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(fx, fy + 0.34, fz);
+    dummy.updateMatrix();
+    railInst.setMatrixAt(i, dummy.matrix);
+  });
+  postInst.instanceMatrix.needsUpdate = true;
+  railInst.instanceMatrix.needsUpdate = true;
+  group.add(postInst, railInst);
+
+  // Stone quay bollards along river edges
+  const bollardCoords: Array<[number, number]> = [
+    [-11.0, 3.2], [-9.0, 3.2], [-7.0, 3.2], [-5.0, 3.2], [-3.0, 3.2], [-1.85, 3.2],
+    [1.85, 3.2], [3.0, 3.2], [5.0, 3.2], [7.0, 3.2], [9.0, 3.2], [11.0, 3.2],
+    [-8.5, 0.06], [-3.5, 0.06], [3.5, 0.06], [8.5, 0.06],
+  ];
+  const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.36, 6));
+  const bollardInst = new THREE.InstancedMesh(bollardGeo, stoneTrimMat, bollardCoords.length);
+  bollardCoords.forEach(([bx, bz], i) => {
+    dummy.position.set(bx, 0.18, bz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    bollardInst.setMatrixAt(i, dummy.matrix);
+  });
+  bollardInst.instanceMatrix.needsUpdate = true;
+  group.add(bollardInst);
+
+  // --- 10. EXACTLY 3 Real Streetlamps (PointLights <= 3 redline!) ---
+  const lampPostGeo = trackGeo(new THREE.BoxGeometry(0.11, 2.15, 0.11));
+  const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 0.32));
+  const lampBulbGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.24, 0.18));
+  const emissiveBulbs: THREE.MeshStandardMaterial[] = [];
+
+  const lampDefs: Array<{ x: number; baseY: number; z: number; lightPos: THREE.Vector3 }> = [
+    { x: 1.65, baseY: 0.0, z: 3.25, lightPos: new THREE.Vector3(1.65, 2.35, 3.25) }, // Bridgehead lamp
+    { x: 4.5, baseY: 0.0, z: 6.0, lightPos: new THREE.Vector3(4.5, 2.35, 6.0) }, // Slice A plaza lamp [6,2]
+    { x: -2.5, baseY: 0.8, z: -5.5, lightPos: new THREE.Vector3(-2.5, 3.15, -5.5) }, // Plateau lamp
+  ];
+
+  const lampLightPositions: THREE.Vector3[] = [];
+  for (const l of lampDefs) {
+    const post = new THREE.Mesh(lampPostGeo, ironMat);
+    post.position.set(l.x, l.baseY + 1.075, l.z);
+    const hood = new THREE.Mesh(lampHeadGeo, ironMat);
+    hood.position.set(l.x, l.baseY + 2.22, l.z);
+    const bulbMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffe8b5',
+        emissive: new THREE.Color('#ffaa44'),
+        emissiveIntensity: 2.15,
+        roughness: 0.2,
+      }),
+    );
+    emissiveBulbs.push(bulbMat);
+    const bulb = new THREE.Mesh(lampBulbGeo, bulbMat);
+    bulb.position.set(l.x, l.baseY + 2.04, l.z);
+    bulb.userData.noCastShadow = true;
+    group.add(post, hood, bulb);
+    lampLightPositions.push(l.lightPos);
+  }
+
+  // --- 11. Portal Anchor Door (「前往：失焦站台」) on South-West Waterfront ---
+  const doorGroup = new THREE.Group();
+  doorGroup.position.set(-7.2, 0.0, 6.2);
+  doorGroup.rotation.y = 0.28;
+
+  const doorPanelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#5a3d28',
+      emissive: new THREE.Color('#e8b264'),
+      emissiveIntensity: 0.4,
+      roughness: 0.65,
+    }),
+  );
+  const doorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.12, 1.82, 0.2)), darkBeamMat);
+  doorFrame.position.y = 0.91;
+  const doorFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.84, 1.52)), doorPanelMat);
+  doorFace.position.set(0, 0.78, 0.11);
+  const doorLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.26, 0.16, 0.3)), stoneTrimMat);
+  doorLintel.position.set(0, 1.84, 0.02);
+  doorGroup.add(doorFrame, doorFace, doorLintel);
+  group.add(doorGroup);
+
+  const portalHitMeshes: THREE.Object3D[] = [doorFrame, doorFace, doorLintel];
+
+  // --- 12. Two Animated Anomaly Anchors (Slice A & Slice B) ---
+  const anomalyCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.18, 0));
+  const anomalyWireGeo = trackGeo(new THREE.EdgesGeometry(new THREE.OctahedronGeometry(0.28, 0)));
+  const anomalyHaloGeo = trackGeo(new THREE.PlaneGeometry(0.82, 0.82));
+  const anomalyCoreMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffe0a3',
+      emissive: new THREE.Color('#ffaa44'),
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+      transparent: true,
+      opacity: 0.78,
+      flatShading: true,
+    }),
+  );
+  const anomalyWireMat = trackMat(
+    new THREE.LineBasicMaterial({ color: '#88d4e8', transparent: true, opacity: 0.48, depthWrite: false }),
+  );
+  const anomalyHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: sharedTextures.anomalyRune,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const animatedAnomalies: Array<{
+    core: THREE.Mesh;
+    wire: THREE.LineSegments;
+    halo: THREE.Mesh;
+    baseY: number;
+  }> = [];
+
+  const createAnomaly = (zone: TacticalZone, x: number, y: number, z: number): AnomalyAnchor => {
+    const ag = new THREE.Group();
+    ag.position.set(x, y, z);
+
+    const core = new THREE.Mesh(anomalyCoreGeo, anomalyCoreMat);
+    core.scale.set(0.85, 1.35, 0.85);
+    core.position.y = 0.62;
+    core.userData.noCastShadow = true;
+
+    const wire = new THREE.LineSegments(anomalyWireGeo, anomalyWireMat);
+    wire.scale.set(0.95, 1.25, 0.95);
+    wire.position.y = 0.62;
+
+    const halo = new THREE.Mesh(anomalyHaloGeo, anomalyHaloMat);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 0.02;
+    halo.userData.noCastShadow = true;
+
+    ag.add(core, wire, halo);
+    group.add(ag);
+    animatedAnomalies.push({ core, wire, halo, baseY: 0.62 });
+
+    return {
+      zoneId: zone.id,
+      label: zone.promptLabel,
+      position: new THREE.Vector3(x, y, z),
+      interactRadius: 1.9,
+      hitMeshes: [core, halo],
+    };
+  };
+
+  const anomalyA = createAnomaly(SLICE_A_PLAZA, 0.5, 0.0, 4.0);
+  const anomalyB = createAnomaly(SLICE_B_PLATEAU, -4.5, 0.8, -4.5);
+  const anomalies: AnomalyAnchor[] = [anomalyA, anomalyB];
+
+  // Enforce shadow flags across all meshes
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+      obj.receiveShadow = obj !== anomalyA.hitMeshes[0] && obj !== anomalyB.hitMeshes[0] && obj !== waterPlane;
+      obj.castShadow = !obj.userData.noCastShadow;
+    }
+  });
+
+  // --- 13. Complete Collision AABBs (keeping bridge, both stairs, Slice A & B clear) ---
+  const obstacles: ObstacleRect[] = [
+    // River west & east of arched bridge
+    { minX: -13.0, maxX: -1.3, minZ: 0.25, maxZ: 2.95 },
+    { minX: 1.3, maxX: 13.0, minZ: 0.25, maxZ: 2.95 },
+    // Embankment retaining walls outside West (-6.3..-3.7) & East (3.7..6.3) stairs
+    { minX: -13.0, maxX: -6.3, minZ: -3.05, maxZ: -1.05 },
+    { minX: -3.7, maxX: 3.7, minZ: -3.05, maxZ: -1.05 },
+    { minX: 6.3, maxX: 13.0, minZ: -3.05, maxZ: -1.05 },
+    // 7 Cottage footprints
+    { minX: -12.6, maxX: -10.2, minZ: -6.9, maxZ: -4.7 },
+    { minX: -0.8, maxX: 1.8, minZ: -8.9, maxZ: -6.7 },
+    { minX: 3.4, maxX: 5.8, minZ: -7.3, maxZ: -5.1 },
+    { minX: 7.5, maxX: 10.1, minZ: -8.5, maxZ: -6.3 },
+    { minX: 9.7, maxX: 11.7, minZ: -5.6, maxZ: -3.4 },
+    { minX: -11.8, maxX: -9.2, minZ: 4.5, maxZ: 7.1 },
+    { minX: 8.9, maxX: 11.5, minZ: 5.1, maxZ: 7.7 },
+    // Slice A aligned props
+    { minX: -1.9, maxX: -1.05, minZ: 3.7, maxZ: 4.35 }, // crate [0,0]
+    { minX: 3.05, maxX: 3.95, minZ: 4.78, maxZ: 5.22 }, // bench [5,1]
+    { minX: 4.3, maxX: 4.7, minZ: 5.8, maxZ: 6.2 }, // plaza lamp [6,2]
+    { minX: -0.9, maxX: -0.1, minZ: 7.6, maxZ: 8.4 }, // planter [1,4]
+    { minX: 4.25, maxX: 4.75, minZ: 7.75, maxZ: 8.25 }, // bollard [6,4]
+    // Slice B aligned props
+    { minX: -9.95, maxX: -8.05, minZ: -8.95, maxZ: -8.05 }, // shed [0..1,0]
+    { minX: -3.95, maxX: -2.05, minZ: -8.7, maxZ: -8.3 }, // fence [6..7,0]
+    { minX: -4.96, maxX: -4.04, minZ: -6.96, maxZ: -6.04 }, // well [5,2]
+    { minX: -4.65, maxX: -4.35, minZ: -5.95, maxZ: -5.05 }, // fence [5,3]
+    { minX: -9.82, maxX: -9.18, minZ: -5.82, maxZ: -5.18 }, // barrel [0,3]
+    // Lamp posts outside slices
+    { minX: 1.48, maxX: 1.82, minZ: 3.08, maxZ: 3.42 }, // bridgehead lamp
+    { minX: -2.68, maxX: -2.32, minZ: -5.68, maxZ: -5.32 }, // plateau lamp
+    // Portal doorway backing
+    { minX: -7.8, maxX: -6.6, minZ: 5.85, maxZ: 6.35 },
+  ];
+
+  const gridSpec: GridSpec = {
+    originX: SLICE_A_PLAZA.originX,
+    originZ: SLICE_A_PLAZA.originZ,
+    cols: SLICE_A_PLAZA.cols,
+    rows: SLICE_A_PLAZA.rows,
+    cellSize: SLICE_A_PLAZA.cellSize,
+    elevation: SLICE_A_PLAZA.elevation,
+  };
+
+  return {
+    group,
+    platformMesh: southPlatform,
+    walkableMeshes,
+    gridSpec,
+    obstacles,
+    lampLightPositions,
+    emissiveBulbs,
+    portal: {
+      targetBiomeId: 'station',
+      label: '前往：失焦站台',
+      position: new THREE.Vector3(-7.0, 0.0, 6.75),
+      interactRadius: 2.1,
+      hitMeshes: portalHitMeshes,
+    },
+    anomalyPosition: anomalyA.position.clone(),
+    anomalies,
+    getElevation: getTownElevation,
+    platformBounds: {
+      minX: -12.6,
+      maxX: 12.6,
+      minZ: -9.6,
+      maxZ: 9.6,
+      platformEdgeZ: 9.6,
+      platformTopY: 0.0,
+      trackTopY: 0.0,
+    },
+    update(elapsed: number) {
+      waterAnimTex.offset.x = (elapsed * 0.04) % 1;
+      waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
+
+      for (let i = 0; i < animatedAnomalies.length; i++) {
+        const a = animatedAnomalies[i];
+        const phase = i * 1.4;
+        const bob = Math.sin(elapsed * 1.8 + phase) * 0.06;
+        a.core.position.y = a.baseY + bob;
+        a.core.rotation.y = elapsed * 0.65 + phase;
+        a.wire.position.y = a.baseY + bob;
+        a.wire.rotation.y = -elapsed * 0.48 + phase;
+        a.halo.rotation.z = elapsed * 0.16;
+      }
+      anomalyHaloMat.opacity = 0.48 + Math.sin(elapsed * 1.8) * 0.08;
+    },
+    dispose() {
+      for (const geo of trackedGeometries) geo.dispose();
+      for (const mat of trackedMaterials) mat.dispose();
+      for (const tex of trackedTextures) tex.dispose();
+      townTex.dispose();
+    },
+  };
+}
+
+export const townBiome: BiomeDefinition = {
+  id: 'town',
+  name: '暮雾河镇',
+  worldWidth: 26,
+  worldDepth: 20,
+  atmosphere: {
+    backgroundColor: '#1c1a29',
+    fogColor: '#1c1a29',
+    fogDensity: 0.018,
+    hemiSkyColor: '#7a688c',
+    hemiGroundColor: '#2d2638',
+    hemiIntensity: 0.96,
+    dirColor: '#ffbe7a',
+    dirIntensity: 1.05,
+    dirPosition: [-14, 11, -10],
+    fillColor: '#7382ad',
+    fillIntensity: 0.44,
+    fillPosition: [6, 6, 16],
+    pointLightColor: '#ffaa44',
+    pointLightIntensity: 4.2,
+    pointLightDistance: 12,
+    particleMode: 'dusk_mist',
+    shadowExtent: 15.5,
+    particleBounds: {
+      minX: -11.5,
+      maxX: 11.5,
+      minZ: -8.5,
+      maxZ: 8.5,
+      minY: 0.25,
+      maxY: 3.4,
+    },
+  },
+  exploreSpawn: { x: -0.2, z: 4.4 },
+  tacticalStage: TOWN_PLAZA_STAGE,
+  tacticalZones: [SLICE_A_PLAZA, SLICE_B_PLATEAU],
+  buildDiorama: buildTownDiorama,
+};

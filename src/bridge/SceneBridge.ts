@@ -1,0 +1,1418 @@
+import * as THREE from 'three';
+import { getBiome } from '../biomes';
+import type { AnomalyAnchor, BiomeId, TacticalZone } from '../biomes/BiomeTypes';
+import { TacticalEngine } from '../logic/TacticalEngine';
+import type { ActionFeedbackEvent, ActionPreview, SkillType } from '../logic/types';
+import type { StationSceneContext } from '../render/SceneSetup';
+import type { GridCell, PreviewVisual } from '../render/TacticalGrid';
+import type {
+  IntentVisualDesc,
+  TileOverlayDesc,
+  UnitVisualDesc,
+} from '../render/TacticalUnitsView';
+import type { ApGainVisualEvent, HUDUnitItem, TacticalHUDState } from '../ui/TacticalHUD';
+
+export type SceneMode = 'EXPLORE' | 'TACTICAL';
+
+type ExplorePrompt =
+  | { kind: 'portal'; label: string }
+  | { kind: 'anomaly'; zoneId: string; label: string };
+
+export interface SceneBridgeHandle {
+  getMode: () => SceneMode;
+  getBiomeId: () => BiomeId;
+  getActiveZoneName: () => string | null;
+  setMode: (nextMode: SceneMode) => void;
+  toggleMode: () => void;
+  enterTacticalZone: (zoneId?: string) => void;
+  switchBiome: (targetId: BiomeId) => void;
+  rotateCamera: (stepDelta: -1 | 1) => void;
+  activatePortal: () => void;
+  activateExplorePrompt: () => void;
+  selectUnit: (unitId: string) => void;
+  selectSkill: (skill: SkillType) => void;
+  undo: () => void;
+  reset: () => void;
+  endTurn: () => void;
+  onModeChange: (listener: (mode: SceneMode) => void) => () => void;
+  onBiomeChange: (listener: (biomeId: BiomeId) => void) => () => void;
+  onPortalPromptChange: (listener: (label: string | null) => void) => () => void;
+  onFadeChange: (listener: (faded: boolean) => void) => () => void;
+  onHudChange: (listener: (state: TacticalHUDState) => void) => () => void;
+  onToast: (listener: (message: string) => void) => () => void;
+  onApGain: (listener: (info: ApGainVisualEvent) => void) => () => void;
+  dispose: () => void;
+}
+
+const BASE_FOV = 32;
+const EXPLORE_PITCH = THREE.MathUtils.degToRad(38);
+const TACTICAL_PITCH = THREE.MathUtils.degToRad(56);
+const EXPLORE_POLAR = Math.PI * 0.5 - EXPLORE_PITCH;
+const TACTICAL_POLAR = Math.PI * 0.5 - TACTICAL_PITCH;
+
+const YAW_STEP_RAD = Math.PI / 4; // 45° per step (8 fixed headings)
+const DEFAULT_YAW_STEP_INDEX = 1; // 45° SE diagonal
+const ROTATE_DURATION = 0.32;
+
+const TOWN_EXPLORE_BASE_DIST = 15.0;
+const TOWN_EXPLORE_PORTRAIT_SCALE = 1.22;
+const TOWN_EXPLORE_MIN_DIST = 7.5;
+const TOWN_EXPLORE_MAX_DIST = 22.0;
+const TOWN_EXPLORE_PORTRAIT_MIN_DIST = 8.5;
+const TOWN_EXPLORE_PORTRAIT_MAX_DIST = 25.0;
+const FOLLOW_TARGET_Y_OFFSET = 0.45;
+
+const SMALL_EXPLORE_BASE_DIST = 16.0;
+const SMALL_EXPLORE_PORTRAIT_SCALE = 1.35;
+const SMALL_EXPLORE_MIN_DIST = 8.0;
+const SMALL_EXPLORE_MAX_DIST = 24.0;
+const SMALL_EXPLORE_PORTRAIT_MIN_DIST = 9.0;
+const SMALL_EXPLORE_PORTRAIT_MAX_DIST = 32.0;
+const SMALL_TARGET_Y_OFFSET = 0.4;
+
+const TACTICAL_BASE_DIST = 16.4;
+const TACTICAL_PORTRAIT_SCALE = 1.35;
+const TACTICAL_MIN_DIST = 9.5;
+const TACTICAL_MAX_DIST = 24.0;
+const TACTICAL_PORTRAIT_MIN_DIST = 10.5;
+const TACTICAL_PORTRAIT_MAX_DIST = 32.0;
+
+const TRANSITION_DURATION = 0.6;
+const BIOME_FADE_MS = 350;
+const TAP_THRESHOLD_PX = 14;
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function offsetFromSpherical(
+  yaw: number,
+  pitch: number,
+  dist: number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const cosP = Math.cos(pitch);
+  out.set(Math.sin(yaw) * cosP * dist, Math.sin(pitch) * dist, Math.cos(yaw) * cosP * dist);
+  return out;
+}
+
+export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
+  // Note: Always read ctx.diorama, ctx.tacticalGrid, ctx.tacticalUnits dynamically
+  // because ctx.loadBiome() and ctx.setActiveGridSpec() replace them.
+  const { camera, renderer, controls, character, container } = ctx;
+
+  const isLargeBiome = () => (ctx.currentBiome.worldWidth ?? 8) > 12;
+
+  const getZonesForCurrentBiome = (): TacticalZone[] => {
+    if (ctx.currentBiome.tacticalZones && ctx.currentBiome.tacticalZones.length > 0) {
+      return ctx.currentBiome.tacticalZones;
+    }
+    const g = ctx.diorama.gridSpec;
+    return [
+      {
+        id: `${ctx.currentBiome.id}-default`,
+        name: '推演态',
+        promptLabel: '进入推演',
+        originX: g.originX,
+        originZ: g.originZ,
+        elevation: g.elevation ?? 0,
+        cols: g.cols,
+        rows: g.rows,
+        cellSize: g.cellSize,
+        stage: ctx.currentBiome.tacticalStage,
+      },
+    ];
+  };
+
+  const findNearestZone = (x: number, z: number): TacticalZone => {
+    const zones = getZonesForCurrentBiome();
+    let best = zones[0];
+    let bestDistSq = Infinity;
+    for (const zone of zones) {
+      const cx = zone.originX + zone.cols * zone.cellSize * 0.5;
+      const cz = zone.originZ + zone.rows * zone.cellSize * 0.5;
+      const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = zone;
+      }
+    }
+    return best;
+  };
+
+  let activeZone: TacticalZone = getZonesForCurrentBiome()[0];
+  let loadedZoneId: string | null = activeZone.id;
+  const engine = new TacticalEngine(activeZone.stage);
+
+  let mode: SceneMode = 'EXPLORE';
+  let isSwitchingBiome = false;
+  let switchTimer: number | null = null;
+  let selectedUnitId: string | null = 'ally-observer';
+  let selectedSkill: SkillType = 'INSIGHT';
+  let pendingTarget: GridCell | null = null;
+  let hoveredCell: GridCell | null = null;
+  let hoveredSince = 0;
+  let showGuide = true;
+  let forcedPrompt: ExplorePrompt | null = null;
+  let activePrompt: ExplorePrompt | null = null;
+  let activePromptLabel: string | null = null;
+
+  const modeListeners = new Set<(mode: SceneMode) => void>();
+  const biomeListeners = new Set<(biomeId: BiomeId) => void>();
+  const portalListeners = new Set<(label: string | null) => void>();
+  const fadeListeners = new Set<(faded: boolean) => void>();
+  const hudListeners = new Set<(state: TacticalHUDState) => void>();
+  const toastListeners = new Set<(message: string) => void>();
+  const apGainListeners = new Set<(info: ApGainVisualEvent) => void>();
+  const projVec = new THREE.Vector3();
+
+  const emitToast = (message: string) => {
+    for (const cb of toastListeners) cb(message);
+  };
+
+  const emitApGain = (amount: number, col?: number, row?: number) => {
+    if (amount <= 0) return;
+    let screenX: number | undefined;
+    let screenY: number | undefined;
+    if (col !== undefined && row !== undefined) {
+      const world = ctx.tacticalGrid.cellToWorld(col, row);
+      projVec.set(world.x, world.y + 0.9, world.z).project(camera);
+      if (projVec.z >= -1 && projVec.z <= 1) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        screenX = rect.left + (projVec.x * 0.5 + 0.5) * rect.width;
+        screenY = rect.top + (-projVec.y * 0.5 + 0.5) * rect.height;
+      }
+    }
+    const info: ApGainVisualEvent = { amount, screenX, screenY };
+    for (const cb of apGainListeners) cb(info);
+  };
+
+  const setExplorePrompt = (prompt: ExplorePrompt | null) => {
+    activePrompt = prompt;
+    const label = prompt ? prompt.label : null;
+    if (activePromptLabel === label) return;
+    activePromptLabel = label;
+    for (const cb of portalListeners) cb(label);
+  };
+
+  let yawStepIndex = DEFAULT_YAW_STEP_INDEX;
+  let currentYaw = yawStepIndex * YAW_STEP_RAD;
+  let yawAnim: {
+    startYaw: number;
+    endYaw: number;
+    age: number;
+    duration: number;
+  } | null = null;
+
+  let savedExploreDist = isLargeBiome() ? TOWN_EXPLORE_BASE_DIST : SMALL_EXPLORE_BASE_DIST;
+  let savedTacticalDist = TACTICAL_BASE_DIST;
+
+  const tmpOffset = new THREE.Vector3();
+
+  interface ModeCameraParams {
+    pitch: number;
+    polar: number;
+    scale: number;
+    minDist: number;
+    maxDist: number;
+    minHalfWidth: number;
+    maxFov: number;
+  }
+
+  const getModeCameraParams = (targetMode: SceneMode, isPortrait: boolean): ModeCameraParams => {
+    if (targetMode === 'TACTICAL') {
+      return {
+        pitch: TACTICAL_PITCH,
+        polar: TACTICAL_POLAR,
+        scale: isPortrait ? TACTICAL_PORTRAIT_SCALE : 1.0,
+        minDist: isPortrait ? TACTICAL_PORTRAIT_MIN_DIST : TACTICAL_MIN_DIST,
+        maxDist: isPortrait ? TACTICAL_PORTRAIT_MAX_DIST : TACTICAL_MAX_DIST,
+        minHalfWidth: 6.45,
+        maxFov: 68,
+      };
+    }
+    if (isLargeBiome()) {
+      return {
+        pitch: EXPLORE_PITCH,
+        polar: EXPLORE_POLAR,
+        scale: isPortrait ? TOWN_EXPLORE_PORTRAIT_SCALE : 1.0,
+        minDist: isPortrait ? TOWN_EXPLORE_PORTRAIT_MIN_DIST : TOWN_EXPLORE_MIN_DIST,
+        maxDist: isPortrait ? TOWN_EXPLORE_PORTRAIT_MAX_DIST : TOWN_EXPLORE_MAX_DIST,
+        minHalfWidth: 5.8,
+        maxFov: 62,
+      };
+    }
+    return {
+      pitch: EXPLORE_PITCH,
+      polar: EXPLORE_POLAR,
+      scale: isPortrait ? SMALL_EXPLORE_PORTRAIT_SCALE : 1.0,
+      minDist: isPortrait ? SMALL_EXPLORE_PORTRAIT_MIN_DIST : SMALL_EXPLORE_MIN_DIST,
+      maxDist: isPortrait ? SMALL_EXPLORE_PORTRAIT_MAX_DIST : SMALL_EXPLORE_MAX_DIST,
+      minHalfWidth: 6.6,
+      maxFov: 68,
+    };
+  };
+
+  const getExploreTarget = (out: THREE.Vector3): THREE.Vector3 => {
+    const heroPos = character.getPosition();
+    if (isLargeBiome()) {
+      return out.set(heroPos.x, heroPos.y + FOLLOW_TARGET_Y_OFFSET, heroPos.z);
+    }
+    return out.set(heroPos.x * 0.35, heroPos.y + SMALL_TARGET_Y_OFFSET, heroPos.z * 0.35);
+  };
+
+  const computeFov = (dist: number, aspect: number, isPortrait: boolean, params: ModeCameraParams): number => {
+    if (!isPortrait) return BASE_FOV;
+    const neededFov = THREE.MathUtils.radToDeg(
+      2 * Math.atan(params.minHalfWidth / Math.max(dist * aspect, 0.1)),
+    );
+    return THREE.MathUtils.clamp(neededFov, BASE_FOV, params.maxFov);
+  };
+
+  interface CameraPose {
+    target: THREE.Vector3;
+    position: THREE.Vector3;
+    pitch: number;
+    polar: number;
+    dist: number;
+    fov: number;
+    minDistance: number;
+    maxDistance: number;
+  }
+
+  const computePresetPose = (
+    targetMode: SceneMode,
+    w: number,
+    h: number,
+    zoneOverride?: TacticalZone,
+  ): CameraPose => {
+    const aspect = Math.max(w / Math.max(h, 1), 0.1);
+    const isPortrait = aspect < 1;
+    const params = getModeCameraParams(targetMode, isPortrait);
+
+    let target: THREE.Vector3;
+    let baseDist: number;
+    if (targetMode === 'EXPLORE') {
+      target = getExploreTarget(new THREE.Vector3());
+      baseDist = savedExploreDist;
+    } else {
+      const z = zoneOverride ?? activeZone;
+      const cx = z.originX + z.cols * z.cellSize * 0.5;
+      const cz = z.originZ + z.rows * z.cellSize * 0.5;
+      target = new THREE.Vector3(cx, z.elevation - 0.35, cz + 0.2);
+      baseDist = savedTacticalDist;
+    }
+
+    const dist = THREE.MathUtils.clamp(baseDist * params.scale, params.minDist, params.maxDist);
+    const offset = offsetFromSpherical(currentYaw, params.pitch, dist, new THREE.Vector3());
+    const fov = computeFov(dist, aspect, isPortrait, params);
+
+    return {
+      target,
+      position: target.clone().add(offset),
+      pitch: params.pitch,
+      polar: params.polar,
+      dist,
+      fov,
+      minDistance: params.minDist,
+      maxDistance: params.maxDist,
+    };
+  };
+
+  const applyPoseImmediate = (pose: CameraPose, aspect: number) => {
+    controls.target.copy(pose.target);
+    camera.position.copy(pose.position);
+    camera.fov = pose.fov;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    controls.minPolarAngle = pose.polar;
+    controls.maxPolarAngle = pose.polar;
+    controls.minDistance = pose.minDistance;
+    controls.maxDistance = pose.maxDistance;
+    controls.update();
+  };
+
+  const rotateCamera = (stepDelta: -1 | 1) => {
+    if (isSwitchingBiome) return;
+    yawStepIndex += stepDelta;
+    const targetYaw = yawStepIndex * YAW_STEP_RAD;
+    yawAnim = {
+      startYaw: currentYaw,
+      endYaw: targetYaw,
+      age: 0,
+      duration: ROTATE_DURATION,
+    };
+  };
+
+  // Snap camera cleanly onto the fixed-pitch stepped-yaw pose on initial mount
+  {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    const aspect = Math.max(w / Math.max(h, 1), 0.1);
+    const initPose = computePresetPose('EXPLORE', w, h);
+    applyPoseImmediate(initPose, aspect);
+    ctx.setCutoutEnabled(true);
+  }
+
+  let transition: {
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    startPitch: number;
+    endPitch: number;
+    startDist: number;
+    endDist: number;
+    startFov: number;
+    endFov: number;
+    endPolar: number;
+    endMinDistance: number;
+    endMaxDistance: number;
+    age: number;
+    duration: number;
+  } | null = null;
+
+  const canUnitUseSkill = (unitId: string, skill: SkillType): boolean => {
+    const state = engine.getState();
+    if (state.status !== 'PLAYING') return false;
+    const unit = state.units.find((u) => u.id === unitId && u.team === 'ALLY');
+    if (!unit) return false;
+    if (skill === 'MOVE') return state.ap > 0 && !unit.hasMoved;
+    if (skill === 'PUSH') return state.ap > 0 && !unit.hasActed;
+    return !unit.hasActed && (state.ap > 0 || engine.getValidTargets(unit.id, 'INSIGHT').length > 0);
+  };
+
+  const ensureValidSelection = () => {
+    const state = engine.getState();
+    const allies = state.units.filter((u) => u.team === 'ALLY');
+    if (allies.length === 0) {
+      selectedUnitId = null;
+      return;
+    }
+
+    let current = allies.find((u) => u.id === selectedUnitId);
+    if (!current) {
+      current = allies[0];
+      selectedUnitId = current.id;
+    }
+
+    const skills = engine.getSkillsForUnit(current.id);
+    if (!skills.includes(selectedSkill) || !canUnitUseSkill(current.id, selectedSkill)) {
+      const preferred: SkillType[] =
+        current.role === 'OBSERVER' ? ['INSIGHT', 'MOVE'] : ['PUSH', 'MOVE'];
+      const next = preferred.find((sk) => skills.includes(sk) && canUnitUseSkill(current!.id, sk));
+      selectedSkill = next ?? skills[0] ?? 'MOVE';
+    }
+  };
+
+  const buildPreviewVisual = (preview: ActionPreview | null): PreviewVisual | null => {
+    if (!preview || !selectedUnitId) return null;
+    const state = engine.getState();
+    const actor = state.units.find((u) => u.id === selectedUnitId);
+
+    const friendlyFireHighlight = preview.friendlyFire
+      ? {
+          victimCell: {
+            col: preview.friendlyFire.victimX,
+            row: preview.friendlyFire.victimY,
+          },
+          rayFromCell:
+            preview.friendlyFire.rayFromX !== undefined &&
+            preview.friendlyFire.rayFromY !== undefined
+              ? {
+                  col: preview.friendlyFire.rayFromX,
+                  row: preview.friendlyFire.rayFromY,
+                }
+              : undefined,
+        }
+      : undefined;
+
+    if (preview.skill === 'MOVE' && preview.movePath && actor) {
+      return {
+        kind: 'MOVE',
+        targetCell: { col: preview.targetX, row: preview.targetY },
+        movePath: [
+          { col: actor.x, row: actor.y },
+          ...preview.movePath.map((p) => ({ col: p.x, row: p.y })),
+        ],
+        friendlyFireHighlight,
+      };
+    }
+    if (preview.skill === 'PUSH' && preview.pushResult) {
+      return {
+        kind: 'PUSH',
+        targetCell: { col: preview.targetX, row: preview.targetY },
+        pushArrow: {
+          fromCell: { col: preview.targetX, row: preview.targetY },
+          toCell: { col: preview.pushResult.knockbackX, row: preview.pushResult.knockbackY },
+          collided: preview.pushResult.collided,
+          blockedNoDamage: preview.pushResult.blockedNoDamage,
+          immuneAnchored: preview.pushResult.immuneToKnockback,
+        },
+        friendlyFireHighlight,
+      };
+    }
+    if (preview.skill === 'INSIGHT') {
+      return {
+        kind: 'INSIGHT',
+        targetCell: { col: preview.targetX, row: preview.targetY },
+        friendlyFireHighlight,
+      };
+    }
+    return null;
+  };
+
+  const syncTacticalVisuals = (snapObserver = false) => {
+    const { tacticalGrid, tacticalUnits, currentBiome } = ctx;
+    const state = engine.getState();
+    ensureValidSelection();
+
+    const observer = state.units.find((u) => u.role === 'OBSERVER');
+    if (observer && mode === 'TACTICAL') {
+      const obsWorld = tacticalGrid.cellToWorld(observer.x, observer.y);
+      if (snapObserver) {
+        character.snapTo(obsWorld.x, obsWorld.z, 0.28);
+      }
+      character.setDimmed(observer.hasMoved && observer.hasActed);
+    } else {
+      character.setDimmed(false);
+    }
+
+    const unitDescs: UnitVisualDesc[] = state.units.map((u) => ({
+      id: u.id,
+      team: u.team,
+      role: u.role,
+      col: u.x,
+      row: u.y,
+      hp: u.hp,
+      maxHp: u.maxHp,
+      isPhantom: u.isPhantom,
+      anchored: Boolean(u.anchored),
+      unfocused: Boolean(u.unfocused),
+      dimmed: u.team === 'ALLY' && u.hasMoved && u.hasActed,
+      selected: u.id === selectedUnitId && state.status === 'PLAYING',
+    }));
+
+    const intentDescs: IntentVisualDesc[] = [];
+    for (const it of state.intents) {
+      const enemy = state.units.find((u) => u.id === it.enemyId);
+      if (!enemy) continue;
+      let hitsEnemy = false;
+      if (it.kind === 'SNIPER_RAY' && it.hitUnitId) {
+        const hitU = state.units.find((u) => u.id === it.hitUnitId);
+        hitsEnemy = Boolean(hitU && hitU.team === 'ENEMY' && hitU.id !== enemy.id);
+      } else if (it.kind === 'MELEE') {
+        const hitU = state.units.find(
+          (u) => u.id !== enemy.id && u.x === it.targetX && u.y === it.targetY,
+        );
+        hitsEnemy = Boolean(hitU && hitU.team === 'ENEMY');
+      }
+      intentDescs.push({
+        enemyId: it.enemyId,
+        kind: it.kind,
+        fromCol: enemy.x,
+        fromRow: enemy.y,
+        movePath: it.movePath.map((p) => ({ col: p.x, row: p.y })),
+        targetCol: it.targetX,
+        targetRow: it.targetY,
+        rayPath: it.rayPath?.map((p) => ({ col: p.x, row: p.y })),
+        hitsEnemy,
+      });
+    }
+
+    const tileDescs: TileOverlayDesc[] = [];
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const t = state.grid[y][x];
+        if (t === 'FAKE_RIFT' || t === 'LUCID_BRIDGE') {
+          tileDescs.push({ col: x, row: y, kind: t });
+        }
+      }
+    }
+
+    tacticalUnits.syncState(unitDescs, intentDescs, tileDescs);
+    ctx.requestShadowUpdate();
+
+    if (mode === 'TACTICAL' && selectedUnitId && state.status === 'PLAYING') {
+      const valid = engine.getValidTargets(selectedUnitId, selectedSkill);
+      tacticalGrid.setValidTargets(
+        valid.map((p) => ({ col: p.x, row: p.y })),
+        selectedSkill,
+      );
+    } else {
+      tacticalGrid.clearValidTargets();
+    }
+
+    let previewObj: ActionPreview | null = null;
+    if (mode === 'TACTICAL' && selectedUnitId && pendingTarget && state.status === 'PLAYING') {
+      previewObj = engine.previewAction(
+        selectedUnitId,
+        selectedSkill,
+        pendingTarget.col,
+        pendingTarget.row,
+      );
+      if (!previewObj) {
+        pendingTarget = null;
+      }
+    }
+    tacticalGrid.setActionPreview(buildPreviewVisual(previewObj));
+    tacticalGrid.setHighlightedCell(pendingTarget);
+
+    const allies: HUDUnitItem[] = state.units
+      .filter((u): u is typeof u & { role: 'OBSERVER' | 'PUSHER' } => u.team === 'ALLY')
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        hp: u.hp,
+        maxHp: u.maxHp,
+        hasMoved: u.hasMoved,
+        hasActed: u.hasActed,
+      }));
+
+    const availableSkills = selectedUnitId ? engine.getSkillsForUnit(selectedUnitId) : [];
+    const usableSkills = selectedUnitId
+      ? availableSkills.filter((sk) => canUnitUseSkill(selectedUnitId!, sk))
+      : [];
+
+    const hudState: TacticalHUDState = {
+      turn: state.turn,
+      ap: state.ap,
+      maxAp: state.maxAp,
+      status: state.status,
+      allies,
+      selectedUnitId,
+      selectedSkill,
+      availableSkills,
+      usableSkills,
+      canUndo: engine.canUndo(),
+      undoCount: engine.getUndoCount(),
+      previewText: previewObj ? `${previewObj.label} · 再次轻点确认` : null,
+      showGuide,
+      returnLabel:
+        currentBiome.id === 'town'
+          ? '返回河镇漫步'
+          : currentBiome.id === 'station'
+            ? '返回站台漫步'
+            : '返回书库漫步',
+    };
+
+    for (const cb of hudListeners) cb(hudState);
+  };
+
+  const handleFeedback = (evt: ActionFeedbackEvent, snapObserver = false) => {
+    const { tacticalUnits } = ctx;
+    if (evt.kind !== 'INVALID' && evt.kind !== 'UNDO' && evt.kind !== 'RESET') {
+      showGuide = false;
+    }
+
+    if (evt.kind === 'INSIGHT_RIFT' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'RIFT_SHATTER');
+      ctx.triggerJuice(0.08, 0.1);
+    } else if (evt.kind === 'INSIGHT_PHANTOM' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'PHANTOM_DISSOLVE');
+      ctx.triggerJuice(0.08, 0.12);
+    } else if (evt.kind === 'INSIGHT_REAL' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, evt.brokeAnchor ? 'ANCHOR_BREAK' : 'UNFOCUS_MARK');
+      ctx.triggerJuice(0.06, 0.09);
+    } else if (evt.kind === 'PUSH_COLLISION' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
+      if (evt.brokeAnchor && evt.secondaryX !== undefined && evt.secondaryY !== undefined) {
+        tacticalUnits.spawnBurst(evt.secondaryX, evt.secondaryY, 'ANCHOR_BREAK');
+      }
+      ctx.triggerJuice(0.08, 0.16);
+    } else if (evt.kind === 'PUSH_HIT' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
+      ctx.triggerJuice(0.04, 0.08);
+    } else if (evt.kind === 'END_TURN' && evt.friendlyFireHits && evt.friendlyFireHits.length > 0) {
+      for (const hit of evt.friendlyFireHits) {
+        tacticalUnits.spawnBurst(hit.x, hit.y, 'SNIPER_SHOT');
+      }
+      ctx.triggerJuice(0.07, 0.12);
+    }
+
+    if (evt.message) {
+      emitToast(evt.message);
+    }
+
+    pendingTarget = null;
+    syncTacticalVisuals(
+      snapObserver || evt.kind === 'MOVE' || evt.kind === 'UNDO' || evt.kind === 'RESET',
+    );
+    if (evt.apGained && evt.apGained > 0) {
+      emitApGain(evt.apGained, evt.x, evt.y);
+    }
+  };
+
+  const executeOnCell = (col: number, row: number) => {
+    if (!selectedUnitId) return;
+    let evt: ActionFeedbackEvent;
+    if (selectedSkill === 'MOVE') {
+      evt = engine.executeMove(selectedUnitId, col, row);
+    } else if (selectedSkill === 'INSIGHT') {
+      evt = engine.executeInsight(selectedUnitId, col, row);
+    } else {
+      evt = engine.executePush(selectedUnitId, col, row);
+    }
+    handleFeedback(evt, evt.kind === 'MOVE' && selectedUnitId === 'ally-observer');
+  };
+
+  const enterTacticalZone = (zoneId?: string) => {
+    if (isSwitchingBiome) return;
+
+    const zones = getZonesForCurrentBiome();
+    const heroPos = character.getPosition();
+    const targetZone =
+      (zoneId ? zones.find((z) => z.id === zoneId) : undefined) ??
+      findNearestZone(heroPos.x, heroPos.z);
+
+    if (mode === 'TACTICAL' && targetZone.id === activeZone.id) return;
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    const currentAspect = Math.max(w / Math.max(h, 1), 0.1);
+    const isPortrait = currentAspect < 1;
+
+    const curVec = camera.position.clone().sub(controls.target);
+    const startDist = Math.max(curVec.length(), 0.1);
+    const startPitch = Math.asin(THREE.MathUtils.clamp(curVec.y / startDist, -1, 1));
+
+    if (mode === 'EXPLORE' && !transition) {
+      const exploreParams = getModeCameraParams('EXPLORE', isPortrait);
+      savedExploreDist =
+        THREE.MathUtils.clamp(startDist, exploreParams.minDist, exploreParams.maxDist) /
+        exploreParams.scale;
+    }
+
+    activeZone = targetZone;
+    if (loadedZoneId !== targetZone.id) {
+      ctx.setActiveGridSpec({
+        originX: targetZone.originX,
+        originZ: targetZone.originZ,
+        cols: targetZone.cols,
+        rows: targetZone.rows,
+        cellSize: targetZone.cellSize,
+        elevation: targetZone.elevation,
+      });
+      engine.loadStage(targetZone.stage);
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      showGuide = true;
+      loadedZoneId = targetZone.id;
+    } else if (engine.getState().status !== 'PLAYING') {
+      engine.loadStage(targetZone.stage);
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      showGuide = true;
+    }
+
+    mode = 'TACTICAL';
+    const pose = computePresetPose('TACTICAL', w, h, targetZone);
+
+    controls.enabled = false;
+    transition = {
+      startTarget: controls.target.clone(),
+      endTarget: pose.target,
+      startPitch,
+      endPitch: pose.pitch,
+      startDist,
+      endDist: pose.dist,
+      startFov: camera.fov,
+      endFov: pose.fov,
+      endPolar: pose.polar,
+      endMinDistance: pose.minDistance,
+      endMaxDistance: pose.maxDistance,
+      age: 0,
+      duration: TRANSITION_DURATION,
+    };
+
+    pendingTarget = null;
+    hoveredCell = null;
+    forcedPrompt = null;
+    setExplorePrompt(null);
+
+    pressedKeys.clear();
+    character.stopMovement();
+    ctx.setCutoutEnabled(false);
+    ctx.tacticalGrid.setTacticalActive(true);
+    ctx.tacticalUnits.setVisible(true);
+    syncTacticalVisuals(true);
+    ctx.requestShadowUpdate();
+
+    for (const listener of modeListeners) {
+      listener(mode);
+    }
+  };
+
+  const applyMode = (nextMode: SceneMode) => {
+    if (nextMode === mode || isSwitchingBiome) return;
+
+    if (nextMode === 'TACTICAL') {
+      enterTacticalZone();
+      return;
+    }
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    const currentAspect = Math.max(w / Math.max(h, 1), 0.1);
+    const isPortrait = currentAspect < 1;
+
+    const curVec = camera.position.clone().sub(controls.target);
+    const startDist = Math.max(curVec.length(), 0.1);
+    const startPitch = Math.asin(THREE.MathUtils.clamp(curVec.y / startDist, -1, 1));
+
+    if (!transition) {
+      const tacParams = getModeCameraParams('TACTICAL', isPortrait);
+      savedTacticalDist =
+        THREE.MathUtils.clamp(startDist, tacParams.minDist, tacParams.maxDist) / tacParams.scale;
+    }
+
+    mode = 'EXPLORE';
+    const pose = computePresetPose('EXPLORE', w, h);
+
+    controls.enabled = false;
+    transition = {
+      startTarget: controls.target.clone(),
+      endTarget: pose.target,
+      startPitch,
+      endPitch: pose.pitch,
+      startDist,
+      endDist: pose.dist,
+      startFov: camera.fov,
+      endFov: pose.fov,
+      endPolar: pose.polar,
+      endMinDistance: pose.minDistance,
+      endMaxDistance: pose.maxDistance,
+      age: 0,
+      duration: TRANSITION_DURATION,
+    };
+
+    pendingTarget = null;
+    hoveredCell = null;
+    forcedPrompt = null;
+    setExplorePrompt(null);
+
+    ctx.setCutoutEnabled(true);
+    ctx.tacticalGrid.setTacticalActive(false);
+    ctx.tacticalGrid.clearValidTargets();
+    ctx.tacticalGrid.setActionPreview(null);
+    ctx.tacticalGrid.setHighlightedCell(null);
+    ctx.tacticalUnits.setVisible(false);
+    character.setDimmed(false);
+    ctx.requestShadowUpdate();
+
+    for (const listener of modeListeners) {
+      listener(mode);
+    }
+  };
+
+  // --- Multi-Biome Soft Transition (0.35s fade out -> dispose & swap -> 0.35s fade in) ---
+  const switchBiome = (targetId: BiomeId) => {
+    if (isSwitchingBiome || targetId === ctx.currentBiome.id || mode !== 'EXPLORE') return;
+    isSwitchingBiome = true;
+    pressedKeys.clear();
+    character.stopMovement();
+    forcedPrompt = null;
+    setExplorePrompt(null);
+
+    for (const cb of fadeListeners) cb(true);
+
+    switchTimer = window.setTimeout(() => {
+      switchTimer = null;
+      const targetBiome = getBiome(targetId);
+      ctx.loadBiome(targetBiome);
+
+      activeZone = getZonesForCurrentBiome()[0];
+      loadedZoneId = activeZone.id;
+      engine.loadStage(activeZone.stage);
+
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      pendingTarget = null;
+      hoveredCell = null;
+      showGuide = true;
+
+      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
+      currentYaw = yawStepIndex * YAW_STEP_RAD;
+      yawAnim = null;
+      savedExploreDist = isLargeBiome() ? TOWN_EXPLORE_BASE_DIST : SMALL_EXPLORE_BASE_DIST;
+      savedTacticalDist = TACTICAL_BASE_DIST;
+      transition = null;
+
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      const aspect = Math.max(w / Math.max(h, 1), 0.1);
+      const pose = computePresetPose('EXPLORE', w, h);
+      applyPoseImmediate(pose, aspect);
+      controls.enabled = true;
+      ctx.setCutoutEnabled(true);
+
+      for (const cb of biomeListeners) cb(targetBiome.id);
+      ctx.requestShadowUpdate();
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          for (const cb of fadeListeners) cb(false);
+          isSwitchingBiome = false;
+        });
+      });
+    }, BIOME_FADE_MS);
+  };
+
+  // --- Raycasting for Multi-Surface Terrain, Tactical Plane, Portal Door & Anomalies ---
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const worldNormal = new THREE.Vector3();
+  const tacticalPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const planeHit = new THREE.Vector3();
+
+  const setRayFromPointer = (clientX: number, clientY: number): boolean => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    return true;
+  };
+
+  const pickPortal = (clientX: number, clientY: number): boolean => {
+    if (!setRayFromPointer(clientX, clientY)) return false;
+    const hits = raycaster.intersectObjects(ctx.diorama.portal.hitMeshes, false);
+    return hits.length > 0;
+  };
+
+  const pickAnomaly = (clientX: number, clientY: number): AnomalyAnchor | null => {
+    const list = ctx.diorama.anomalies;
+    if (!list || list.length === 0) return null;
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    for (const anomaly of list) {
+      const hits = raycaster.intersectObjects(anomaly.hitMeshes, false);
+      if (hits.length > 0) return anomaly;
+    }
+    return null;
+  };
+
+  const pickWalkableTop = (clientX: number, clientY: number): THREE.Vector3 | null => {
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    const targets = ctx.diorama.walkableMeshes ?? [ctx.diorama.platformMesh];
+    const hits = raycaster.intersectObjects(targets, false);
+    for (const hit of hits) {
+      if (hit.face) {
+        worldNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+        if (worldNormal.y > 0.4) {
+          return hit.point;
+        }
+      }
+    }
+    return null;
+  };
+
+  const pickTacticalPlane = (clientX: number, clientY: number): THREE.Vector3 | null => {
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    tacticalPlane.setComponents(0, 1, 0, -activeZone.elevation);
+    return raycaster.ray.intersectPlane(tacticalPlane, planeHit) ? planeHit.clone() : null;
+  };
+
+  // --- Pointer Tap vs Orbit Drag Disambiguation (< 8px threshold) ---
+  const activePointers = new Set<number>();
+  let primaryPointerId: number | null = null;
+  let downX = 0;
+  let downY = 0;
+  let wasMultiTouch = false;
+
+  const dom = renderer.domElement;
+
+  const onPointerDown = (e: PointerEvent) => {
+    activePointers.add(e.pointerId);
+    if (activePointers.size > 1) {
+      wasMultiTouch = true;
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      primaryPointerId = null;
+      return;
+    }
+    primaryPointerId = e.pointerId;
+    downX = e.clientX;
+    downY = e.clientY;
+    wasMultiTouch = false;
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (mode !== 'TACTICAL' || isSwitchingBiome || e.pointerType !== 'mouse' || e.buttons !== 0) {
+      return;
+    }
+    const state = engine.getState();
+    if (state.status !== 'PLAYING') return;
+
+    const point = pickTacticalPlane(e.clientX, e.clientY);
+    if (!point) {
+      if (hoveredCell) {
+        hoveredCell = null;
+        pendingTarget = null;
+        syncTacticalVisuals(false);
+      }
+      return;
+    }
+
+    const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
+    if (!cell) return;
+    if (hoveredCell && hoveredCell.col === cell.col && hoveredCell.row === cell.row) {
+      return;
+    }
+
+    hoveredCell = cell;
+    hoveredSince = performance.now();
+
+    if (selectedUnitId) {
+      const preview = engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row);
+      if (preview) {
+        pendingTarget = cell;
+        syncTacticalVisuals(false);
+        return;
+      }
+    }
+    if (pendingTarget) {
+      pendingTarget = null;
+      syncTacticalVisuals(false);
+    } else {
+      ctx.tacticalGrid.setActionPreview(null);
+    }
+    ctx.tacticalGrid.setHighlightedCell(cell);
+  };
+
+  const onPointerUp = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    if (primaryPointerId === e.pointerId && !wasMultiTouch && !isSwitchingBiome) {
+      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (dist < TAP_THRESHOLD_PX) {
+        if (mode === 'EXPLORE') {
+          const hitAnomaly = pickAnomaly(e.clientX, e.clientY);
+          if (hitAnomaly) {
+            const pos = character.getPosition();
+            const d = Math.hypot(pos.x - hitAnomaly.position.x, pos.z - hitAnomaly.position.z);
+            if (d <= hitAnomaly.interactRadius) {
+              enterTacticalZone(hitAnomaly.zoneId);
+            } else {
+              character.moveTo(hitAnomaly.position.x, hitAnomaly.position.z);
+              const prompt: ExplorePrompt = {
+                kind: 'anomaly',
+                zoneId: hitAnomaly.zoneId,
+                label: hitAnomaly.label,
+              };
+              forcedPrompt = prompt;
+              setExplorePrompt(prompt);
+            }
+          } else if (pickPortal(e.clientX, e.clientY)) {
+            const p = ctx.diorama.portal;
+            character.moveTo(p.position.x, p.position.z);
+            const prompt: ExplorePrompt = { kind: 'portal', label: p.label };
+            forcedPrompt = prompt;
+            setExplorePrompt(prompt);
+          } else {
+            const point = pickWalkableTop(e.clientX, e.clientY);
+            if (point) {
+              forcedPrompt = null;
+              character.moveTo(point.x, point.z);
+            }
+          }
+        } else {
+          const point = pickTacticalPlane(e.clientX, e.clientY);
+          if (point) {
+            const state = engine.getState();
+            if (state.status !== 'PLAYING') {
+              return;
+            }
+            const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
+            if (!cell) return;
+
+            const isValidTarget =
+              selectedUnitId !== null &&
+              engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row) !== null;
+
+            if (isValidTarget) {
+              const sameAsPending =
+                pendingTarget !== null &&
+                pendingTarget.col === cell.col &&
+                pendingTarget.row === cell.row;
+              const mouseSettledHover =
+                e.pointerType === 'mouse' &&
+                hoveredCell !== null &&
+                hoveredCell.col === cell.col &&
+                hoveredCell.row === cell.row &&
+                performance.now() - hoveredSince >= 120;
+
+              if (sameAsPending || mouseSettledHover) {
+                executeOnCell(cell.col, cell.row);
+              } else {
+                pendingTarget = cell;
+                syncTacticalVisuals(false);
+              }
+            } else {
+              const clickedAlly = state.units.find(
+                (u) => u.team === 'ALLY' && u.x === cell.col && u.y === cell.row,
+              );
+              if (clickedAlly) {
+                selectedUnitId = clickedAlly.id;
+                pendingTarget = null;
+                syncTacticalVisuals(false);
+              } else {
+                pendingTarget = null;
+                syncTacticalVisuals(false);
+              }
+            }
+          }
+        }
+      }
+    }
+    if (activePointers.size === 0) {
+      primaryPointerId = null;
+      wasMultiTouch = false;
+    }
+  };
+
+  const onPointerCancel = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      primaryPointerId = null;
+      wasMultiTouch = false;
+    }
+  };
+
+  dom.addEventListener('pointerdown', onPointerDown);
+  dom.addEventListener('pointermove', onPointerMove);
+  dom.addEventListener('pointerup', onPointerUp);
+  dom.addEventListener('pointercancel', onPointerCancel);
+
+  // --- Desktop Keyboard WASD / Arrow Roaming & Q/E Stepped Rotation ---
+  const pressedKeys = new Set<string>();
+  const heldRotateKeys = new Set<string>();
+  const keyForward = new THREE.Vector3();
+  const keyRight = new THREE.Vector3();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const k = e.key.toLowerCase();
+    if (k === 'q' || k === 'e') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!e.repeat && !heldRotateKeys.has(k) && !isSwitchingBiome) {
+        heldRotateKeys.add(k);
+        e.preventDefault();
+        rotateCamera(k === 'q' ? -1 : 1);
+      }
+      return;
+    }
+    if (
+      k === 'w' ||
+      k === 'a' ||
+      k === 's' ||
+      k === 'd' ||
+      k === 'arrowup' ||
+      k === 'arrowdown' ||
+      k === 'arrowleft' ||
+      k === 'arrowright'
+    ) {
+      if (mode === 'EXPLORE' && !isSwitchingBiome) {
+        e.preventDefault();
+        pressedKeys.add(k);
+        forcedPrompt = null;
+      }
+    }
+  };
+
+  const onKeyUp = (e: KeyboardEvent) => {
+    const k = e.key.toLowerCase();
+    pressedKeys.delete(k);
+    heldRotateKeys.delete(k);
+  };
+
+  const onWindowBlur = () => {
+    pressedKeys.clear();
+    heldRotateKeys.clear();
+  };
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onWindowBlur);
+
+  const onResize = (w: number, h: number) => {
+    const aspect = Math.max(w / Math.max(h, 1), 0.1);
+    const isPortrait = aspect < 1;
+
+    if (transition) {
+      const targetPose = computePresetPose(mode, w, h, activeZone);
+      transition.endTarget.copy(targetPose.target);
+      transition.endPitch = targetPose.pitch;
+      transition.endDist = targetPose.dist;
+      transition.endFov = targetPose.fov;
+      transition.endPolar = targetPose.polar;
+      transition.endMinDistance = targetPose.minDistance;
+      transition.endMaxDistance = targetPose.maxDistance;
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      return;
+    }
+
+    const params = getModeCameraParams(mode, isPortrait);
+    const baseDist = mode === 'EXPLORE' ? savedExploreDist : savedTacticalDist;
+    const dist = THREE.MathUtils.clamp(baseDist * params.scale, params.minDist, params.maxDist);
+
+    controls.minPolarAngle = params.polar;
+    controls.maxPolarAngle = params.polar;
+    controls.minDistance = params.minDist;
+    controls.maxDistance = params.maxDist;
+
+    offsetFromSpherical(currentYaw, params.pitch, dist, tmpOffset);
+    camera.position.copy(controls.target).add(tmpOffset);
+    camera.fov = computeFov(dist, aspect, isPortrait, params);
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    controls.update();
+  };
+
+  const curOffset = new THREE.Vector3();
+  const desiredFollowTarget = new THREE.Vector3();
+
+  const onFrame = (dt: number) => {
+    if (yawAnim) {
+      yawAnim.age += dt;
+      const rawT = Math.min(yawAnim.age / yawAnim.duration, 1);
+      currentYaw = THREE.MathUtils.lerp(yawAnim.startYaw, yawAnim.endYaw, easeOutCubic(rawT));
+      if (rawT >= 1) {
+        currentYaw = yawAnim.endYaw;
+        yawAnim = null;
+      }
+    }
+
+    if (transition) {
+      transition.age += dt;
+      const rawT = Math.min(transition.age / transition.duration, 1);
+      const eased = easeInOutCubic(rawT);
+
+      const curPitch = THREE.MathUtils.lerp(transition.startPitch, transition.endPitch, eased);
+      const curDist = THREE.MathUtils.lerp(transition.startDist, transition.endDist, eased);
+      controls.target.lerpVectors(transition.startTarget, transition.endTarget, eased);
+      offsetFromSpherical(currentYaw, curPitch, curDist, curOffset);
+      camera.position.copy(controls.target).add(curOffset);
+      camera.fov = THREE.MathUtils.lerp(transition.startFov, transition.endFov, eased);
+      camera.updateProjectionMatrix();
+      camera.lookAt(controls.target);
+
+      if (rawT >= 1) {
+        controls.minPolarAngle = transition.endPolar;
+        controls.maxPolarAngle = transition.endPolar;
+        controls.minDistance = transition.endMinDistance;
+        controls.maxDistance = transition.endMaxDistance;
+        transition = null;
+        controls.enabled = true;
+        controls.update();
+      }
+    }
+
+    if (mode === 'EXPLORE' && !isSwitchingBiome) {
+      // Keyboard roaming
+      if (pressedKeys.size > 0) {
+        let fwdInput = 0;
+        let rightInput = 0;
+        if (pressedKeys.has('w') || pressedKeys.has('arrowup')) fwdInput += 1;
+        if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) fwdInput -= 1;
+        if (pressedKeys.has('d') || pressedKeys.has('arrowright')) rightInput += 1;
+        if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) rightInput -= 1;
+
+        if (fwdInput !== 0 || rightInput !== 0) {
+          camera.getWorldDirection(keyForward);
+          keyForward.y = 0;
+          if (keyForward.lengthSq() > 0.0001) {
+            keyForward.normalize();
+          } else {
+            keyForward.set(0, 0, -1);
+          }
+          keyRight.crossVectors(keyForward, worldUp).normalize();
+          character.setKeyboardDirection(
+            keyForward.x * fwdInput + keyRight.x * rightInput,
+            keyForward.z * fwdInput + keyRight.z * rightInput,
+          );
+        } else {
+          character.setKeyboardDirection(0, 0);
+        }
+      } else {
+        character.setKeyboardDirection(0, 0);
+      }
+
+      const pos = character.getPosition();
+
+      // Combined proximity check for Portal Door + Anomaly Tactical Slices
+      let bestPrompt: ExplorePrompt | null = null;
+      let bestDist = Infinity;
+
+      const p = ctx.diorama.portal;
+      const dp = Math.hypot(pos.x - p.position.x, pos.z - p.position.z);
+      if (dp <= p.interactRadius && dp < bestDist) {
+        bestDist = dp;
+        bestPrompt = { kind: 'portal', label: p.label };
+      }
+
+      if (ctx.diorama.anomalies) {
+        for (const a of ctx.diorama.anomalies) {
+          const da = Math.hypot(pos.x - a.position.x, pos.z - a.position.z);
+          if (da <= a.interactRadius && da < bestDist) {
+            bestDist = da;
+            bestPrompt = { kind: 'anomaly', zoneId: a.zoneId, label: a.label };
+          }
+        }
+      }
+
+      if (bestPrompt) {
+        setExplorePrompt(bestPrompt);
+      } else if (forcedPrompt) {
+        setExplorePrompt(forcedPrompt);
+      } else {
+        setExplorePrompt(null);
+      }
+    }
+
+    // Lock fixed pitch + stepped yaw while preserving damped wheel/pinch zoom distance
+    if (!transition && !isSwitchingBiome) {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      const aspect = Math.max(w / Math.max(h, 1), 0.1);
+      const isPortrait = aspect < 1;
+      const params = getModeCameraParams(mode, isPortrait);
+
+      const rawDist = camera.position.distanceTo(controls.target);
+      const clampedDist = THREE.MathUtils.clamp(rawDist, params.minDist, params.maxDist);
+      if (mode === 'EXPLORE') {
+        savedExploreDist = clampedDist / params.scale;
+        getExploreTarget(desiredFollowTarget);
+        const alpha = 1 - Math.exp(-(isLargeBiome() ? 6.5 : 8.0) * dt);
+        controls.target.lerp(desiredFollowTarget, alpha);
+      } else {
+        savedTacticalDist = clampedDist / params.scale;
+        const z = activeZone;
+        const cx = z.originX + z.cols * z.cellSize * 0.5;
+        const cz = z.originZ + z.rows * z.cellSize * 0.5;
+        controls.target.set(cx, z.elevation - 0.35, cz + 0.2);
+      }
+
+      controls.minPolarAngle = params.polar;
+      controls.maxPolarAngle = params.polar;
+      controls.minDistance = params.minDist;
+      controls.maxDistance = params.maxDist;
+
+      offsetFromSpherical(currentYaw, params.pitch, clampedDist, curOffset);
+      camera.position.copy(controls.target).add(curOffset);
+      camera.lookAt(controls.target);
+
+      const targetFov = computeFov(clampedDist, aspect, isPortrait, params);
+      if (Math.abs(targetFov - camera.fov) > 0.05) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+  };
+
+  ctx.setResizeHook(onResize);
+  ctx.setFrameHook(onFrame);
+
+  return {
+    getMode: () => mode,
+    getBiomeId: () => ctx.currentBiome.id,
+    getActiveZoneName: () =>
+      (ctx.currentBiome.tacticalZones?.length ?? 0) > 1 ? activeZone.name : null,
+    setMode: applyMode,
+    toggleMode() {
+      applyMode(mode === 'EXPLORE' ? 'TACTICAL' : 'EXPLORE');
+    },
+    enterTacticalZone,
+    switchBiome,
+    rotateCamera,
+    activatePortal() {
+      switchBiome(ctx.diorama.portal.targetBiomeId);
+    },
+    activateExplorePrompt() {
+      if (!activePrompt || mode !== 'EXPLORE') return;
+      if (activePrompt.kind === 'portal') {
+        switchBiome(ctx.diorama.portal.targetBiomeId);
+      } else {
+        enterTacticalZone(activePrompt.zoneId);
+      }
+    },
+    selectUnit(unitId: string) {
+      selectedUnitId = unitId;
+      pendingTarget = null;
+      syncTacticalVisuals(false);
+    },
+    selectSkill(skill: SkillType) {
+      selectedSkill = skill;
+      pendingTarget = null;
+      syncTacticalVisuals(false);
+    },
+    undo() {
+      const evt = engine.undo();
+      handleFeedback(evt, true);
+    },
+    reset() {
+      const evt = engine.reset();
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      handleFeedback(evt, true);
+    },
+    endTurn() {
+      const evt = engine.endTurn();
+      handleFeedback(evt, true);
+    },
+    onModeChange(listener) {
+      modeListeners.add(listener);
+      return () => modeListeners.delete(listener);
+    },
+    onBiomeChange(listener) {
+      biomeListeners.add(listener);
+      return () => biomeListeners.delete(listener);
+    },
+    onPortalPromptChange(listener) {
+      portalListeners.add(listener);
+      return () => portalListeners.delete(listener);
+    },
+    onFadeChange(listener) {
+      fadeListeners.add(listener);
+      return () => fadeListeners.delete(listener);
+    },
+    onHudChange(listener) {
+      hudListeners.add(listener);
+      return () => hudListeners.delete(listener);
+    },
+    onToast(listener) {
+      toastListeners.add(listener);
+      return () => toastListeners.delete(listener);
+    },
+    onApGain(listener) {
+      apGainListeners.add(listener);
+      return () => apGainListeners.delete(listener);
+    },
+    dispose() {
+      if (switchTimer !== null) {
+        window.clearTimeout(switchTimer);
+        switchTimer = null;
+      }
+      ctx.setFrameHook(null);
+      ctx.setResizeHook(null);
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      modeListeners.clear();
+      biomeListeners.clear();
+      portalListeners.clear();
+      fadeListeners.clear();
+      hudListeners.clear();
+      toastListeners.clear();
+      apGainListeners.clear();
+      controls.enabled = true;
+    },
+  };
+}
