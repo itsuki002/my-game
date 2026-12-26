@@ -47,7 +47,7 @@ function makeTestStage(): StageConfig {
       },
       {
         id: 'enemy-phantom',
-        name: '执念体',
+        name: '徘徊空风衣',
         team: 'ENEMY',
         role: 'PHANTOM_ENEMY',
         x: 2,
@@ -60,7 +60,7 @@ function makeTestStage(): StageConfig {
       },
       {
         id: 'enemy-anchor',
-        name: '重锚体',
+        name: '倒走落地钟',
         team: 'ENEMY',
         role: 'ANCHOR_ENEMY',
         x: 1,
@@ -74,7 +74,7 @@ function makeTestStage(): StageConfig {
       },
       {
         id: 'enemy-real',
-        name: '执念体',
+        name: '徘徊空风衣',
         team: 'ENEMY',
         role: 'REAL_ENEMY',
         x: 5,
@@ -87,7 +87,7 @@ function makeTestStage(): StageConfig {
       },
       {
         id: 'enemy-real-near',
-        name: '执念体',
+        name: '徘徊空风衣',
         team: 'ENEMY',
         role: 'REAL_ENEMY',
         x: 1,

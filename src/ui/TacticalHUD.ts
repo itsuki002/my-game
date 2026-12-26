@@ -313,7 +313,7 @@ export function mountTacticalHUD(
       if (state.status === 'VICTORY' && !state.suppressVictoryModal) {
         modalBackdrop.style.display = 'flex';
         modalTitle.textContent = '幻觉已收束';
-        modalSub.textContent = `第 ${state.turn} 回合 · 所有真实敌方单位已清除`;
+        modalSub.textContent = `第 ${state.turn} 回合 · 所有真实异常体已收束`;
         modalLeftBtn.textContent = state.returnLabel ?? '返回站台漫步';
         modalRightBtn.textContent = '再次推演';
       } else if (state.status === 'DEFEAT') {

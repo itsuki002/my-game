@@ -309,7 +309,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     // Keep PHANTOM_ENEMY strictly disguised as REAL_ENEMY (never spoil真伪)
     let displayName = unit.name;
     if (unit.role === 'PHANTOM_ENEMY' || unit.role === 'REAL_ENEMY') {
-      displayName = '执念体';
+      displayName = '徘徊空风衣';
     }
 
     let intentTitle = '待机观察';
@@ -318,20 +318,20 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     if (intent) {
       if (intent.kind === 'SNIPER_RAY') {
-        intentTitle = '直线狙击';
-        intentSummary = `直线贯穿射击（无视掩体）· 伤害 ${intent.damage} · 命中路径首个单位`;
+        intentTitle = '失焦光柱';
+        intentSummary = `直线失焦光柱（无视掩体）· 伤害 ${intent.damage} · 命中路径首个单位`;
         intentTone = 'sniper';
       } else if (intent.kind === 'WEAVER_RIFT' || intent.kind === 'WEAVER_PHANTOM') {
-        intentTitle = intent.kind === 'WEAVER_RIFT' ? '编织裂隙' : '编织幻影';
-        intentSummary = '在预告空地生成拟态裂隙 / 召唤幻影';
+        intentTitle = intent.kind === 'WEAVER_RIFT' ? '滴落裂隙' : '映出风衣';
+        intentSummary = '在预告空地滴落拟态裂隙 / 映出徘徊空风衣';
         intentTone = 'weaver';
       } else if (unit.role === 'ANCHOR_ENEMY') {
-        intentTitle = '重击推进';
-        intentSummary = `移动 1 格并近战重击 · 伤害 ${intent.damage}`;
+        intentTitle = '沉重撞击';
+        intentSummary = `移动 1 格并沉重撞击 · 伤害 ${intent.damage}`;
         intentTone = 'attack';
       } else {
-        intentTitle = '近战突袭';
-        intentSummary = `移动至多 2 格并近战攻击 · 伤害 ${intent.damage}`;
+        intentTitle = '近战触碰';
+        intentSummary = `移动 ${Math.max(1, intent.movePath.length)} 格并近战触碰 · 伤害 ${intent.damage}`;
         intentTone = 'attack';
       }
     }
@@ -1973,7 +1973,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               isPhantomSpawn ? 'PHANTOM_DISSOLVE' : 'RIFT_SHATTER',
             );
             emitWorldFloat(
-              isPhantomSpawn ? '唤出幻影' : '拟态裂隙',
+              isPhantomSpawn ? '映出空风衣' : '滴落裂隙',
               step.targetX,
               step.targetY,
               'weaver',

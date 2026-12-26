@@ -18,8 +18,8 @@ function baseStage(): StageConfig {
     units: [
       { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 1, y: 2, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 2, y: 4, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-real', name: '执念体', team: 'ENEMY', role: 'REAL_ENEMY', x: 3, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-real-2', name: '执念体', team: 'ENEMY', role: 'REAL_ENEMY', x: 5, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-real', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 3, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-real-2', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 5, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
     ],
   };
 }
@@ -83,9 +83,9 @@ function baseStage(): StageConfig {
 {
   const st = baseStage();
   st.units.push(
-    { id: 'enemy-phantom', name: '执念体', team: 'ENEMY', role: 'PHANTOM_ENEMY', x: 2, y: 2, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false },
-    { id: 'enemy-adj-real', name: '执念体', team: 'ENEMY', role: 'REAL_ENEMY', x: 2, y: 1, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-    { id: 'enemy-adj-phantom', name: '执念体', team: 'ENEMY', role: 'PHANTOM_ENEMY', x: 2, y: 3, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false },
+    { id: 'enemy-phantom', name: '徘徊空风衣', team: 'ENEMY', role: 'PHANTOM_ENEMY', x: 2, y: 2, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false },
+    { id: 'enemy-adj-real', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 2, y: 1, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
+    { id: 'enemy-adj-phantom', name: '徘徊空风衣', team: 'ENEMY', role: 'PHANTOM_ENEMY', x: 2, y: 3, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false },
   );
   const engine = new TacticalEngine(st, { shards: ['REFRACT_INSIGHT'], depths: [], seed: 7 });
   const before = JSON.stringify(engine.getState());
@@ -105,8 +105,8 @@ function baseStage(): StageConfig {
   st.units = [
     { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 1, y: 2, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
     { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 2, y: 4, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-    { id: 'enemy-real', name: '执念体', team: 'ENEMY', role: 'REAL_ENEMY', x: 3, y: 4, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-    { id: 'enemy-anchor', name: '重锚体', team: 'ENEMY', role: 'ANCHOR_ENEMY', x: 4, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false, anchored: true },
+    { id: 'enemy-real', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 3, y: 4, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
+    { id: 'enemy-anchor', name: '倒走落地钟', team: 'ENEMY', role: 'ANCHOR_ENEMY', x: 4, y: 4, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false, anchored: true },
   ];
   const engine = new TacticalEngine(st, { shards: ['SHATTER_AFTERSHOCK'], depths: [], seed: 11 });
   // Via INSIGHT_REAL on (4,4) (dist from (1,2) is 5 -> move observer closer first or place at (3,2))
@@ -151,8 +151,8 @@ function baseStage(): StageConfig {
     units: [
       { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 1, y: 2, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 5, y: 5, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-sniper', name: '回声射手', team: 'ENEMY', role: 'SNIPER_ENEMY', x: 6, y: 2, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-blocker', name: '重锚体', team: 'ENEMY', role: 'ANCHOR_ENEMY', x: 4, y: 1, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-sniper', name: '错焦放映机', team: 'ENEMY', role: 'SNIPER_ENEMY', x: 6, y: 2, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-blocker', name: '倒走落地钟', team: 'ENEMY', role: 'ANCHOR_ENEMY', x: 4, y: 1, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
     ],
   };
   const engine = new TacticalEngine(st, { shards: ['FRIENDLY_FIRE_AMP'], depths: [], seed: 13 });
@@ -211,7 +211,7 @@ function baseStage(): StageConfig {
     units: [
       { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 1, y: 2, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 6, y: 5, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-real', name: '执念体', team: 'ENEMY', role: 'REAL_ENEMY', x: 7, y: 0, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-real', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 7, y: 0, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
     ],
   };
   const e = new TacticalEngine(swapStage, { shards: ['LUCID_ANCHOR'], depths: [], seed: 9 });
@@ -267,7 +267,7 @@ function baseStage(): StageConfig {
 {
   const st = baseStage();
   st.units.push({
-    id: 'enemy-phantom', name: '执念体', team: 'ENEMY', role: 'PHANTOM_ENEMY',
+    id: 'enemy-phantom', name: '徘徊空风衣', team: 'ENEMY', role: 'PHANTOM_ENEMY',
     x: 2, y: 2, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false,
   });
   st.units.find((u) => u.id === 'enemy-real')!.unfocused = true;

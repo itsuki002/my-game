@@ -683,7 +683,7 @@ function buildPusherSprite(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 7. Enemy ("执念体") pixel standee sprite (24x32 transparent, dark violet-black + crimson eyes). */
+/** 7. Misplaced Anomaly ("徘徊空风衣") pixel standee sprite (24x32, empty beige/khaki trench coat). */
 function buildEnemySprite(): THREE.CanvasTexture {
   const w = 24;
   const h = 32;
@@ -691,48 +691,49 @@ function buildEnemySprite(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   const palette: Record<string, string> = {
-    o: '#120e1b',
-    b: '#221933',
-    B: '#161124',
-    v: '#3d2c59',
-    V: '#533f75',
-    r: '#e04f5f',
-    R: '#ff8a95',
+    o: '#1e1a18', // warm charcoal outline
+    k: '#c8b89a', // old beige/khaki coat base
+    K: '#e0d3ba', // shoulder/lapel highlight
+    s: '#9c8a6e', // fabric fold mid-shadow
+    S: '#73634c', // deep fold / under-collar shade
+    v: '#262122', // hollow dark collar opening (empty & ownerless)
+    b: '#594938', // belt leather & horn buttons
+    g: '#c9a66b', // tarnished brass belt buckle
   };
 
   const rows: string[] = [
     '........................',
-    '.........oooooo.........',
-    '.......ooVvvvvVoo.......',
-    '......oVvbbbbbvvVo......',
-    '.....oVbBBBBBBbbvVo.....',
-    '....oVbBBBBBBBBBbvVo....',
-    '....oVbBBBBBBBBBBbvo....',
-    '....oVbBBrrBBrrBBbvo....',
-    '....oVbBBrRBBrrBBbvo....',
-    '.....oVbbBBBBBBbbvo.....',
-    '.....oVbBBBBBBBBbvo.....',
-    '....oVvvbbBBBBbbvvVo....',
-    '...oVvbvBBBBBBBBvbvVo...',
-    '...oVbvvBBBBBBBBvvvVo...',
-    '..oVbbvvBBbbbbBBvvbbVo..',
-    '..oVbBvBBbvvvvbbBBvbVo..',
-    '..oVbbvBBbvvvvbbBBvbVo..',
-    '..oVbbvBBbBBBBbbBBvbVo..',
-    '...obBvBBbBBBBbbBBvbo...',
-    '...oVbvBBbbbbbbbBvbVo...',
-    '...oVbbBBBBBBBBBBbbVo...',
-    '....oVbBBBBvvBBBBbVo....',
-    '....oVbBBBBvvBBBBbVo....',
-    '....oVbBBBvvbbBBBbVo....',
-    '....obvBBBvvbbBBBvoo....',
-    '....oBovBBvobvBBvoBo....',
-    '...oBo.oBvo.ovBo.oBo....',
-    '...oo..oBo...oBo..oo....',
-    '.......oBo...oBo........',
-    '.......oBo...oBo........',
-    '......obbo...obbo.......',
-    '......oooo...oooo.......',
+    '........................',
+    '........................',
+    '........................',
+    '........................',
+    '........oooooooo........',
+    '.......oKkvvvvkKo.......',
+    '......oKksvvvvskKo......',
+    '......oKSsvvvvsSKo......',
+    '.....ooKksSvvSskKoo.....',
+    '....oKKkksSvvSskkKKo....',
+    '...oKkkkKkssSkKkkkkKo...',
+    '...oKkkKkksbSskKkkkKo...',
+    '...oKksKkkksskkkKsKKo...',
+    '..oKksokkkbsskKkkosKko..',
+    '..oKksokkkksskkkkosKko..',
+    '..oKksokkkbsskKkkosKko..',
+    '..okksokkkksskkkkoskko..',
+    '..oksoobbbggbbbbbbsoko..',
+    '..oksoosbSbbbsbSssboko..',
+    '..ossookkkssSkkkksboko..',
+    '..ovsookkkksskkkkosovo..',
+    '...oo.okksKssKksko.oo...',
+    '......okksksskksko......',
+    '......okksSssSksko......',
+    '......okksksskksko......',
+    '......okksSooSssko......',
+    '......ossSo..oSsso......',
+    '......oSSo....oSSo......',
+    '.......oo......oo.......',
+    '........................',
+    '........................',
   ];
 
   for (let y = 0; y < h; y++) {
@@ -854,7 +855,7 @@ function buildLucidBridgeTex(): THREE.CanvasTexture {
   return createCrispPixelTexture(canvas, false);
 }
 
-/** 10. Anchor Enemy ("重锚体") pixel standee (24x32, dark iron heavy cloak + pauldrons + gold trim). */
+/** 10. Misplaced Anomaly ("倒走落地钟") pixel standee (24x32, walnut grandfather clock + brass pendulum). */
 function buildAnchorEnemySprite(): THREE.CanvasTexture {
   const w = 24;
   const h = 32;
@@ -862,51 +863,53 @@ function buildAnchorEnemySprite(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   const palette: Record<string, string> = {
-    o: '#0f121a',
-    c: '#282c38', // heavy iron cloak
-    C: '#1b1e28', // cloak deep shadow
-    a: '#3a4252', // armored steel pauldron / plate
-    A: '#5d687d', // steel bevel highlight
-    g: '#b38b47', // antique gold trim
-    G: '#d4ad63', // gold highlight
-    r: '#e04f5f', // dim crimson visor slit
-    R: '#ff8a95',
+    o: '#16100e', // deep espresso outline
+    w: '#4a2e1f', // walnut wood base
+    W: '#694531', // walnut highlight molding
+    d: '#2c1a11', // deep walnut shadow
+    f: '#f2ead8', // warm ivory clock dial
+    F: '#d4c6ab', // clock dial inner bezel shade
+    k: '#1c181a', // dark clock hands & tick marks
+    g: '#e5c16c', // antique gold pendulum & accents
+    G: '#fff0b8', // gold glint highlight
+    v: '#1e212b', // dark glass cabinet interior
+    s: '#4c556b', // glass window specular glint
   };
 
   // Every row strictly 24 chars, >=2 transparent pixels on left/right edges
   const rows: string[] = [
     '........................',
-    '........................',
-    '........oooooooo........',
-    '.......oaaAAAAaao.......',
-    '......oaAaaaaaaAao......',
-    '......oaacCCCCcaao......',
-    '......oacCCCCCCcao......',
-    '......oacCrrrrCcao......',
-    '......oacCrRRrCcao......',
-    '......oacCCCCCCcao......',
-    '....oo.oacCCCCcao.oo....',
-    '...oAAooogGGGGgoooAAo...',
-    '..oAaaAaoaaGGaaaoAaaAo..',
-    '..oAaaaaocaggacooaaaaAo.',
-    '..oaAAaaoccGGccooaAAaao.',
-    '..oaaaAaoacAAcaoaaAAaao.',
-    '..oCcaaaocCggCcoaaacCco.',
-    '..oCCcaaoaCGGcaoaaacCCo.',
-    '..oCCcCcoCCggCCocCcCCCo.',
-    '..oCCcCcoCCggCCocCcCCCo.',
-    '...oCCcCoCCCCCCoCCcCCo..',
-    '...oCcCCoCCggCCoCCcCCo..',
-    '...oCcCCoCCggCCoCCcCCo..',
-    '...oCCCcoCCccCCocCCCo...',
-    '...oCCcCoCCCCCCoCcCCo...',
-    '...oCCcCoCCggCCoCcCCo...',
-    '...oCCccoCaggacoCCCco...',
-    '....oCCo.oCAACo.oCCo....',
-    '....oCCo.oCAaCo.oCCo....',
-    '....oooo.oCAACo.oooo....',
-    '.........oaAAao.........',
-    '.........oooooo.........',
+    '...........oo...........',
+    '..........ogGo..........',
+    '........oooWWooo........',
+    '......ooWWwwwwWWoo......',
+    '.....oWwwddddddwwWo.....',
+    '.....oWwddFFFFddwWo.....',
+    '.....oWwdFfkkffFdwWo....',
+    '.....oWwdffkfffkdwWo....',
+    '.....oWwdkffkkffdwWo....',
+    '.....oWwdffkffffdwWo....',
+    '.....oWwdFfffffFdwWo....',
+    '.....oWwddFFFFddwWo.....',
+    '....ooWWwwwwwwwwWWoo....',
+    '....oWdddggggggdddWo....',
+    '.....oWwddvvvvddwWo.....',
+    '.....oWwdvsggvvdwWo.....',
+    '.....oWwdsvvgvvdwWo.....',
+    '.....oWwdvvvgvvdwWo.....',
+    '.....oWwdvvvgvvdwWo.....',
+    '.....oWwdvvgGgvvdwWo....',
+    '.....oWwdvvgGgvvdwWo....',
+    '.....oWwdvvgggvvdwWo....',
+    '.....oWwdvvvvvsvdwWo....',
+    '.....oWwddvvvvddwWo.....',
+    '.....oWwwddddddwwWo.....',
+    '....oWWwwwwwwwwwwWWo....',
+    '....oWwdWWWWWWWWdwWo....',
+    '...oWwwddddddddddwwWo...',
+    '...oWwwwwwwwwwwwwwwWo...',
+    '...oddddddddddddddddo...',
+    '...oooooooooooooooooo...',
   ];
 
   for (let y = 0; y < h; y++) {
@@ -925,7 +928,7 @@ function buildAnchorEnemySprite(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 11. Weaver Enemy ("织梦者") pixel standee (24x32, hovering dark-violet robe + warped lantern). */
+/** 11. Misplaced Anomaly ("晴空滴雨伞") pixel standee (24x32, open indigo umbrella + glowing cyan raindrops). */
 function buildWeaverEnemySprite(): THREE.CanvasTexture {
   const w = 24;
   const h = 32;
@@ -933,55 +936,54 @@ function buildWeaverEnemySprite(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   const palette: Record<string, string> = {
-    o: '#140e20',
-    r: '#33244a', // dark-violet robe
-    R: '#57417a', // robe rim highlight
-    d: '#1d142b', // deep hood / robe shadow
-    p: '#e8e0ff', // eerie pale eyes
-    l: '#7cc9de', // warped cyan lantern glow
-    L: '#d8f5ff', // lantern bright core
-    m: '#9b74c7', // warped violet fringe
-    g: '#8f7ba8', // lantern frame
+    o: '#121926', // crisp dark navy outline
+    u: '#284664', // indigo canopy midtone
+    U: '#1b2f45', // deep indigo shadow fold
+    h: '#4b749c', // wet canopy highlight
+    H: '#7da6cc', // wet specular sheen
+    r: '#162436', // canopy rib seam
+    w: '#6e4730', // vintage wooden shaft & curved hook
+    W: '#966547', // wood edge highlight
+    g: '#d4ad63', // brass ferrule & runner collar
+    d: '#8ee6ff', // glowing pale-cyan raindrop
+    D: '#e4fbff', // raindrop bright specular pixel
   };
 
-  // Bottom hem hovers 3px above ground plane for supernatural floating look
+  // Hovering open umbrella with 4 pale-cyan glowing raindrops beneath
   const rows: string[] = [
     '........................',
-    '..........oooo..........',
-    '........ooRRRRoo........',
-    '.......oRRrrrrRro.......',
-    '......oRrddddddRro......',
-    '......oRddddddddro......',
-    '......oRddpddpddro......',
-    '......oRddddddddro......',
-    '.......oRddddddro.......',
-    '.......ooRRrrRRoo.......',
-    '......oRrrRmmRrrRo.oo...',
-    '.....oRrRrrMMrrRroggo...',
-    '.....oRrRrrrrrrRoglLgo..',
-    '....oRrrdrRRRRrdrmlLlo..',
-    '....oRrddrrrrrrdromLmo..',
-    '....oRrdrrRmmRrrdroggo..',
-    '....oRrdrrrrrrrrdrogmo..',
-    '.....oddrRrrrrRrdrooo...',
-    '.....oRdrRrrrrRrdro.....',
-    '.....oRrdrRrrRrdrrro....',
-    '.....oRrddrrrrrddrrro...',
-    '....oRrddrrRRrrddrrro...',
-    '....oRrdrrRmmRrrdrrro...',
-    '...oRrdrrddMMddrrdrrro..',
-    '...oRrdrrddrrddrrdrrro..',
-    '...oRrdr.oRddRo.oRrRro..',
-    '...oRro..oRddRo..oRro...',
-    '....oo...oRdrRo...oo....',
-    '..........oRro..........',
     '...........oo...........',
+    '..........oggo..........',
+    '........oooUUooo........',
+    '......ooHhhruuuUoo......',
+    '.....oHhhhuuruuuuUo.....',
+    '....oHhuuuurruuuuuUo....',
+    '...oHhuuuurruuuuruuUo...',
+    '..oHhuuuurruuuuuuruUUo..',
+    '..ohuuuuurruuuuuuruUUo..',
+    '..ouuuuuurruuuuuuruUUo..',
+    '..oUUUUUUrUUUUUUUrUUUo..',
+    '..oooUUooogggoooUUooo...',
+    '.....oo...oWwo...oo.....',
+    '..........oWwo..........',
+    '....d.....oWwo....d.....',
+    '...dDd....oWwo...dDd....',
+    '....d.....oWwo....d.....',
+    '..........oWwo..........',
+    '.......d..oWwo..........',
+    '......dDd.oWwo......d...',
+    '.......d..oWwo.....dDd..',
+    '..........oWwo......d...',
+    '..........oWwo..........',
+    '..........oWwo..oo......',
+    '..........oWwo.oWwo.....',
+    '..........oWwooWwo......',
+    '...........oWWWWo.......',
+    '............oooo........',
+    '........................',
     '........................',
     '........................',
   ];
-
-  // Add subtle lowercase 'm'/'M' mapping safety: ensure M renders violet highlight
-  palette.M = '#c7a4f0';
 
   for (let y = 0; y < h; y++) {
     const row = rows[y];
@@ -999,7 +1001,7 @@ function buildWeaverEnemySprite(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 12. Sniper Enemy ("回声射手") pixel standee (24x32, tall slender silhouette + crimson optic). */
+/** 12. Misplaced Anomaly ("错焦放映机") pixel standee (24x32, vintage film projector on metal tripod + glowing crimson lens). */
 function buildSniperEnemySprite(): THREE.CanvasTexture {
   const w = 24;
   const h = 32;
@@ -1007,50 +1009,51 @@ function buildSniperEnemySprite(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   const palette: Record<string, string> = {
-    o: '#10121a',
-    c: '#2c303b', // slender slate coat
-    C: '#4a5163', // coat shoulder/edge highlight
-    d: '#181b24', // dark gunmetal / inner coat
-    g: '#383f50', // rifle barrel steel
-    r: '#ff4a5a', // prominent crimson aiming optic
-    R: '#ff9ca6', // bright optic core
-    b: '#202430', // boots
+    o: '#12151c', // crisp dark outline
+    m: '#3a404a', // slate-grey metal body & tripod
+    M: '#5c6678', // metal highlight bevel
+    d: '#232730', // deep chassis shadow
+    f: '#191c24', // dark film reel interior
+    s: '#8793a8', // metallic reel hub & spokes
+    b: '#b88f54', // brass lens collar
+    r: '#ff5b4d', // glowing crimson-orange out-of-focus lens light
+    R: '#ffd9b3', // bright lens center glare
   };
 
   // Every row strictly 24 chars, >=2 transparent pixels on left/right edges
   const rows: string[] = [
     '........................',
-    '.........ooooo..........',
-    '........oCCCCCoo........',
-    '.......oCccccccCo.......',
-    '.......oCcddddcCo.......',
-    '.......oCcdrrRcCo.......',
-    '.......oCcdrrrrCo.......',
-    '.......oCcddddcCo.......',
-    '........oCccccCo........',
-    '.........ooCCoo.........',
-    '.......ooCCCCCCoo.......',
-    '......oCccddddccCo......',
-    '......oCcddddddccCo.....',
-    '.....oCccdccccdcccCo....',
-    '.....oCcdccddccdccCo....',
-    '....oooooooooooooooooo..',
-    '...ogggdggddddggdggo....',
-    '....oCccddddddddccCo....',
-    '.....oCcddccccddcCo.....',
-    '......oCcdccccdcCo......',
-    '......oCcdccccdcCo......',
-    '......oCcdccccdcCo......',
-    '......oCcdcoodcCCo......',
-    '......oCccoo.ocCCo......',
-    '......oCCo...oCCo.......',
-    '......oCCo...oCCo.......',
-    '......oCCo...oCCo.......',
-    '......occo...occo.......',
-    '......obbo...obbo.......',
-    '......obbo...obbo.......',
-    '.....obbbo...obbbo......',
-    '.....ooooo...ooooo......',
+    '........................',
+    '.....ooooo..............',
+    '....oMfffMo.............',
+    '...oMfsfsfMo..oooo......',
+    '...oMffsfMMo.oMffMo.....',
+    '...oMfsfsfMooMfsfMo.....',
+    '...oMfffffMo.oMffMo.....',
+    '....oMfffMo...oooo......',
+    '.....ooMMooooMMoo.......',
+    '....oMMMMMMMMMMMo.......',
+    '....oMmmmmmmmmmMoooboo..',
+    '....oMmddMMddmmMobbrro..',
+    '....oMmddssddmmMobbrRo..',
+    '....oMmddddddmmMobbrRo..',
+    '....oMmmmmmmmmmMobbrro..',
+    '....oMdddddddddMoooboo..',
+    '.....oooooooooooo.......',
+    '........oMmo............',
+    '........oMmo............',
+    '.......oMoMmo...........',
+    '.......oMoMmo...........',
+    '......oMo.oMmo..........',
+    '......oMo.oMoMo.........',
+    '.....oMo..oMo.oMo.......',
+    '.....oMo..oMo.oMo.......',
+    '....oMo...oMo..oMo......',
+    '....oMo...oMo..oMo......',
+    '...oMo....oMo...oMo.....',
+    '...oMo....oMo...oMo.....',
+    '...odo....odo...odo.....',
+    '...ooo....ooo...ooo.....',
   ];
 
   for (let y = 0; y < h; y++) {

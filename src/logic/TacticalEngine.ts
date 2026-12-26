@@ -107,7 +107,7 @@ export const DEFAULT_STATION_STAGE: StageConfig = {
     },
     {
       id: 'enemy-anchor-1',
-      name: '重锚体',
+      name: '倒走落地钟',
       team: 'ENEMY',
       role: 'ANCHOR_ENEMY',
       x: 4,
@@ -121,7 +121,7 @@ export const DEFAULT_STATION_STAGE: StageConfig = {
     },
     {
       id: 'enemy-sniper-1',
-      name: '回声射手',
+      name: '错焦放映机',
       team: 'ENEMY',
       role: 'SNIPER_ENEMY',
       x: 7,
@@ -134,7 +134,7 @@ export const DEFAULT_STATION_STAGE: StageConfig = {
     },
     {
       id: 'enemy-real-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'REAL_ENEMY',
       x: 5,
@@ -148,7 +148,7 @@ export const DEFAULT_STATION_STAGE: StageConfig = {
     {
       // Intentionally shares display name so player deduces truth via shadow tell
       id: 'enemy-phantom-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'PHANTOM_ENEMY',
       x: 2,
@@ -217,7 +217,7 @@ export const DEFAULT_LIBRARY_STAGE: StageConfig = {
     },
     {
       id: 'enemy-weaver-1',
-      name: '织梦者',
+      name: '晴空滴雨伞',
       team: 'ENEMY',
       role: 'WEAVER_ENEMY',
       x: 6,
@@ -230,7 +230,7 @@ export const DEFAULT_LIBRARY_STAGE: StageConfig = {
     },
     {
       id: 'enemy-anchor-1',
-      name: '重锚体',
+      name: '倒走落地钟',
       team: 'ENEMY',
       role: 'ANCHOR_ENEMY',
       x: 4,
@@ -244,7 +244,7 @@ export const DEFAULT_LIBRARY_STAGE: StageConfig = {
     },
     {
       id: 'enemy-sniper-1',
-      name: '回声射手',
+      name: '错焦放映机',
       team: 'ENEMY',
       role: 'SNIPER_ENEMY',
       x: 3,
@@ -256,9 +256,9 @@ export const DEFAULT_LIBRARY_STAGE: StageConfig = {
       hasActed: false,
     },
     {
-      // Shares display name with real shade so player deduces truth via fake shadow
+      // Shares display name with real coat so player deduces truth via fake shadow
       id: 'enemy-phantom-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'PHANTOM_ENEMY',
       x: 2,
@@ -317,7 +317,7 @@ export const TOWN_PLAZA_STAGE: StageConfig = {
     },
     {
       id: 'enemy-anchor-1',
-      name: '重锚体',
+      name: '倒走落地钟',
       team: 'ENEMY',
       role: 'ANCHOR_ENEMY',
       x: 4,
@@ -331,7 +331,7 @@ export const TOWN_PLAZA_STAGE: StageConfig = {
     },
     {
       id: 'enemy-sniper-1',
-      name: '回声射手',
+      name: '错焦放映机',
       team: 'ENEMY',
       role: 'SNIPER_ENEMY',
       x: 7,
@@ -344,7 +344,7 @@ export const TOWN_PLAZA_STAGE: StageConfig = {
     },
     {
       id: 'enemy-real-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'REAL_ENEMY',
       x: 5,
@@ -357,7 +357,7 @@ export const TOWN_PLAZA_STAGE: StageConfig = {
     },
     {
       id: 'enemy-phantom-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'PHANTOM_ENEMY',
       x: 2,
@@ -418,7 +418,7 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
     },
     {
       id: 'enemy-weaver-1',
-      name: '织梦者',
+      name: '晴空滴雨伞',
       team: 'ENEMY',
       role: 'WEAVER_ENEMY',
       x: 6,
@@ -431,7 +431,7 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
     },
     {
       id: 'enemy-anchor-1',
-      name: '重锚体',
+      name: '倒走落地钟',
       team: 'ENEMY',
       role: 'ANCHOR_ENEMY',
       x: 4,
@@ -445,7 +445,7 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
     },
     {
       id: 'enemy-sniper-1',
-      name: '回声射手',
+      name: '错焦放映机',
       team: 'ENEMY',
       role: 'SNIPER_ENEMY',
       x: 3,
@@ -458,7 +458,7 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
     },
     {
       id: 'enemy-phantom-1',
-      name: '执念体',
+      name: '徘徊空风衣',
       team: 'ENEMY',
       role: 'PHANTOM_ENEMY',
       x: 2,
@@ -552,7 +552,7 @@ function createInitialState(
       const spawnCell = emptyPassable[idx];
       state.units.push({
         id: 'enemy-phantom-depth-1',
-        name: '执念体',
+        name: '徘徊空风衣',
         team: 'ENEMY',
         role: 'PHANTOM_ENEMY',
         x: spawnCell.x,
@@ -1790,8 +1790,8 @@ export class TacticalEngine {
         splashHits: splashHits.length > 0 ? splashHits : undefined,
         message:
           apGained > 0
-            ? `识破错影幻像！幻影消散 · 回复 +1 AP${splashText}`
-            : `识破错影幻像！幻影消散（AP 已达临时上限）${splashText}`,
+            ? `识破幻像空风衣！幻像消散 · 回复 +1 AP${splashText}`
+            : `识破幻像空风衣！幻像消散（AP 已达临时上限）${splashText}`,
         triggerJuice: true,
       };
     }
@@ -2149,7 +2149,7 @@ export class TacticalEngine {
           ) {
             this.state.units.push({
               id: `enemy-phantom-w${this.state.turn}-${spawnSeq++}`,
-              name: '执念体',
+              name: '徘徊空风衣',
               team: 'ENEMY',
               role: 'PHANTOM_ENEMY',
               x: intent.targetX,
