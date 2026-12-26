@@ -8,6 +8,7 @@ export interface BiomeMenuOption {
 
 export interface OverlayLabelHandle {
   setState: (biomeId: BiomeId, mode: SceneMode, zoneName?: string | null) => void;
+  setRoguelikeTitle: (title: string | null) => void;
   dispose: () => void;
 }
 
@@ -17,6 +18,7 @@ export function mountOverlayLabel(
   initialBiomeId: BiomeId,
   initialMode: SceneMode,
   onSelectBiome: (id: BiomeId) => void,
+  onOpenRoguelike?: () => void,
 ): OverlayLabelHandle {
   const wrap = document.createElement('div');
   wrap.className = 'stage-badge-wrap';
@@ -34,6 +36,7 @@ export function mountOverlayLabel(
   let currentBiomeId = initialBiomeId;
   let currentMode = initialMode;
   let currentZoneName: string | null = null;
+  let roguelikeTitle: string | null = null;
   let menuOpen = false;
 
   const getName = (id: BiomeId) => biomes.find((b) => b.id === id)?.name ?? id;
@@ -55,9 +58,37 @@ export function mountOverlayLabel(
       });
       menu.appendChild(btn);
     }
+
+    if (onOpenRoguelike) {
+      const divider = document.createElement('div');
+      divider.className = 'biome-menu-divider';
+      menu.appendChild(divider);
+
+      const rogueBtn = document.createElement('button');
+      rogueBtn.type = 'button';
+      rogueBtn.className = 'biome-menu-item is-roguelike';
+      rogueBtn.textContent = '✦ 深层推演 (肉鸽)';
+      rogueBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menuOpen = false;
+        menu.style.display = 'none';
+        onOpenRoguelike();
+      });
+      menu.appendChild(rogueBtn);
+    }
   };
 
   const renderBadge = () => {
+    if (roguelikeTitle) {
+      menuOpen = false;
+      menu.style.display = 'none';
+      badge.classList.remove('is-interactive');
+      badge.classList.add('is-roguelike');
+      badge.disabled = true;
+      badge.textContent = roguelikeTitle;
+      return;
+    }
+    badge.classList.remove('is-roguelike');
     const biomeName = getName(currentBiomeId);
     if (currentMode === 'EXPLORE') {
       badge.classList.add('is-interactive');
@@ -77,7 +108,7 @@ export function mountOverlayLabel(
 
   const onBadgeClick = (e: MouseEvent) => {
     e.stopPropagation();
-    if (currentMode !== 'EXPLORE') return;
+    if (roguelikeTitle || currentMode !== 'EXPLORE') return;
     menuOpen = !menuOpen;
     menu.style.display = menuOpen ? 'flex' : 'none';
     renderBadge();
@@ -101,6 +132,10 @@ export function mountOverlayLabel(
       currentBiomeId = biomeId;
       currentMode = mode;
       currentZoneName = zoneName;
+      renderBadge();
+    },
+    setRoguelikeTitle(title: string | null) {
+      roguelikeTitle = title;
       renderBadge();
     },
     dispose() {

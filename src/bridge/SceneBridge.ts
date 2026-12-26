@@ -1,8 +1,18 @@
 import * as THREE from 'three';
 import { getBiome } from '../biomes';
 import type { AnomalyAnchor, BiomeId, TacticalZone } from '../biomes/BiomeTypes';
+import {
+  RoguelikeRun,
+  type RoguelikeRunSnapshot,
+} from '../logic/RoguelikeRun';
 import { TacticalEngine } from '../logic/TacticalEngine';
-import type { ActionFeedbackEvent, ActionPreview, SkillType } from '../logic/types';
+import type {
+  ActionFeedbackEvent,
+  ActionPreview,
+  DepthModifierId,
+  MemoryShardId,
+  SkillType,
+} from '../logic/types';
 import type { StationSceneContext } from '../render/SceneSetup';
 import type { GridCell, PreviewVisual } from '../render/TacticalGrid';
 import type {
@@ -13,6 +23,7 @@ import type {
 import type { ApGainVisualEvent, HUDUnitItem, TacticalHUDState } from '../ui/TacticalHUD';
 
 export type SceneMode = 'EXPLORE' | 'TACTICAL';
+export type AppMode = 'RPG' | 'ROGUELIKE';
 
 type ExplorePrompt =
   | { kind: 'portal'; label: string }
@@ -20,8 +31,10 @@ type ExplorePrompt =
 
 export interface SceneBridgeHandle {
   getMode: () => SceneMode;
+  getAppMode: () => AppMode;
   getBiomeId: () => BiomeId;
   getActiveZoneName: () => string | null;
+  getRoguelikeSnapshot: () => RoguelikeRunSnapshot;
   setMode: (nextMode: SceneMode) => void;
   toggleMode: () => void;
   enterTacticalZone: (zoneId?: string) => void;
@@ -29,6 +42,12 @@ export interface SceneBridgeHandle {
   rotateCamera: (stepDelta: -1 | 1) => void;
   activatePortal: () => void;
   activateExplorePrompt: () => void;
+  openRoguelikePrep: () => void;
+  toggleRoguelikeDepth: (id: DepthModifierId) => void;
+  startRoguelikeRun: () => void;
+  chooseRoguelikeShard: (id: MemoryShardId) => void;
+  restartRoguelikeRun: () => void;
+  exitRoguelikeToRpg: () => void;
   selectUnit: (unitId: string) => void;
   selectSkill: (skill: SkillType) => void;
   undo: () => void;
@@ -41,6 +60,7 @@ export interface SceneBridgeHandle {
   onHudChange: (listener: (state: TacticalHUDState) => void) => () => void;
   onToast: (listener: (message: string) => void) => () => void;
   onApGain: (listener: (info: ApGainVisualEvent) => void) => () => void;
+  onRoguelikeChange: (listener: (snapshot: RoguelikeRunSnapshot) => void) => () => void;
   dispose: () => void;
 }
 
@@ -146,7 +166,14 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   let activeZone: TacticalZone = getZonesForCurrentBiome()[0];
   let loadedZoneId: string | null = activeZone.id;
-  const engine = new TacticalEngine(activeZone.stage);
+  const rpgEngine = new TacticalEngine(activeZone.stage);
+  const rogueEngine = new TacticalEngine(activeZone.stage);
+  const rogueRun = new RoguelikeRun();
+
+  let appMode: AppMode = 'RPG';
+  const getEngine = () => (appMode === 'ROGUELIKE' ? rogueEngine : rpgEngine);
+  let savedRpgState: { biomeId: BiomeId; heroX: number; heroZ: number } | null = null;
+  let rewardTimer: number | null = null;
 
   let mode: SceneMode = 'EXPLORE';
   let isSwitchingBiome = false;
@@ -168,7 +195,20 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const hudListeners = new Set<(state: TacticalHUDState) => void>();
   const toastListeners = new Set<(message: string) => void>();
   const apGainListeners = new Set<(info: ApGainVisualEvent) => void>();
+  const roguelikeListeners = new Set<(snapshot: RoguelikeRunSnapshot) => void>();
   const projVec = new THREE.Vector3();
+
+  const emitRoguelike = () => {
+    const snap = rogueRun.getSnapshot();
+    for (const cb of roguelikeListeners) cb(snap);
+  };
+
+  const clearRewardTimer = () => {
+    if (rewardTimer !== null) {
+      window.clearTimeout(rewardTimer);
+      rewardTimer = null;
+    }
+  };
 
   const emitToast = (message: string) => {
     for (const cb of toastListeners) cb(message);
@@ -375,6 +415,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   } | null = null;
 
   const canUnitUseSkill = (unitId: string, skill: SkillType): boolean => {
+    const engine = getEngine();
     const state = engine.getState();
     if (state.status !== 'PLAYING') return false;
     const unit = state.units.find((u) => u.id === unitId && u.team === 'ALLY');
@@ -385,6 +426,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const ensureValidSelection = () => {
+    const engine = getEngine();
     const state = engine.getState();
     const allies = state.units.filter((u) => u.team === 'ALLY');
     if (allies.length === 0) {
@@ -409,7 +451,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const buildPreviewVisual = (preview: ActionPreview | null): PreviewVisual | null => {
     if (!preview || !selectedUnitId) return null;
-    const state = engine.getState();
+    const state = getEngine().getState();
     const actor = state.units.find((u) => u.id === selectedUnitId);
 
     const friendlyFireHighlight = preview.friendlyFire
@@ -441,15 +483,20 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       };
     }
     if (preview.skill === 'PUSH' && preview.pushResult) {
+      const pr = preview.pushResult;
+      const toCol =
+        pr.collided || pr.blockedNoDamage ? pr.knockbackX + pr.dx : pr.knockbackX;
+      const toRow =
+        pr.collided || pr.blockedNoDamage ? pr.knockbackY + pr.dy : pr.knockbackY;
       return {
         kind: 'PUSH',
         targetCell: { col: preview.targetX, row: preview.targetY },
         pushArrow: {
           fromCell: { col: preview.targetX, row: preview.targetY },
-          toCell: { col: preview.pushResult.knockbackX, row: preview.pushResult.knockbackY },
-          collided: preview.pushResult.collided,
-          blockedNoDamage: preview.pushResult.blockedNoDamage,
-          immuneAnchored: preview.pushResult.immuneToKnockback,
+          toCell: { col: toCol, row: toRow },
+          collided: pr.collided,
+          blockedNoDamage: pr.blockedNoDamage,
+          immuneAnchored: pr.immuneToKnockback,
         },
         friendlyFireHighlight,
       };
@@ -465,8 +512,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const syncTacticalVisuals = (snapObserver = false) => {
+    const engine = getEngine();
     const { tacticalGrid, tacticalUnits, currentBiome } = ctx;
     const state = engine.getState();
+    const hidePhantomTell = engine.arePhantomTellsHidden();
     ensureValidSelection();
 
     const observer = state.units.find((u) => u.role === 'OBSERVER');
@@ -489,6 +538,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       hp: u.hp,
       maxHp: u.maxHp,
       isPhantom: u.isPhantom,
+      hidePhantomTell: u.isPhantom && hidePhantomTell,
       anchored: Boolean(u.anchored),
       unfocused: Boolean(u.unfocused),
       dimmed: u.team === 'ALLY' && u.hasMoved && u.hasActed,
@@ -591,6 +641,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       undoCount: engine.getUndoCount(),
       previewText: previewObj ? `${previewObj.label} · 再次轻点确认` : null,
       showGuide,
+      hideGuide: appMode === 'ROGUELIKE',
+      suppressVictoryModal: appMode === 'ROGUELIKE',
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
@@ -613,9 +665,20 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       ctx.triggerJuice(0.08, 0.1);
     } else if (evt.kind === 'INSIGHT_PHANTOM' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PHANTOM_DISSOLVE');
+      if (evt.splashHits) {
+        for (const hit of evt.splashHits) {
+          tacticalUnits.spawnBurst(hit.x, hit.y, 'PUSH_SPARK');
+        }
+      }
       ctx.triggerJuice(0.08, 0.12);
     } else if (evt.kind === 'INSIGHT_REAL' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, evt.brokeAnchor ? 'ANCHOR_BREAK' : 'UNFOCUS_MARK');
+      ctx.triggerJuice(0.06, 0.09);
+    } else if (evt.kind === 'INSIGHT_SWAP' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
+      if (evt.secondaryX !== undefined && evt.secondaryY !== undefined) {
+        tacticalUnits.spawnBurst(evt.secondaryX, evt.secondaryY, 'UNFOCUS_MARK');
+      }
       ctx.triggerJuice(0.06, 0.09);
     } else if (evt.kind === 'PUSH_COLLISION' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
@@ -633,21 +696,57 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       ctx.triggerJuice(0.07, 0.12);
     }
 
+    if (evt.spawnedRifts) {
+      for (const rc of evt.spawnedRifts) {
+        tacticalUnits.spawnBurst(rc.x, rc.y, 'RIFT_SHATTER');
+      }
+    }
+
     if (evt.message) {
       emitToast(evt.message);
     }
 
     pendingTarget = null;
     syncTacticalVisuals(
-      snapObserver || evt.kind === 'MOVE' || evt.kind === 'UNDO' || evt.kind === 'RESET',
+      snapObserver ||
+        evt.kind === 'MOVE' ||
+        evt.kind === 'UNDO' ||
+        evt.kind === 'RESET' ||
+        evt.kind === 'INSIGHT_SWAP',
     );
     if (evt.apGained && evt.apGained > 0) {
       emitApGain(evt.apGained, evt.x, evt.y);
+    }
+
+    if (appMode === 'ROGUELIKE') {
+      const st = rogueEngine.getState();
+      if (st.status === 'VICTORY' && rogueRun.getSnapshot().phase === 'BATTLE') {
+        clearRewardTimer();
+        rewardTimer = window.setTimeout(() => {
+          rewardTimer = null;
+          const latest = rogueEngine.getState();
+          if (
+            appMode === 'ROGUELIKE' &&
+            rogueRun.getSnapshot().phase === 'BATTLE' &&
+            latest.status === 'VICTORY'
+          ) {
+            rogueRun.recordNodeVictory(
+              latest.units,
+              latest.turn,
+              rogueEngine.getBattleUndoCount(),
+            );
+            emitRoguelike();
+          }
+        }, 450);
+      } else {
+        clearRewardTimer();
+      }
     }
   };
 
   const executeOnCell = (col: number, row: number) => {
     if (!selectedUnitId) return;
+    const engine = getEngine();
     let evt: ActionFeedbackEvent;
     if (selectedSkill === 'MOVE') {
       evt = engine.executeMove(selectedUnitId, col, row);
@@ -696,13 +795,13 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         cellSize: targetZone.cellSize,
         elevation: targetZone.elevation,
       });
-      engine.loadStage(targetZone.stage);
+      rpgEngine.loadStage(targetZone.stage);
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       showGuide = true;
       loadedZoneId = targetZone.id;
-    } else if (engine.getState().status !== 'PLAYING') {
-      engine.loadStage(targetZone.stage);
+    } else if (rpgEngine.getState().status !== 'PLAYING') {
+      rpgEngine.loadStage(targetZone.stage);
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       showGuide = true;
@@ -747,6 +846,10 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const applyMode = (nextMode: SceneMode) => {
+    if (appMode === 'ROGUELIKE') {
+      if (nextMode === 'EXPLORE') exitRoguelikeToRpg();
+      return;
+    }
     if (nextMode === mode || isSwitchingBiome) return;
 
     if (nextMode === 'TACTICAL') {
@@ -810,7 +913,14 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   // --- Multi-Biome Soft Transition (0.35s fade out -> dispose & swap -> 0.35s fade in) ---
   const switchBiome = (targetId: BiomeId) => {
-    if (isSwitchingBiome || targetId === ctx.currentBiome.id || mode !== 'EXPLORE') return;
+    if (
+      appMode === 'ROGUELIKE' ||
+      isSwitchingBiome ||
+      targetId === ctx.currentBiome.id ||
+      mode !== 'EXPLORE'
+    ) {
+      return;
+    }
     isSwitchingBiome = true;
     pressedKeys.clear();
     character.stopMovement();
@@ -819,6 +929,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     for (const cb of fadeListeners) cb(true);
 
+    if (switchTimer !== null) window.clearTimeout(switchTimer);
     switchTimer = window.setTimeout(() => {
       switchTimer = null;
       const targetBiome = getBiome(targetId);
@@ -826,7 +937,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
       activeZone = getZonesForCurrentBiome()[0];
       loadedZoneId = activeZone.id;
-      engine.loadStage(activeZone.stage);
+      rpgEngine.loadStage(activeZone.stage);
 
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
@@ -860,6 +971,205 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       });
     }, BIOME_FADE_MS);
   };
+
+  // --- Phase 9 Standalone Roguelike Mode 「深层推演」 ---
+  const loadRoguelikeNodeScene = () => {
+    const node = rogueRun.getCurrentNode();
+    if (!node || isSwitchingBiome) return;
+
+    clearRewardTimer();
+    isSwitchingBiome = true;
+    pressedKeys.clear();
+    character.stopMovement();
+    forcedPrompt = null;
+    setExplorePrompt(null);
+
+    for (const cb of fadeListeners) cb(true);
+
+    if (switchTimer !== null) window.clearTimeout(switchTimer);
+    switchTimer = window.setTimeout(() => {
+      switchTimer = null;
+      if (ctx.currentBiome.id !== node.biomeId) {
+        ctx.loadBiome(getBiome(node.biomeId));
+      }
+
+      const zones = getZonesForCurrentBiome();
+      const targetZone = (node.zoneId ? zones.find((z) => z.id === node.zoneId) : undefined) ?? zones[0];
+      activeZone = targetZone;
+      loadedZoneId = targetZone.id;
+      ctx.setActiveGridSpec({
+        originX: targetZone.originX,
+        originZ: targetZone.originZ,
+        cols: targetZone.cols,
+        rows: targetZone.rows,
+        cellSize: targetZone.cellSize,
+        elevation: targetZone.elevation,
+      });
+
+      const stageCfg = rogueRun.buildCurrentStageConfig();
+      const battleRules = rogueRun.getCurrentBattleRules();
+      rogueEngine.loadStage(stageCfg, battleRules);
+
+      appMode = 'ROGUELIKE';
+      mode = 'TACTICAL';
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      pendingTarget = null;
+      hoveredCell = null;
+
+      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
+      currentYaw = yawStepIndex * YAW_STEP_RAD;
+      yawAnim = null;
+      savedTacticalDist = TACTICAL_BASE_DIST;
+      transition = null;
+
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      const aspect = Math.max(w / Math.max(h, 1), 0.1);
+      const pose = computePresetPose('TACTICAL', w, h, targetZone);
+      applyPoseImmediate(pose, aspect);
+      controls.enabled = true;
+      ctx.setCutoutEnabled(false);
+
+      ctx.tacticalGrid.setTacticalActive(true);
+      ctx.tacticalUnits.setVisible(true);
+      syncTacticalVisuals(true);
+      ctx.requestShadowUpdate();
+
+      emitRoguelike();
+      for (const listener of modeListeners) listener(mode);
+      for (const cb of biomeListeners) cb(ctx.currentBiome.id);
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          for (const cb of fadeListeners) cb(false);
+          isSwitchingBiome = false;
+        });
+      });
+    }, BIOME_FADE_MS);
+  };
+
+  const openRoguelikePrep = () => {
+    if (isSwitchingBiome) return;
+    clearRewardTimer();
+    if (appMode === 'RPG') {
+      const heroPos = character.getPosition();
+      savedRpgState = {
+        biomeId: ctx.currentBiome.id,
+        heroX: heroPos.x,
+        heroZ: heroPos.z,
+      };
+    }
+    pressedKeys.clear();
+    character.stopMovement();
+    forcedPrompt = null;
+    setExplorePrompt(null);
+    rogueRun.openPrep();
+    emitRoguelike();
+  };
+
+  const toggleRoguelikeDepth = (id: DepthModifierId) => {
+    rogueRun.toggleDepth(id);
+    emitRoguelike();
+  };
+
+  const startRoguelikeRun = () => {
+    if (isSwitchingBiome) return;
+    rogueRun.startRun();
+    loadRoguelikeNodeScene();
+  };
+
+  const chooseRoguelikeShard = (id: MemoryShardId) => {
+    if (isSwitchingBiome) return;
+    if (rogueRun.chooseShard(id)) {
+      loadRoguelikeNodeScene();
+    }
+  };
+
+  const restartRoguelikeRun = () => {
+    if (isSwitchingBiome) return;
+    rogueRun.restartRun();
+    loadRoguelikeNodeScene();
+  };
+
+  function exitRoguelikeToRpg() {
+    clearRewardTimer();
+    const phase = rogueRun.getSnapshot().phase;
+    if (phase === 'PREP' && appMode === 'RPG') {
+      rogueRun.exitToRpg();
+      emitRoguelike();
+      return;
+    }
+    if (isSwitchingBiome) return;
+
+    isSwitchingBiome = true;
+    pressedKeys.clear();
+    character.stopMovement();
+    forcedPrompt = null;
+    setExplorePrompt(null);
+    for (const cb of fadeListeners) cb(true);
+
+    if (switchTimer !== null) window.clearTimeout(switchTimer);
+    switchTimer = window.setTimeout(() => {
+      switchTimer = null;
+      const restore = savedRpgState;
+      savedRpgState = null;
+      rogueRun.exitToRpg();
+      appMode = 'RPG';
+      mode = 'EXPLORE';
+
+      if (restore && ctx.currentBiome.id !== restore.biomeId) {
+        ctx.loadBiome(getBiome(restore.biomeId));
+      }
+
+      const zones = getZonesForCurrentBiome();
+      activeZone = zones[0];
+      loadedZoneId = null; // ensure RPG stage spec re-syncs cleanly when re-entering tactical
+
+      if (restore) {
+        character.snapTo(restore.heroX, restore.heroZ, 0);
+      }
+
+      selectedUnitId = 'ally-observer';
+      selectedSkill = 'INSIGHT';
+      pendingTarget = null;
+      hoveredCell = null;
+
+      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
+      currentYaw = yawStepIndex * YAW_STEP_RAD;
+      yawAnim = null;
+      savedExploreDist = isLargeBiome() ? TOWN_EXPLORE_BASE_DIST : SMALL_EXPLORE_BASE_DIST;
+      savedTacticalDist = TACTICAL_BASE_DIST;
+      transition = null;
+
+      ctx.tacticalGrid.setTacticalActive(false);
+      ctx.tacticalGrid.clearValidTargets();
+      ctx.tacticalGrid.setActionPreview(null);
+      ctx.tacticalGrid.setHighlightedCell(null);
+      ctx.tacticalUnits.setVisible(false);
+      character.setDimmed(false);
+      ctx.setCutoutEnabled(true);
+
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      const aspect = Math.max(w / Math.max(h, 1), 0.1);
+      const pose = computePresetPose('EXPLORE', w, h);
+      applyPoseImmediate(pose, aspect);
+      controls.enabled = true;
+      ctx.requestShadowUpdate();
+
+      emitRoguelike();
+      for (const listener of modeListeners) listener(mode);
+      for (const cb of biomeListeners) cb(ctx.currentBiome.id);
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          for (const cb of fadeListeners) cb(false);
+          isSwitchingBiome = false;
+        });
+      });
+    }, BIOME_FADE_MS);
+  }
 
   // --- Raycasting for Multi-Surface Terrain, Tactical Plane, Portal Door & Anomalies ---
   const raycaster = new THREE.Raycaster();
@@ -941,9 +1251,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const onPointerMove = (e: PointerEvent) => {
-    if (mode !== 'TACTICAL' || isSwitchingBiome || e.pointerType !== 'mouse' || e.buttons !== 0) {
+    if (
+      mode !== 'TACTICAL' ||
+      isSwitchingBiome ||
+      (appMode === 'ROGUELIKE' && rogueRun.getSnapshot().phase !== 'BATTLE') ||
+      e.pointerType !== 'mouse' ||
+      e.buttons !== 0
+    ) {
       return;
     }
+    const engine = getEngine();
     const state = engine.getState();
     if (state.status !== 'PLAYING') return;
 
@@ -985,7 +1302,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const onPointerUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
-    if (primaryPointerId === e.pointerId && !wasMultiTouch && !isSwitchingBiome) {
+    const modalBlocking = rogueRun.getSnapshot().phase !== 'INACTIVE' && rogueRun.getSnapshot().phase !== 'BATTLE';
+    if (primaryPointerId === e.pointerId && !wasMultiTouch && !isSwitchingBiome && !modalBlocking) {
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist < TAP_THRESHOLD_PX) {
         if (mode === 'EXPLORE') {
@@ -1019,6 +1337,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
             }
           }
         } else {
+          const engine = getEngine();
           const point = pickTacticalPlane(e.clientX, e.clientY);
           if (point) {
             const state = engine.getState();
@@ -1318,11 +1637,17 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   return {
     getMode: () => mode,
+    getAppMode: () => appMode,
     getBiomeId: () => ctx.currentBiome.id,
     getActiveZoneName: () =>
       (ctx.currentBiome.tacticalZones?.length ?? 0) > 1 ? activeZone.name : null,
+    getRoguelikeSnapshot: () => rogueRun.getSnapshot(),
     setMode: applyMode,
     toggleMode() {
+      if (appMode === 'ROGUELIKE') {
+        exitRoguelikeToRpg();
+        return;
+      }
       applyMode(mode === 'EXPLORE' ? 'TACTICAL' : 'EXPLORE');
     },
     enterTacticalZone,
@@ -1332,13 +1657,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       switchBiome(ctx.diorama.portal.targetBiomeId);
     },
     activateExplorePrompt() {
-      if (!activePrompt || mode !== 'EXPLORE') return;
+      if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG') return;
       if (activePrompt.kind === 'portal') {
         switchBiome(ctx.diorama.portal.targetBiomeId);
       } else {
         enterTacticalZone(activePrompt.zoneId);
       }
     },
+    openRoguelikePrep,
+    toggleRoguelikeDepth,
+    startRoguelikeRun,
+    chooseRoguelikeShard,
+    restartRoguelikeRun,
+    exitRoguelikeToRpg,
     selectUnit(unitId: string) {
       selectedUnitId = unitId;
       pendingTarget = null;
@@ -1350,17 +1681,17 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       syncTacticalVisuals(false);
     },
     undo() {
-      const evt = engine.undo();
+      const evt = getEngine().undo();
       handleFeedback(evt, true);
     },
     reset() {
-      const evt = engine.reset();
+      const evt = getEngine().reset();
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       handleFeedback(evt, true);
     },
     endTurn() {
-      const evt = engine.endTurn();
+      const evt = getEngine().endTurn();
       handleFeedback(evt, true);
     },
     onModeChange(listener) {
@@ -1391,7 +1722,12 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       apGainListeners.add(listener);
       return () => apGainListeners.delete(listener);
     },
+    onRoguelikeChange(listener) {
+      roguelikeListeners.add(listener);
+      return () => roguelikeListeners.delete(listener);
+    },
     dispose() {
+      clearRewardTimer();
       if (switchTimer !== null) {
         window.clearTimeout(switchTimer);
         switchTimer = null;
@@ -1412,6 +1748,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       hudListeners.clear();
       toastListeners.clear();
       apGainListeners.clear();
+      roguelikeListeners.clear();
       controls.enabled = true;
     },
   };

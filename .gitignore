@@ -17,6 +17,7 @@ diorama_stage*.html
 /.cache/
 /.config/
 /.gemini/
+/.gitconfig
 /.gradle/
 /.local/
 /.npm/

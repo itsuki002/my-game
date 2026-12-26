@@ -30,6 +30,8 @@ export interface TacticalHUDState {
   undoCount: number;
   previewText: string | null;
   showGuide: boolean;
+  hideGuide?: boolean;
+  suppressVictoryModal?: boolean;
   returnLabel?: string;
 }
 
@@ -224,7 +226,10 @@ export function mountTacticalHUD(
       updatePill();
 
       // Micro-guide
-      guideEl.classList.toggle('is-hidden', !state.showGuide || state.status !== 'PLAYING');
+      guideEl.classList.toggle(
+        'is-hidden',
+        !state.showGuide || Boolean(state.hideGuide) || state.status !== 'PLAYING',
+      );
 
       // Turn & AP (including temporary overflow bonus dots)
       turnLabel.textContent = `第 ${state.turn} 回合`;
@@ -280,7 +285,7 @@ export function mountTacticalHUD(
       endTurnBtn.disabled = state.status !== 'PLAYING';
 
       // Victory / Defeat modal
-      if (state.status === 'VICTORY') {
+      if (state.status === 'VICTORY' && !state.suppressVictoryModal) {
         modalBackdrop.style.display = 'flex';
         modalTitle.textContent = '幻觉已收束';
         modalSub.textContent = `第 ${state.turn} 回合 · 所有真实敌方单位已清除`;

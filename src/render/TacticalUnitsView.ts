@@ -12,6 +12,7 @@ export interface UnitVisualDesc {
   hp: number;
   maxHp: number;
   isPhantom: boolean;
+  hidePhantomTell?: boolean;
   anchored: boolean;
   unfocused: boolean;
   dimmed: boolean;
@@ -67,6 +68,7 @@ interface StandeeNode {
   id: string;
   role: UnitRole;
   isPhantom: boolean;
+  hidePhantomTell: boolean;
   root: THREE.Group;
   mesh: THREE.Mesh;
   mat: THREE.MeshStandardMaterial;
@@ -490,9 +492,10 @@ export function createTacticalUnitsView(
       metalness: 0.04,
     });
 
+    const hideTell = Boolean(desc.isPhantom && desc.hidePhantomTell);
     const mesh = new THREE.Mesh(standeeGeo, mat);
     mesh.position.y = CHAR_HEIGHT * 0.5;
-    mesh.castShadow = !desc.isPhantom;
+    mesh.castShadow = !desc.isPhantom || hideTell;
     mesh.receiveShadow = true;
 
     const root = new THREE.Group();
@@ -501,7 +504,11 @@ export function createTacticalUnitsView(
     root.add(mesh);
 
     let fakeShadow: THREE.Mesh | null = null;
-    let contactDisc: THREE.Mesh | null = null;
+    const contactDisc = new THREE.Mesh(contactGeo, contactMat);
+    contactDisc.position.y = 0.004;
+    contactDisc.visible = !desc.isPhantom || hideTell;
+    root.add(contactDisc);
+
     let ghostMesh: THREE.Mesh | null = null;
     let ghostMat: THREE.MeshBasicMaterial | null = null;
 
@@ -510,6 +517,7 @@ export function createTacticalUnitsView(
       fakeShadow.position.y = 0.008;
       fakeShadow.castShadow = false;
       fakeShadow.receiveShadow = false;
+      fakeShadow.visible = !hideTell;
       orientFakeShadowTowardLamp(fakeShadow, startPos);
 
       ghostMat = new THREE.MeshBasicMaterial({
@@ -523,10 +531,6 @@ export function createTacticalUnitsView(
       ghostMesh = new THREE.Mesh(standeeGeo, ghostMat);
       ghostMesh.position.set(0.06, CHAR_HEIGHT * 0.5, -0.04);
       root.add(ghostMesh);
-    } else {
-      contactDisc = new THREE.Mesh(contactGeo, contactMat);
-      contactDisc.position.y = 0.004;
-      root.add(contactDisc);
     }
 
     const selectRing = new THREE.Mesh(selectRingGeo, selectRingMat);
@@ -564,6 +568,7 @@ export function createTacticalUnitsView(
       id: desc.id,
       role: desc.role,
       isPhantom: desc.isPhantom,
+      hidePhantomTell: hideTell,
       root,
       mesh,
       mat,
@@ -848,6 +853,20 @@ export function createTacticalUnitsView(
         node.anchorRing.visible = desc.anchored;
         node.unfocusedMark.visible = desc.unfocused;
         node.mat.emissiveIntensity = desc.dimmed ? 0.1 : 0.24;
+        if (node.isPhantom) {
+          const hideTell = Boolean(desc.hidePhantomTell);
+          if (node.hidePhantomTell !== hideTell) {
+            node.hidePhantomTell = hideTell;
+            dirtyShadowFrames = 2;
+          }
+          if (node.fakeShadow) node.fakeShadow.visible = !hideTell;
+          if (node.contactDisc) node.contactDisc.visible = hideTell;
+          node.mesh.castShadow = hideTell;
+          if (hideTell) {
+            node.mesh.position.x = 0;
+            if (node.ghostMat) node.ghostMat.opacity = 0;
+          }
+        }
         updateHpGroup(node.hpGroup, node.hpPips, desc.hp, desc.maxHp, desc.team === 'ALLY');
       }
 
@@ -979,13 +998,18 @@ export function createTacticalUnitsView(
             node.fakeShadow.position.set(node.root.position.x, 0.008, node.root.position.z);
             orientFakeShadowTowardLamp(node.fakeShadow, node.root.position);
           }
-          node.glitchTimer += dt;
-          const phase = node.glitchTimer % 2.4;
-          const isGlitching = phase > 2.24 && phase < 2.34;
-          node.mesh.position.x = isGlitching ? Math.sin(elapsed * 90) * 0.032 : 0;
-          if (node.ghostMat && node.ghostMesh) {
-            node.ghostMat.opacity = isGlitching ? 0.34 : 0.0;
-            node.ghostMesh.position.x = isGlitching ? -Math.sin(elapsed * 70) * 0.07 : 0.05;
+          if (node.hidePhantomTell) {
+            node.mesh.position.x = 0;
+            if (node.ghostMat) node.ghostMat.opacity = 0;
+          } else {
+            node.glitchTimer += dt;
+            const phase = node.glitchTimer % 2.4;
+            const isGlitching = phase > 2.24 && phase < 2.34;
+            node.mesh.position.x = isGlitching ? Math.sin(elapsed * 90) * 0.032 : 0;
+            if (node.ghostMat && node.ghostMesh) {
+              node.ghostMat.opacity = isGlitching ? 0.34 : 0.0;
+              node.ghostMesh.position.x = isGlitching ? -Math.sin(elapsed * 70) * 0.07 : 0.05;
+            }
           }
         }
       }

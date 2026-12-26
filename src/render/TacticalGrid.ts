@@ -398,26 +398,36 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
           const toW = cellToWorld(preview.pushArrow.toCell.col, preview.pushArrow.toCell.row);
           const dirX = toW.x - fromW.x;
           const dirZ = toW.z - fromW.z;
-          const angle = Math.atan2(dirX, dirZ);
+          const rawLen = Math.hypot(dirX, dirZ);
+          const arrowLen = Math.max(rawLen, 1.0);
+          const extra = Math.max(0, arrowLen - 1.0);
+          const angle = rawLen > 0.001 ? Math.atan2(dirX, dirZ) : 0;
 
           arrowGroup.position.set(fromW.x, 0, fromW.z);
           arrowGroup.rotation.y = angle;
           arrowGroup.visible = true;
 
           if (preview.pushArrow.collided) {
+            const shaftLen = 0.44 + extra;
             arrowMat.color.set('#e07065');
-            arrowShaft.scale.z = 0.72;
-            arrowHead.position.z = 0.44;
-            impactRing.position.set(fromW.x + dirX * 0.45, 0.042, fromW.z + dirZ * 0.45);
+            arrowShaft.scale.z = shaftLen / 0.62;
+            arrowShaft.position.z = shaftLen * 0.5;
+            arrowHead.position.z = shaftLen;
+            const ringFrac = rawLen > 0.001 ? (rawLen - 0.55) / rawLen : 0.45;
+            impactRing.position.set(fromW.x + dirX * ringFrac, 0.042, fromW.z + dirZ * ringFrac);
             impactRing.visible = true;
           } else if (preview.pushArrow.blockedNoDamage) {
+            const shaftLen = 0.41 + extra;
             arrowMat.color.set('#c7a474');
-            arrowShaft.scale.z = 0.66;
-            arrowHead.position.z = 0.42;
+            arrowShaft.scale.z = shaftLen / 0.62;
+            arrowShaft.position.z = shaftLen * 0.5;
+            arrowHead.position.z = shaftLen + 0.01;
           } else {
+            const shaftLen = 0.62 + extra;
             arrowMat.color.set('#ffbd5c');
-            arrowShaft.scale.z = 1.0;
-            arrowHead.position.z = 0.6;
+            arrowShaft.scale.z = shaftLen / 0.62;
+            arrowShaft.position.z = shaftLen * 0.5;
+            arrowHead.position.z = shaftLen - 0.02;
           }
         }
       } else if (preview.kind === 'INSIGHT') {

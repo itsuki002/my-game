@@ -619,3 +619,338 @@ canvas {
     text-align: center;
   }
 }
+
+/* --- Phase 9 Roguelike Mode 「深层推演」 --- */
+.biome-menu-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(255, 210, 138, 0.16);
+}
+
+.biome-menu-item.is-roguelike {
+  color: #ffe6a8;
+}
+
+.biome-menu-item.is-roguelike:hover {
+  background: rgba(255, 189, 92, 0.18);
+}
+
+.stage-badge.is-roguelike {
+  border-color: rgba(255, 198, 112, 0.44);
+  color: #ffefc8;
+  font-size: 12px;
+  padding: 7px 10px;
+  max-width: min(220px, calc(100vw - 206px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rogue-entry-btn {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top, 14px));
+  right: max(14px, env(safe-area-inset-right, 14px));
+  z-index: 13;
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 14px;
+  background: rgba(24, 24, 40, 0.84);
+  border: 1px solid rgba(255, 198, 112, 0.42);
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 228, 180, 0.14);
+  color: #ffe8b3;
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.rogue-entry-btn:hover {
+  background: rgba(40, 38, 60, 0.92);
+  border-color: rgba(255, 212, 134, 0.68);
+}
+
+.rogue-entry-btn:active {
+  transform: scale(0.97);
+}
+
+.rogue-active-bar {
+  position: fixed;
+  top: calc(max(14px, env(safe-area-inset-top, 14px)) + 44px);
+  left: max(14px, env(safe-area-inset-left, 14px));
+  z-index: 13;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+}
+
+.rogue-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.rogue-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 206, 120, 0.36);
+  background: rgba(18, 21, 35, 0.84);
+  color: #ffebd0;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rogue-chip.is-depth {
+  border-color: rgba(217, 107, 107, 0.5);
+  color: #f6c7c2;
+}
+
+.rogue-chip.is-open,
+.rogue-chip:hover {
+  border-color: rgba(255, 210, 138, 0.72);
+  background: rgba(38, 40, 58, 0.92);
+}
+
+.rogue-chip-muted {
+  font-size: 11px;
+  color: rgba(220, 212, 196, 0.6);
+  letter-spacing: 0.06em;
+}
+
+.rogue-tooltip {
+  max-width: min(92vw, 420px);
+  padding: 7px 12px;
+  background: rgba(16, 19, 31, 0.94);
+  border: 1px solid rgba(255, 206, 120, 0.42);
+  border-radius: 7px;
+  color: rgba(244, 236, 222, 0.94);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  pointer-events: auto;
+}
+
+.rogue-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  box-sizing: border-box;
+  background: rgba(10, 12, 22, 0.78);
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+}
+
+.rogue-panel {
+  width: min(640px, calc(100vw - 24px));
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  box-sizing: border-box;
+  background: rgba(18, 21, 35, 0.96);
+  border: 1px solid rgba(255, 210, 138, 0.36);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 228, 180, 0.12), 0 18px 42px rgba(4, 6, 14, 0.6);
+  color: rgba(244, 236, 222, 0.95);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rogue-title {
+  font-size: 18px;
+  letter-spacing: 0.14em;
+  color: #ffe9be;
+  text-align: center;
+}
+
+.rogue-title.is-ending {
+  font-size: 22px;
+  color: #ffefc8;
+}
+
+.rogue-ending-kicker {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 204, 124, 0.85);
+  text-align: center;
+}
+
+.rogue-subtitle,
+.rogue-ending-body {
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: 0.05em;
+  color: rgba(224, 214, 196, 0.84);
+  text-align: center;
+}
+
+.rogue-ending-body {
+  font-size: 13px;
+  color: rgba(240, 232, 216, 0.92);
+  padding: 6px 10px;
+}
+
+.rogue-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.rogue-meta-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 138, 0.24);
+  background: rgba(26, 30, 46, 0.88);
+  color: rgba(236, 226, 206, 0.88);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.rogue-meta-badge.is-highlight {
+  border-color: rgba(255, 198, 112, 0.56);
+  background: rgba(255, 189, 92, 0.18);
+  color: #ffefd0;
+}
+
+.rogue-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rogue-grid.is-reward {
+  grid-template-columns: 1fr;
+}
+
+.rogue-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 210, 138, 0.2);
+  background: rgba(26, 30, 48, 0.82);
+  color: rgba(240, 232, 216, 0.92);
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.rogue-card:hover {
+  border-color: rgba(255, 206, 120, 0.54);
+  background: rgba(38, 42, 64, 0.92);
+}
+
+.rogue-card.is-selected {
+  border-color: rgba(255, 192, 102, 0.78);
+  background: rgba(255, 180, 76, 0.16);
+}
+
+.rogue-card.is-shard {
+  border-color: rgba(255, 202, 116, 0.42);
+  background: rgba(32, 34, 52, 0.9);
+}
+
+.rogue-card-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rogue-card-name {
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: #fff0d0;
+}
+
+.rogue-card-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 198, 112, 0.14);
+  border: 1px solid rgba(255, 198, 112, 0.28);
+  color: #ffe3a8;
+  white-space: nowrap;
+}
+
+.rogue-card-desc {
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(218, 210, 196, 0.84);
+}
+
+.rogue-recap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(24, 28, 44, 0.78);
+  border: 1px solid rgba(255, 210, 138, 0.18);
+}
+
+.rogue-recap-line {
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(232, 224, 208, 0.88);
+  text-align: center;
+}
+
+.rogue-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.rogue-actions .tactical-btn {
+  padding: 8px 18px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .rogue-entry-btn {
+    top: max(14px, env(safe-area-inset-top, 14px));
+    right: max(14px, env(safe-area-inset-right, 14px));
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+
+  .rogue-active-bar {
+    top: calc(max(14px, env(safe-area-inset-top, 14px)) + 44px);
+    left: max(12px, env(safe-area-inset-left, 12px));
+    right: max(12px, env(safe-area-inset-right, 12px));
+  }
+
+  .rogue-panel {
+    width: calc(100vw - 20px);
+    padding: 16px 14px;
+    max-height: 86vh;
+  }
+
+  .rogue-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+

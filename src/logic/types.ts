@@ -63,6 +63,27 @@ export interface FriendlyFirePreview {
   rayFromY?: number;
 }
 
+export type MemoryShardId =
+  | 'INERTIA_RESIDUE'
+  | 'REFRACT_INSIGHT'
+  | 'SHATTER_AFTERSHOCK'
+  | 'FRIENDLY_FIRE_AMP'
+  | 'FIRST_MOVER'
+  | 'LUCID_ANCHOR';
+
+export type DepthModifierId =
+  | 'FLICKER_LAMPS'
+  | 'EDGE_UNFOCUS'
+  | 'OBSESSION_SYMBIOSIS'
+  | 'PHANTOM_PROLIFERATION'
+  | 'OVERLOAD_UNDO';
+
+export interface BattleRules {
+  shards: MemoryShardId[];
+  depths: DepthModifierId[];
+  seed?: number;
+}
+
 export interface GameState {
   width: number;
   height: number;
@@ -73,6 +94,8 @@ export interface GameState {
   maxAp: number;
   intents: EnemyIntent[];
   status: GameStatus;
+  lucidAnchorUsed: boolean;
+  rngState: number;
 }
 
 export interface StageConfig {
@@ -89,13 +112,19 @@ export interface PushPreviewResult {
   dy: number;
   knockbackX: number;
   knockbackY: number;
+  knockbackSteps: number;
   immuneToKnockback: boolean;
   blockedNoDamage: boolean;
   blockedKind?: 'OBSTACLE' | 'EDGE' | 'RIFT';
   collided: boolean;
   collisionKind?: 'UNIT';
   collidedUnitId?: string;
+  dominoUnitId?: string;
+  dominoToX?: number;
+  dominoToY?: number;
   breaksAnchor: boolean;
+  symbiosisReduced?: boolean;
+  aftershockDamage?: number;
   unfocusedBonus: number;
   secondaryUnfocusedBonus: number;
   totalDamage: number;
@@ -123,6 +152,7 @@ export type ActionFeedbackKind =
   | 'INSIGHT_RIFT'
   | 'INSIGHT_PHANTOM'
   | 'INSIGHT_REAL'
+  | 'INSIGHT_SWAP'
   | 'PUSH_HIT'
   | 'PUSH_COLLISION'
   | 'END_TURN'
@@ -141,5 +171,7 @@ export interface ActionFeedbackEvent {
   brokeAnchor?: boolean;
   appliedUnfocused?: boolean;
   apGained?: number;
+  splashHits?: GridPos[];
+  spawnedRifts?: GridPos[];
   friendlyFireHits?: GridPos[];
 }

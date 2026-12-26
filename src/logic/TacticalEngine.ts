@@ -1,10 +1,13 @@
 import type {
   ActionFeedbackEvent,
   ActionPreview,
+  BattleRules,
+  DepthModifierId,
   EnemyIntent,
   FriendlyFirePreview,
   GameState,
   GridPos,
+  MemoryShardId,
   SkillType,
   StageConfig,
   TileType,
@@ -468,7 +471,27 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
   ],
 };
 
-function createInitialState(config: StageConfig): GameState {
+const DEFAULT_RULES: BattleRules = {
+  shards: [],
+  depths: [],
+  seed: 104729,
+};
+
+function lcgStep(seed: number): { value: number; nextSeed: number } {
+  const nextSeed = (Math.imul(seed >>> 0, 1664525) + 1013904223) >>> 0;
+  return { value: nextSeed / 0x100000000, nextSeed };
+}
+
+function nextRng(state: GameState): number {
+  const step = lcgStep(state.rngState);
+  state.rngState = step.nextSeed;
+  return step.value;
+}
+
+function createInitialState(
+  config: StageConfig,
+  rules: BattleRules = DEFAULT_RULES,
+): GameState {
   const grid: TileType[][] = Array.from({ length: config.height }, () =>
     Array.from({ length: config.width }, () => 'STONE' as TileType),
   );
@@ -485,17 +508,62 @@ function createInitialState(config: StageConfig): GameState {
     }
   }
 
+  const firstMoverBonus = rules.shards.includes('FIRST_MOVER') ? 2 : 0;
   const state: GameState = {
     width: config.width,
     height: config.height,
     grid,
     units: cloneValue(config.units),
     turn: 1,
-    ap: config.maxAp,
+    ap: config.maxAp + firstMoverBonus,
     maxAp: config.maxAp,
     intents: [],
     status: 'PLAYING',
+    lucidAnchorUsed: false,
+    rngState: (rules.seed ?? 104729) >>> 0,
   };
+
+  if (rules.depths.includes('PHANTOM_PROLIFERATION')) {
+    const emptyStone: GridPos[] = [];
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (state.grid[y][x] === 'STONE' && !getUnitAt(state, x, y)) {
+          emptyStone.push({ x, y });
+        }
+      }
+    }
+    if (emptyStone.length > 0) {
+      const idx = Math.floor(nextRng(state) * emptyStone.length);
+      const riftCell = emptyStone[idx];
+      state.grid[riftCell.y][riftCell.x] = 'FAKE_RIFT';
+    }
+
+    const emptyPassable: GridPos[] = [];
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (isTilePassable(state.grid[y][x]) && !getUnitAt(state, x, y)) {
+          emptyPassable.push({ x, y });
+        }
+      }
+    }
+    if (emptyPassable.length > 0) {
+      const idx = Math.floor(nextRng(state) * emptyPassable.length);
+      const spawnCell = emptyPassable[idx];
+      state.units.push({
+        id: 'enemy-phantom-depth-1',
+        name: '执念体',
+        team: 'ENEMY',
+        role: 'PHANTOM_ENEMY',
+        x: spawnCell.x,
+        y: spawnCell.y,
+        hp: 2,
+        maxHp: 2,
+        isPhantom: true,
+        hasMoved: false,
+        hasActed: false,
+      });
+    }
+  }
 
   state.intents = computeEnemyIntents(state);
   return state;
@@ -1006,18 +1074,53 @@ function evaluateStatus(state: GameState): void {
 
 export class TacticalEngine {
   private stageConfig: StageConfig;
+  private rules: BattleRules;
   private state: GameState;
   private historyStack: GameState[] = [];
+  private battleUndoCount = 0;
+  private overloadRngState = 1337;
 
-  constructor(config: StageConfig = DEFAULT_STATION_STAGE) {
+  constructor(
+    config: StageConfig = DEFAULT_STATION_STAGE,
+    rules: BattleRules = DEFAULT_RULES,
+  ) {
     this.stageConfig = cloneValue(config);
-    this.state = createInitialState(this.stageConfig);
+    this.rules = cloneValue(rules);
+    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
+    this.state = createInitialState(this.stageConfig, this.rules);
   }
 
-  public loadStage(config: StageConfig): void {
+  private hasShard(id: MemoryShardId): boolean {
+    return this.rules.shards.includes(id);
+  }
+
+  private hasDepth(id: DepthModifierId): boolean {
+    return this.rules.depths.includes(id);
+  }
+
+  private hasActivePhantom(): boolean {
+    return this.state.units.some((u) => u.team === 'ENEMY' && u.isPhantom);
+  }
+
+  public loadStage(config: StageConfig, rules?: BattleRules): void {
     this.stageConfig = cloneValue(config);
-    this.state = createInitialState(this.stageConfig);
+    this.rules = cloneValue(rules ?? DEFAULT_RULES);
     this.historyStack = [];
+    this.battleUndoCount = 0;
+    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
+    this.state = createInitialState(this.stageConfig, this.rules);
+  }
+
+  public getRules(): BattleRules {
+    return cloneValue(this.rules);
+  }
+
+  public arePhantomTellsHidden(): boolean {
+    return this.hasDepth('FLICKER_LAMPS') && this.state.turn % 2 === 0;
+  }
+
+  public getBattleUndoCount(): number {
+    return this.battleUndoCount;
   }
 
   public getState(): GameState {
@@ -1060,13 +1163,26 @@ export class TacticalEngine {
 
     if (skill === 'INSIGHT') {
       if (unit.role !== 'OBSERVER' || unit.hasActed) return [];
+      const canSwapBridge =
+        this.hasShard('LUCID_ANCHOR') &&
+        !this.state.lucidAnchorUsed &&
+        this.state.units.some((u) => u.team === 'ALLY' && u.role === 'PUSHER');
       const results: GridPos[] = [];
       for (let y = 0; y < this.state.height; y++) {
         for (let x = 0; x < this.state.width; x++) {
-          const dist = manhattan(unit.x, unit.y, x, y);
-          if (dist < 1 || dist > INSIGHT_RANGE) continue;
           const tile = this.state.grid[y][x];
           const occupant = getUnitAt(this.state, x, y);
+          if (
+            canSwapBridge &&
+            tile === 'LUCID_BRIDGE' &&
+            !(x === unit.x && y === unit.y) &&
+            (!occupant || occupant.team === 'ALLY')
+          ) {
+            results.push({ x, y });
+            continue;
+          }
+          const dist = manhattan(unit.x, unit.y, x, y);
+          if (dist < 1 || dist > INSIGHT_RANGE) continue;
           if (
             tile === 'FAKE_RIFT' ||
             (occupant && occupant.team === 'ENEMY' && (occupant.isPhantom || this.state.ap > 0))
@@ -1120,7 +1236,8 @@ export class TacticalEngine {
 
       let label = `移动至 (${targetX}, ${targetY}) · 消耗 1 AP`;
       if (friendlyFire) {
-        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}）`;
+        const ffTag = this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : '';
+        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}${ffTag}）`;
       }
 
       return {
@@ -1137,14 +1254,36 @@ export class TacticalEngine {
     }
 
     if (skill === 'INSIGHT') {
-      if (actor.role !== 'OBSERVER' || actor.hasActed) return null;
+      if (actor.role !== 'OBSERVER' || actor.hasActed || !isInBounds(this.state, targetX, targetY)) {
+        return null;
+      }
+      const tile = this.state.grid[targetY][targetX];
+      const occupant = getUnitAt(this.state, targetX, targetY);
+
+      if (
+        this.hasShard('LUCID_ANCHOR') &&
+        !this.state.lucidAnchorUsed &&
+        tile === 'LUCID_BRIDGE' &&
+        !(targetX === actor.x && targetY === actor.y) &&
+        (!occupant || occupant.team === 'ALLY') &&
+        this.state.units.some((u) => u.team === 'ALLY' && u.role === 'PUSHER')
+      ) {
+        return {
+          skill: 'INSIGHT',
+          actorId: actor.id,
+          targetX,
+          targetY,
+          apCost: 0,
+          apRefund: 0,
+          label: '清醒锚点 · 不消耗 AP，观测者与行者瞬间互换位置（本场限 1 次）',
+        };
+      }
+
       const dist = manhattan(actor.x, actor.y, targetX, targetY);
-      if (dist < 1 || dist > INSIGHT_RANGE || !isInBounds(this.state, targetX, targetY)) {
+      if (dist < 1 || dist > INSIGHT_RANGE) {
         return null;
       }
       const canGain = this.state.ap < this.state.maxAp + MAX_BONUS_AP;
-      const tile = this.state.grid[targetY][targetX];
-      const occupant = getUnitAt(this.state, targetX, targetY);
       if (tile === 'FAKE_RIFT') {
         return {
           skill: 'INSIGHT',
@@ -1163,18 +1302,22 @@ export class TacticalEngine {
           return null;
         }
         if (occupant.anchored) {
+          const shockNote = this.hasShard('SHATTER_AFTERSHOCK')
+            ? '，余震 +1 伤并回复 +1 AP'
+            : '';
           return {
             skill: 'INSIGHT',
             actorId: actor.id,
             targetX,
             targetY,
             apCost: 1,
-            apRefund: 0,
-            label: '识破重锚体 · 消耗 1 AP，解除稳固并施加失焦易伤（下次受伤 +1）',
+            apRefund: this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0,
+            label: `识破重锚体 · 消耗 1 AP，解除稳固并挂失焦易伤${shockNote}`,
           };
         }
         if (occupant.role === 'REAL_ENEMY' || occupant.role === 'PHANTOM_ENEMY') {
           if (this.state.ap <= 0) {
+            const refractNote = this.hasShard('REFRACT_INSIGHT') ? '，折光溅射相邻敌 1 伤' : '';
             return {
               skill: 'INSIGHT',
               actorId: actor.id,
@@ -1183,11 +1326,12 @@ export class TacticalEngine {
               apCost: 0,
               apRefund: canGain ? 1 : 0,
               label: canGain
-                ? '识破错影幻像 · 不消耗 AP，幻影消散并回复 +1 AP'
-                : '识破错影幻像 · 不消耗 AP，幻影消散（AP 已达临时上限）',
+                ? `识破错影幻像 · 不消耗 AP，幻影消散并回复 +1 AP${refractNote}`
+                : `识破错影幻像 · 不消耗 AP，幻影消散（AP 已达临时上限）${refractNote}`,
             };
           }
           // Non-spoiler preview when player has AP: encourages deducing from the shadow tell
+          const refractHint = this.hasShard('REFRACT_INSIGHT') ? '（并折光溅射）' : '';
           return {
             skill: 'INSIGHT',
             actorId: actor.id,
@@ -1195,8 +1339,7 @@ export class TacticalEngine {
             targetY,
             apCost: occupant.isPhantom ? 0 : 1,
             apRefund: occupant.isPhantom && canGain ? 1 : 0,
-            label:
-              '识破目标 · 幻影不耗 AP 并回复 +1 AP；实体消耗 1 AP 并挂失焦易伤（下次受伤 +1）',
+            label: `识破目标 · 幻影不耗 AP 并回复 +1 AP${refractHint}；实体耗 1 AP 挂失焦易伤`,
           };
         }
         return {
@@ -1213,7 +1356,7 @@ export class TacticalEngine {
     }
 
     if (skill === 'PUSH') {
-      if (actor.role !== 'PUSHER' || actor.hasActed) return null;
+      if (this.state.ap <= 0 || actor.role !== 'PUSHER' || actor.hasActed) return null;
       const dist = manhattan(actor.x, actor.y, targetX, targetY);
       if (dist !== PUSH_RANGE) return null;
       const target = getUnitAt(this.state, targetX, targetY);
@@ -1221,47 +1364,82 @@ export class TacticalEngine {
 
       const dx = targetX - actor.x;
       const dy = targetY - actor.y;
-      const kx = targetX + dx;
-      const ky = targetY + dy;
+      const maxSteps = this.hasShard('INERTIA_RESIDUE') ? 2 : 1;
+      const symbiosisReduced =
+        this.hasDepth('OBSESSION_SYMBIOSIS') && this.hasActivePhantom() && !target.isPhantom;
+      const directBase = symbiosisReduced ? 0 : 1;
 
-      const unfocusedBonus = target.unfocused ? 1 : 0;
-      let immuneToKnockback = Boolean(target.anchored);
+      const immuneToKnockback = Boolean(target.anchored);
+      let curX = targetX;
+      let curY = targetY;
       let blockedNoDamage = false;
       let blockedKind: 'OBSTACLE' | 'EDGE' | 'RIFT' | undefined;
       let collided = false;
       let collisionKind: 'UNIT' | undefined;
       let collidedUnitId: string | undefined;
       let collidedUnitName: string | undefined;
+      let dominoUnitId: string | undefined;
+      let dominoToX: number | undefined;
+      let dominoToY: number | undefined;
       let breaksAnchor = false;
       let secondaryUnfocusedBonus = 0;
       let secondaryDamage = 0;
+      let aftershockDamage = 0;
 
       if (!immuneToKnockback) {
-        if (!isInBounds(this.state, kx, ky)) {
-          blockedNoDamage = true;
-          blockedKind = 'EDGE';
-        } else {
-          const behindTile = this.state.grid[ky][kx];
-          const behindUnit = getUnitAt(this.state, kx, ky);
+        for (let step = 1; step <= maxSteps; step++) {
+          const nx = curX + dx;
+          const ny = curY + dy;
+          if (!isInBounds(this.state, nx, ny)) {
+            blockedNoDamage = true;
+            blockedKind = 'EDGE';
+            break;
+          }
+          const behindTile = this.state.grid[ny][nx];
+          const behindUnit = getUnitAt(this.state, nx, ny);
           if (behindUnit) {
             collided = true;
             collisionKind = 'UNIT';
             collidedUnitId = behindUnit.id;
             collidedUnitName = behindUnit.name;
             breaksAnchor = Boolean(behindUnit.anchored);
+            aftershockDamage =
+              breaksAnchor && this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0;
             secondaryUnfocusedBonus = behindUnit.unfocused ? 1 : 0;
-            secondaryDamage = 1 + secondaryUnfocusedBonus;
+            secondaryDamage = 1 + secondaryUnfocusedBonus + aftershockDamage;
+
+            if (this.hasShard('INERTIA_RESIDUE') && !behindUnit.anchored) {
+              const dnx = nx + dx;
+              const dny = ny + dy;
+              if (
+                isInBounds(this.state, dnx, dny) &&
+                isTilePassable(this.state.grid[dny][dnx]) &&
+                !getUnitAt(this.state, dnx, dny)
+              ) {
+                dominoUnitId = behindUnit.id;
+                dominoToX = dnx;
+                dominoToY = dny;
+              }
+            }
+            break;
           } else if (behindTile === 'OBSTACLE') {
             blockedNoDamage = true;
             blockedKind = 'OBSTACLE';
+            break;
           } else if (behindTile === 'FAKE_RIFT') {
             blockedNoDamage = true;
             blockedKind = 'RIFT';
+            break;
+          } else {
+            curX = nx;
+            curY = ny;
           }
         }
       }
 
-      const baseTotal = collided ? 2 : 1;
+      const knockbackSteps = Math.abs(curX - targetX) + Math.abs(curY - targetY);
+      const baseTotal = collided ? directBase + 1 : directBase;
+      const unfocusedBonus = baseTotal > 0 && target.unfocused ? 1 : 0;
       const totalDamage = baseTotal + unfocusedBonus;
       const willKillTarget = target.hp - totalDamage <= 0;
 
@@ -1269,15 +1447,11 @@ export class TacticalEngine {
       const simState = cloneValue(this.state);
       const simTarget = simState.units.find((u) => u.id === target.id)!;
       applyDamage(simTarget, baseTotal);
-      if (collided && collidedUnitId) {
-        const simOther = simState.units.find((u) => u.id === collidedUnitId);
-        if (simOther) {
-          applyDamage(simOther, 1);
-          if (simOther.anchored) simOther.anchored = false;
-        }
-      } else if (!immuneToKnockback && !blockedNoDamage) {
-        simTarget.x = kx;
-        simTarget.y = ky;
+      if (knockbackSteps > 0) {
+        const shiftX = curX - targetX;
+        const shiftY = curY - targetY;
+        simTarget.x = curX;
+        simTarget.y = curY;
         const simIntent = simState.intents.find((it) => it.enemyId === simTarget.id);
         if (simIntent) {
           const aimDx = simIntent.targetX - simIntent.attackFromX;
@@ -1286,8 +1460,36 @@ export class TacticalEngine {
           simIntent.attackFromX = simTarget.x;
           simIntent.attackFromY = simTarget.y;
           if (simIntent.kind !== 'SNIPER_RAY') {
-            simIntent.targetX = simTarget.x + aimDx;
-            simIntent.targetY = simTarget.y + aimDy;
+            simIntent.targetX = simTarget.x + aimDx + (shiftX * 0);
+            simIntent.targetY = simTarget.y + aimDy + (shiftY * 0);
+          }
+        }
+      }
+      if (collided && collidedUnitId) {
+        const simOther = simState.units.find((u) => u.id === collidedUnitId);
+        if (simOther) {
+          applyDamage(simOther, 1);
+          if (simOther.anchored) {
+            simOther.anchored = false;
+            if (this.hasShard('SHATTER_AFTERSHOCK')) {
+              simOther.hp -= 1;
+            }
+          }
+          if (dominoUnitId && dominoToX !== undefined && dominoToY !== undefined && simOther.hp > 0) {
+            simOther.x = dominoToX;
+            simOther.y = dominoToY;
+            const simOtherIntent = simState.intents.find((it) => it.enemyId === simOther.id);
+            if (simOtherIntent) {
+              const oAimDx = simOtherIntent.targetX - simOtherIntent.attackFromX;
+              const oAimDy = simOtherIntent.targetY - simOtherIntent.attackFromY;
+              simOtherIntent.movePath = [];
+              simOtherIntent.attackFromX = simOther.x;
+              simOtherIntent.attackFromY = simOther.y;
+              if (simOtherIntent.kind !== 'SNIPER_RAY') {
+                simOtherIntent.targetX = simOther.x + oAimDx;
+                simOtherIntent.targetY = simOther.y + oAimDy;
+              }
+            }
           }
         }
       }
@@ -1305,23 +1507,31 @@ export class TacticalEngine {
       const triggersFriendlyFire = Boolean(friendlyFire);
 
       const bonusTag = unfocusedBonus > 0 ? ' +1 失焦易伤' : '';
+      const symTag = symbiosisReduced ? '（执念共生 -1）' : '';
       let label: string;
       if (immuneToKnockback) {
-        label = `推撞 · 目标稳固，无法击退 · 造成 ${totalDamage} 伤${bonusTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `推撞 · 目标稳固，无法击退 · 造成 ${totalDamage} 伤${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}`;
       } else if (collided && collidedUnitName) {
-        const secBonus = secondaryUnfocusedBonus > 0 ? '（含 +1 失焦易伤）' : '';
-        const anchorTag = breaksAnchor ? '，震碎稳固' : '';
-        label = `推撞互撞 · 伤害 2${bonusTag}=${totalDamage}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${anchorTag}`;
+        const secBonus = secondaryUnfocusedBonus > 0 ? '（含 +1 易伤）' : '';
+        const anchorTag = breaksAnchor
+          ? aftershockDamage > 0
+            ? '，震碎稳固（余震 +1 伤/+1 AP）'
+            : '，震碎稳固'
+          : '';
+        const dominoTag = dominoUnitId ? '，多米诺击退' : '';
+        label = `推撞互撞 · ${totalDamage} 伤${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${anchorTag}${dominoTag}`;
       } else if (blockedNoDamage) {
         const blockText =
           blockedKind === 'EDGE' ? '站台边缘' : blockedKind === 'RIFT' ? '裂隙' : '掩体';
-        label = `推撞 · ${totalDamage} 伤${bonusTag}（${blockText}阻挡，无额外撞伤）${willKillTarget ? '（击杀）' : ''}`;
+        const stepNote = knockbackSteps > 0 ? `击退 ${knockbackSteps} 格后` : '';
+        label = `推撞 · ${totalDamage} 伤${bonusTag}${symTag}（${stepNote}${blockText}阻挡，无额外撞伤）${willKillTarget ? '（击杀）' : ''}`;
       } else {
-        label = `推撞 · 造成 ${totalDamage} 点伤害并击退 1 格${bonusTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `推撞 · 造成 ${totalDamage} 点伤害并击退 ${knockbackSteps} 格${bonusTag}${symTag}${willKillTarget ? '（击杀）' : ''}`;
       }
 
       if (friendlyFire) {
-        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}）`;
+        const ffAmp = this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : '';
+        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}${ffAmp}）`;
       }
 
       return {
@@ -1336,15 +1546,21 @@ export class TacticalEngine {
         pushResult: {
           dx,
           dy,
-          knockbackX: kx,
-          knockbackY: ky,
+          knockbackX: curX,
+          knockbackY: curY,
+          knockbackSteps,
           immuneToKnockback,
           blockedNoDamage,
           blockedKind,
           collided,
           collisionKind,
           collidedUnitId,
+          dominoUnitId,
+          dominoToX,
+          dominoToY,
           breaksAnchor,
+          symbiosisReduced,
+          aftershockDamage,
           unfocusedBonus,
           secondaryUnfocusedBonus,
           totalDamage,
@@ -1402,6 +1618,36 @@ export class TacticalEngine {
     const target = getUnitAt(this.state, targetX, targetY);
     const apCap = this.state.maxAp + MAX_BONUS_AP;
 
+    // LUCID_ANCHOR: once per battle, Insight on any LUCID_BRIDGE swaps Observer & Pusher (0 AP)
+    if (
+      this.hasShard('LUCID_ANCHOR') &&
+      !this.state.lucidAnchorUsed &&
+      tile === 'LUCID_BRIDGE' &&
+      (!target || target.team === 'ALLY')
+    ) {
+      const pusher = this.state.units.find((u) => u.team === 'ALLY' && u.role === 'PUSHER');
+      if (pusher) {
+        const ax = actor.x;
+        const ay = actor.y;
+        actor.x = pusher.x;
+        actor.y = pusher.y;
+        pusher.x = ax;
+        pusher.y = ay;
+        this.state.lucidAnchorUsed = true;
+        refreshSniperRays(this.state);
+        return {
+          kind: 'INSIGHT_SWAP',
+          x: actor.x,
+          y: actor.y,
+          secondaryX: pusher.x,
+          secondaryY: pusher.y,
+          apGained: 0,
+          message: '清醒锚点！观测者与行者瞬间互换位置',
+          triggerJuice: true,
+        };
+      }
+    }
+
     if (tile === 'FAKE_RIFT') {
       this.state.grid[targetY][targetX] = 'LUCID_BRIDGE';
       // Scheme A: 0 AP cost, directly gain +1 AP (up to maxAp + MAX_BONUS_AP); keeps hasActed false
@@ -1424,21 +1670,48 @@ export class TacticalEngine {
     if (target && target.team === 'ENEMY' && target.isPhantom) {
       this.state.units = this.state.units.filter((u) => u.id !== target.id);
       this.state.intents = this.state.intents.filter((it) => it.enemyId !== target.id);
+
+      const splashHits: GridPos[] = [];
+      if (this.hasShard('REFRACT_INSIGHT')) {
+        for (const [dx, dy] of ORTHO_DIRS) {
+          const sx = targetX + dx;
+          const sy = targetY + dy;
+          const neighbor = this.state.units.find(
+            (u) => u.team === 'ENEMY' && !u.isPhantom && u.hp > 0 && u.x === sx && u.y === sy,
+          );
+          if (neighbor) {
+            applyDamage(neighbor, 1);
+            splashHits.push({ x: sx, y: sy });
+          }
+        }
+        const aliveIds = new Set<string>();
+        this.state.units = this.state.units.filter((u) => {
+          if (u.hp > 0) {
+            aliveIds.add(u.id);
+            return true;
+          }
+          return false;
+        });
+        this.state.intents = this.state.intents.filter((it) => aliveIds.has(it.enemyId));
+      }
+
       refreshSniperRays(this.state);
       evaluateStatus(this.state);
       // Scheme A: 0 AP cost, directly gain +1 AP (up to maxAp + MAX_BONUS_AP); keeps hasActed false
       const prevAp = this.state.ap;
       this.state.ap = Math.min(apCap, this.state.ap + 1);
       const apGained = this.state.ap - prevAp;
+      const splashText = splashHits.length > 0 ? ` · 折光震伤 ${splashHits.length} 名敌人` : '';
       return {
         kind: 'INSIGHT_PHANTOM',
         x: targetX,
         y: targetY,
         apGained,
+        splashHits: splashHits.length > 0 ? splashHits : undefined,
         message:
           apGained > 0
-            ? '识破错影幻像！幻影消散 · 回复 +1 AP'
-            : '识破错影幻像！幻影消散（AP 已达临时上限）',
+            ? `识破错影幻像！幻影消散 · 回复 +1 AP${splashText}`
+            : `识破错影幻像！幻影消散（AP 已达临时上限）${splashText}`,
         triggerJuice: true,
       };
     }
@@ -1447,19 +1720,38 @@ export class TacticalEngine {
     this.state.ap = Math.max(0, this.state.ap - 1);
     actor.hasActed = true;
     const brokeAnchor = Boolean(target?.anchored);
+    let apGained = 0;
+    let aftershockHit = false;
     if (target) {
       target.anchored = false;
-      target.unfocused = true;
+      if (brokeAnchor && this.hasShard('SHATTER_AFTERSHOCK')) {
+        // Apply shock damage before applying fresh unfocused so the mark is preserved
+        target.hp -= 1;
+        aftershockHit = true;
+        const prevAp = this.state.ap;
+        this.state.ap = Math.min(apCap, this.state.ap + 1);
+        apGained = this.state.ap - prevAp;
+      }
+      if (target.hp > 0) {
+        target.unfocused = true;
+      } else {
+        this.state.units = this.state.units.filter((u) => u.id !== target.id);
+        this.state.intents = this.state.intents.filter((it) => it.enemyId !== target.id);
+        refreshSniperRays(this.state);
+        evaluateStatus(this.state);
+      }
     }
     return {
       kind: 'INSIGHT_REAL',
       x: targetX,
       y: targetY,
       brokeAnchor,
-      appliedUnfocused: true,
-      apGained: 0,
+      appliedUnfocused: Boolean(target && target.hp > 0),
+      apGained,
       message: brokeAnchor
-        ? '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
+        ? aftershockHit
+          ? `识破实体！解除稳固 · 余震 1 伤${apGained > 0 ? `并回复 +${apGained} AP` : ''}`
+          : '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
         : '识破实体！施加失焦易伤（下次受伤 +1）',
       triggerJuice: true,
     };
@@ -1474,22 +1766,15 @@ export class TacticalEngine {
     const actor = this.state.units.find((u) => u.id === unitId)!;
     const target = getUnitAt(this.state, targetX, targetY)!;
     const pr = preview.pushResult;
+    const apCap = this.state.maxAp + MAX_BONUS_AP;
 
     this.state.ap = Math.max(0, this.state.ap - 1);
     actor.hasActed = true;
 
-    applyDamage(target, pr.collided ? 2 : 1);
-    let brokeAnchor = false;
-    if (pr.collided && pr.collidedUnitId) {
-      const other = this.state.units.find((u) => u.id === pr.collidedUnitId);
-      if (other) {
-        applyDamage(other, 1);
-        if (other.anchored) {
-          other.anchored = false;
-          brokeAnchor = true;
-        }
-      }
-    } else if (!pr.immuneToKnockback && !pr.blockedNoDamage) {
+    const directBase = pr.symbiosisReduced ? 0 : 1;
+    applyDamage(target, pr.collided ? directBase + 1 : directBase);
+
+    if (pr.knockbackSteps > 0) {
       target.x = pr.knockbackX;
       target.y = pr.knockbackY;
       // Shift enemy's locked intent along knockback vector, preserving relative aim direction
@@ -1503,6 +1788,46 @@ export class TacticalEngine {
         if (intent.kind !== 'SNIPER_RAY') {
           intent.targetX = target.x + aimDx;
           intent.targetY = target.y + aimDy;
+        }
+      }
+    }
+
+    let brokeAnchor = false;
+    let apGained = 0;
+    if (pr.collided && pr.collidedUnitId) {
+      const other = this.state.units.find((u) => u.id === pr.collidedUnitId);
+      if (other) {
+        applyDamage(other, 1);
+        if (other.anchored) {
+          other.anchored = false;
+          brokeAnchor = true;
+          if (this.hasShard('SHATTER_AFTERSHOCK')) {
+            other.hp -= 1;
+            const prevAp = this.state.ap;
+            this.state.ap = Math.min(apCap, this.state.ap + 1);
+            apGained = this.state.ap - prevAp;
+          }
+        }
+        if (
+          pr.dominoUnitId &&
+          pr.dominoToX !== undefined &&
+          pr.dominoToY !== undefined &&
+          other.hp > 0
+        ) {
+          other.x = pr.dominoToX;
+          other.y = pr.dominoToY;
+          const otherIntent = this.state.intents.find((it) => it.enemyId === other.id);
+          if (otherIntent) {
+            const oAimDx = otherIntent.targetX - otherIntent.attackFromX;
+            const oAimDy = otherIntent.targetY - otherIntent.attackFromY;
+            otherIntent.movePath = [];
+            otherIntent.attackFromX = other.x;
+            otherIntent.attackFromY = other.y;
+            if (otherIntent.kind !== 'SNIPER_RAY') {
+              otherIntent.targetX = other.x + oAimDx;
+              otherIntent.targetY = other.y + oAimDy;
+            }
+          }
         }
       }
     }
@@ -1522,7 +1847,12 @@ export class TacticalEngine {
     evaluateStatus(this.state);
 
     if (pr.collided) {
-      const anchorSuffix = brokeAnchor ? ' · 稳固已震碎' : '';
+      const anchorSuffix = brokeAnchor
+        ? apGained > 0
+          ? ` · 稳固震碎（余震 +1 伤/+${apGained} AP）`
+          : ' · 稳固已震碎'
+        : '';
+      const dominoSuffix = pr.dominoUnitId ? ' · 多米诺击退' : '';
       return {
         kind: 'PUSH_COLLISION',
         x: targetX,
@@ -1530,9 +1860,10 @@ export class TacticalEngine {
         secondaryX: pr.knockbackX,
         secondaryY: pr.knockbackY,
         brokeAnchor,
+        apGained,
         message: pr.willKillTarget
-          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${anchorSuffix}`
-          : `触发互撞！造成 ${pr.totalDamage} 点伤害${anchorSuffix}`,
+          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${anchorSuffix}${dominoSuffix}`
+          : `触发互撞！造成 ${pr.totalDamage} 点伤害${anchorSuffix}${dominoSuffix}`,
         triggerJuice: true,
       };
     }
@@ -1542,7 +1873,8 @@ export class TacticalEngine {
         kind: 'PUSH_HIT',
         x: targetX,
         y: targetY,
-        message: `目标稳固，未击退 · 造成 ${pr.totalDamage} 点伤害`,
+        apGained: 0,
+        message: `目标稳固，未击退 · 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}`,
         triggerJuice: true,
       };
     }
@@ -1550,9 +1882,10 @@ export class TacticalEngine {
     if (pr.blockedNoDamage) {
       return {
         kind: 'PUSH_HIT',
-        x: targetX,
-        y: targetY,
-        message: `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害`,
+        x: pr.knockbackX,
+        y: pr.knockbackY,
+        apGained: 0,
+        message: `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}`,
         triggerJuice: true,
       };
     }
@@ -1561,9 +1894,10 @@ export class TacticalEngine {
       kind: 'PUSH_HIT',
       x: pr.knockbackX,
       y: pr.knockbackY,
+      apGained: 0,
       message: pr.willKillTarget
         ? `推撞击破目标（${pr.totalDamage} 伤）`
-        : `推撞造成 ${pr.totalDamage} 点伤害并击退 1 格`,
+        : `推撞造成 ${pr.totalDamage} 点伤害并击退 ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}`,
       triggerJuice: true,
     };
   }
@@ -1576,6 +1910,7 @@ export class TacticalEngine {
 
     const intentSnapshot = [...this.state.intents];
     const friendlyFireHits: GridPos[] = [];
+    const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
 
     // Pass 1: Resolve MELEE & SNIPER_RAY attacks (friendly fire enabled on ANY unit)
     for (const intent of intentSnapshot) {
@@ -1595,7 +1930,8 @@ export class TacticalEngine {
         if (manhattan(enemy.x, enemy.y, intent.targetX, intent.targetY) === 1) {
           const victim = getUnitAt(this.state, intent.targetX, intent.targetY);
           if (victim) {
-            applyDamage(victim, intent.damage);
+            const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            applyDamage(victim, dmg);
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
@@ -1613,7 +1949,8 @@ export class TacticalEngine {
         if (ray.hitUnitId) {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
-            applyDamage(victim, intent.damage);
+            const dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            applyDamage(victim, dmg);
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
             }
@@ -1627,6 +1964,7 @@ export class TacticalEngine {
 
     // Pass 2: Resolve Weaver spawns (FAKE_RIFT or PHANTOM_ENEMY)
     let spawnSeq = 1;
+    const spawnedRifts: GridPos[] = [];
     for (const intent of intentSnapshot) {
       if (intent.kind !== 'WEAVER_RIFT' && intent.kind !== 'WEAVER_PHANTOM') continue;
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
@@ -1650,6 +1988,7 @@ export class TacticalEngine {
             countFakeRifts(this.state) < WEAVER_MAX_RIFTS
           ) {
             this.state.grid[intent.targetY][intent.targetX] = 'FAKE_RIFT';
+            spawnedRifts.push({ x: intent.targetX, y: intent.targetY });
           }
         } else {
           if (
@@ -1677,6 +2016,26 @@ export class TacticalEngine {
     evaluateStatus(this.state);
 
     if (this.state.status === 'PLAYING') {
+      // EDGE_UNFOCUS: outer-ring random empty STONE degrades into FAKE_RIFT
+      if (this.hasDepth('EDGE_UNFOCUS')) {
+        const edgeCandidates: GridPos[] = [];
+        for (let y = 0; y < this.state.height; y++) {
+          for (let x = 0; x < this.state.width; x++) {
+            const onEdge =
+              x === 0 || x === this.state.width - 1 || y === 0 || y === this.state.height - 1;
+            if (onEdge && this.state.grid[y][x] === 'STONE' && !getUnitAt(this.state, x, y)) {
+              edgeCandidates.push({ x, y });
+            }
+          }
+        }
+        if (edgeCandidates.length > 0) {
+          const idx = Math.floor(nextRng(this.state) * edgeCandidates.length);
+          const chosen = edgeCandidates[idx];
+          this.state.grid[chosen.y][chosen.x] = 'FAKE_RIFT';
+          spawnedRifts.push({ x: chosen.x, y: chosen.y });
+        }
+      }
+
       this.state.turn += 1;
       this.state.ap = this.state.maxAp;
       for (const unit of this.state.units) {
@@ -1686,14 +2045,18 @@ export class TacticalEngine {
         }
       }
       this.state.intents = computeEnemyIntents(this.state);
+      const ffMsg =
+        friendlyFireHits.length > 0
+          ? `敌方误伤生效${ffBonus > 0 ? '（+2 增幅）' : ''}！`
+          : '';
+      const edgeMsg = this.hasDepth('EDGE_UNFOCUS') && spawnedRifts.length > 0 ? ' · 边缘裂隙扩散' : '';
+      const flickerMsg = this.arePhantomTellsHidden() ? ' · 路灯频闪，幻影隐去破绽' : '';
       return {
         kind: 'END_TURN',
         friendlyFireHits,
+        spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
         triggerJuice: friendlyFireHits.length > 0,
-        message:
-          friendlyFireHits.length > 0
-            ? `敌方误伤生效！第 ${this.state.turn} 回合开始`
-            : `第 ${this.state.turn} 回合开始 · 行动点已恢复`,
+        message: `${ffMsg}第 ${this.state.turn} 回合开始${edgeMsg}${flickerMsg}`,
       };
     }
 
@@ -1701,6 +2064,7 @@ export class TacticalEngine {
     return {
       kind: 'END_TURN',
       friendlyFireHits,
+      spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
       triggerJuice: friendlyFireHits.length > 0,
       message: this.state.status === 'VICTORY' ? '幻觉已收束' : '意识陷入迷雾',
     };
@@ -1712,6 +2076,33 @@ export class TacticalEngine {
       return { kind: 'INVALID', message: '已回到初始状态' };
     }
     this.state = prev;
+    this.battleUndoCount += 1;
+
+    if (this.hasDepth('OVERLOAD_UNDO') && this.battleUndoCount >= 3) {
+      const emptyStone: GridPos[] = [];
+      for (let y = 0; y < this.state.height; y++) {
+        for (let x = 0; x < this.state.width; x++) {
+          if (this.state.grid[y][x] === 'STONE' && !getUnitAt(this.state, x, y)) {
+            emptyStone.push({ x, y });
+          }
+        }
+      }
+      if (emptyStone.length > 0) {
+        const step = lcgStep(this.overloadRngState);
+        this.overloadRngState = step.nextSeed;
+        const cell = emptyStone[Math.floor(step.value * emptyStone.length)];
+        this.state.grid[cell.y][cell.x] = 'FAKE_RIFT';
+        return {
+          kind: 'UNDO',
+          x: cell.x,
+          y: cell.y,
+          spawnedRifts: [{ x: cell.x, y: cell.y }],
+          message: `过载回溯！第 ${this.battleUndoCount} 次回溯滋生 1 格拟态裂隙`,
+          triggerJuice: true,
+        };
+      }
+    }
+
     return {
       kind: 'UNDO',
       message: '清醒回溯完成',
@@ -1719,8 +2110,10 @@ export class TacticalEngine {
   }
 
   public reset(): ActionFeedbackEvent {
-    this.state = createInitialState(this.stageConfig);
+    this.state = createInitialState(this.stageConfig, this.rules);
     this.historyStack = [];
+    this.battleUndoCount = 0;
+    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
     return {
       kind: 'RESET',
       message: '已重塑本局',

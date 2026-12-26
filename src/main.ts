@@ -6,6 +6,7 @@ import { mountCameraRotateControls } from './ui/CameraRotateControls';
 import { mountModeToggle } from './ui/ModeToggle';
 import { mountOverlayLabel } from './ui/OverlayLabel';
 import { mountBiomeFadeOverlay, mountPortalPrompt } from './ui/PortalPrompt';
+import { mountRoguelikeUI } from './ui/RoguelikeUI';
 import { mountTacticalHUD } from './ui/TacticalHUD';
 
 const appRoot = document.getElementById('app');
@@ -23,6 +24,7 @@ const label = mountOverlayLabel(
   bridge.getBiomeId(),
   bridge.getMode(),
   (biomeId) => bridge.switchBiome(biomeId),
+  () => bridge.openRoguelikePrep(),
 );
 
 const toggle = mountModeToggle(appRoot, bridge.getMode(), () => bridge.toggleMode());
@@ -42,23 +44,52 @@ const hud = mountTacticalHUD(appRoot, {
   onReturnExplore: () => bridge.setMode('EXPLORE'),
 });
 
-hud.setVisible(bridge.getMode() === 'TACTICAL');
-
-const unsubMode = bridge.onModeChange((mode) => {
-  label.setState(bridge.getBiomeId(), mode, bridge.getActiveZoneName());
-  toggle.setMode(mode);
-  rotateControls.setMode(mode);
-  hud.setVisible(mode === 'TACTICAL');
-  if (mode === 'TACTICAL') portalPrompt.hide();
+const rogueUI = mountRoguelikeUI(appRoot, {
+  onOpenPrep: () => bridge.openRoguelikePrep(),
+  onToggleDepth: (id) => bridge.toggleRoguelikeDepth(id),
+  onStartRun: () => bridge.startRoguelikeRun(),
+  onChooseShard: (id) => bridge.chooseRoguelikeShard(id),
+  onRestartRun: () => bridge.restartRoguelikeRun(),
+  onExitToRpg: () => bridge.exitRoguelikeToRpg(),
 });
 
-const unsubBiome = bridge.onBiomeChange((biomeId) => {
-  label.setState(biomeId, bridge.getMode(), bridge.getActiveZoneName());
+const syncChrome = () => {
+  const mode = bridge.getMode();
+  const appMode = bridge.getAppMode();
+  const snap = bridge.getRoguelikeSnapshot();
+  const inRogueBattle = appMode === 'ROGUELIKE' && snap.phase === 'BATTLE';
+
+  rogueUI.setEntryVisible(appMode === 'RPG' && mode === 'EXPLORE');
+  if (inRogueBattle && snap.currentNode) {
+    label.setRoguelikeTitle(
+      `深层 ${snap.nodeIndex + 1}/${snap.totalNodes} · ${snap.currentNode.shortTitle}`,
+    );
+  } else {
+    label.setRoguelikeTitle(null);
+    label.setState(bridge.getBiomeId(), mode, bridge.getActiveZoneName());
+  }
+  toggle.setMode(mode);
+  rotateControls.setMode(mode);
+  hud.setVisible(appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL');
+  if (mode === 'TACTICAL' || appMode === 'ROGUELIKE') portalPrompt.hide();
+};
+
+rogueUI.render(bridge.getRoguelikeSnapshot());
+syncChrome();
+
+const unsubMode = bridge.onModeChange(() => syncChrome());
+const unsubBiome = bridge.onBiomeChange(() => syncChrome());
+const unsubRogue = bridge.onRoguelikeChange((snap) => {
+  rogueUI.render(snap);
+  syncChrome();
 });
 
 const unsubPortal = bridge.onPortalPromptChange((text) => {
-  if (text) portalPrompt.show(text);
-  else portalPrompt.hide();
+  if (text && bridge.getAppMode() === 'RPG' && bridge.getMode() === 'EXPLORE') {
+    portalPrompt.show(text);
+  } else {
+    portalPrompt.hide();
+  }
 });
 
 const unsubFade = bridge.onFadeChange((faded) => {
@@ -73,11 +104,13 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     unsubMode();
     unsubBiome();
+    unsubRogue();
     unsubPortal();
     unsubFade();
     unsubHud();
     unsubToast();
     unsubApGain();
+    rogueUI.dispose();
     hud.dispose();
     fadeOverlay.dispose();
     portalPrompt.dispose();
