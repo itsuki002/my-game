@@ -79,6 +79,7 @@ export interface TacticalUnitsViewHandle {
     intents: IntentVisualDesc[],
     tiles: TileOverlayDesc[],
   ) => void;
+  getStandeeMeshes: () => THREE.Object3D[];
   spawnBurst: (col: number, row: number, kind: BurstKind) => void;
   moveStandeeTo: (unitId: string, col: number, row: number) => void;
   playMeleeLunge: (enemyId: string, targetCol: number, targetRow: number) => void;
@@ -799,6 +800,7 @@ export function createTacticalUnitsView(
     }
     mesh.castShadow = !desc.isPhantom || hideTell;
     mesh.receiveShadow = true;
+    mesh.userData.unitId = desc.id;
 
     const root = new THREE.Group();
     const startPos = cellToWorld(desc.col, desc.row);
@@ -1582,6 +1584,10 @@ export function createTacticalUnitsView(
 
       rebuildIntents(intents);
       syncTileOverlays(tiles);
+    },
+
+    getStandeeMeshes() {
+      return Array.from(standees.values(), (n) => n.mesh);
     },
 
     spawnBurst(col: number, row: number, kind: BurstKind) {

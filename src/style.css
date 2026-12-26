@@ -16,6 +16,9 @@ canvas {
   height: 100%;
   outline: none;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .stage-badge-wrap {
@@ -243,6 +246,17 @@ canvas {
   pointer-events: none;
   z-index: 11;
   font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tactical-inspect-hint {
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  color: rgba(226, 214, 196, 0.7);
+  white-space: nowrap;
 }
 
 .tactical-guide {

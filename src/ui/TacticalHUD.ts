@@ -156,6 +156,9 @@ export function mountTacticalHUD(
   statusCol.className = 'tactical-status';
   const turnLabel = document.createElement('span');
   turnLabel.className = 'tactical-turn';
+  const inspectHintEl = document.createElement('span');
+  inspectHintEl.className = 'tactical-inspect-hint';
+  inspectHintEl.textContent = '长按异常体查看详情';
   const apRow = document.createElement('div');
   apRow.className = 'tactical-ap-row';
   const apLabel = document.createElement('span');
@@ -166,7 +169,7 @@ export function mountTacticalHUD(
   const apCount = document.createElement('span');
   apCount.className = 'tactical-ap-count';
   apRow.append(apLabel, apDotsWrap, apCount);
-  statusCol.append(turnLabel, apRow);
+  statusCol.append(turnLabel, inspectHintEl, apRow);
 
   // Center: Ally selector + skill buttons
   const actionCol = document.createElement('div');

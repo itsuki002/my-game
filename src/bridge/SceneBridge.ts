@@ -295,7 +295,26 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
   };
 
+  let longPressTimer: number | null = null;
+  let longPressPointerId: number | null = null;
+  let longPressTriggered = false;
+  let longPressStartX = 0;
+  let longPressStartY = 0;
+  let swallowNextClickUntil = 0;
+
+  const cancelLongPress = (resetTriggered = false) => {
+    if (longPressTimer !== null) {
+      window.clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+    longPressPointerId = null;
+    if (resetTriggered) {
+      longPressTriggered = false;
+    }
+  };
+
   const clearPlaybackTimers = () => {
+    cancelLongPress(true);
     while (playbackTimers.length > 0) {
       const id = playbackTimers.pop();
       if (id !== undefined) window.clearTimeout(id);
@@ -1326,6 +1345,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     pendingTarget = null;
     hoveredCell = null;
+    cancelLongPress(true);
     setInspectedEnemy(null);
     forcedPrompt = null;
     setExplorePrompt(null);
@@ -1394,6 +1414,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     pendingTarget = null;
     hoveredCell = null;
+    cancelLongPress(true);
     setInspectedEnemy(null);
     forcedPrompt = null;
     setExplorePrompt(null);
@@ -1776,7 +1797,80 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     return raycaster.ray.intersectPlane(tacticalPlane, planeHit) ? planeHit.clone() : null;
   };
 
-  // --- Pointer Tap vs Orbit Drag Disambiguation (< 8px threshold) ---
+  const isCellValidActionTarget = (col: number, row: number): boolean => {
+    const engine = getEngine();
+    if (appMode === 'RPG' && activeConsumableId) {
+      return rpgEngine.previewConsumable(activeConsumableId, col, row) !== null;
+    }
+    return (
+      selectedUnitId !== null &&
+      engine.previewAction(selectedUnitId, selectedSkill, col, row) !== null
+    );
+  };
+
+  const pickStandeeUnitId = (clientX: number, clientY: number): string | null => {
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    const meshes = ctx.tacticalUnits.getStandeeMeshes();
+    if (meshes.length === 0) return null;
+    const hits = raycaster.intersectObjects(meshes, false);
+    for (const hit of hits) {
+      const uid = hit.object.userData?.unitId;
+      if (typeof uid === 'string' && uid.length > 0) return uid;
+    }
+    return null;
+  };
+
+  const pickEnemyAtPointer = (clientX: number, clientY: number) => {
+    const state = getEngine().getState();
+    const standeeId = pickStandeeUnitId(clientX, clientY);
+    if (standeeId) {
+      const byStandee = state.units.find(
+        (u) => u.hp > 0 && u.team === 'ENEMY' && u.id === standeeId,
+      );
+      if (byStandee) return byStandee;
+    }
+    const point = pickTacticalPlane(clientX, clientY);
+    if (!point) return null;
+    const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
+    if (!cell) return null;
+    return (
+      state.units.find(
+        (u) => u.hp > 0 && u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
+      ) ?? null
+    );
+  };
+
+  const pickTacticalCell = (clientX: number, clientY: number): GridCell | null => {
+    const state = getEngine().getState();
+    let standeeCell: GridCell | null = null;
+    const standeeId = pickStandeeUnitId(clientX, clientY);
+    if (standeeId) {
+      const u = state.units.find((unit) => unit.hp > 0 && unit.id === standeeId);
+      if (u) standeeCell = { col: u.x, row: u.y };
+    }
+    const point = pickTacticalPlane(clientX, clientY);
+    const planeCell = point ? ctx.tacticalGrid.worldToCell(point.x, point.z) : null;
+
+    if (standeeCell && planeCell) {
+      if (standeeCell.col === planeCell.col && standeeCell.row === planeCell.row) {
+        return standeeCell;
+      }
+      // Prefer planeCell only if planeCell is a valid target while standeeCell is not
+      if (
+        isCellValidActionTarget(planeCell.col, planeCell.row) &&
+        !isCellValidActionTarget(standeeCell.col, standeeCell.row)
+      ) {
+        return planeCell;
+      }
+      return standeeCell;
+    }
+    return standeeCell ?? planeCell;
+  };
+
+  // --- Pointer Tap vs Orbit Drag Disambiguation (< 8px) & Mobile 350ms Long-Press Inspect ---
+  const LONG_PRESS_MS = 350;
+  const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+
   const activePointers = new Set<number>();
   let primaryPointerId: number | null = null;
   let downX = 0;
@@ -1789,19 +1883,68 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     activePointers.add(e.pointerId);
     if (activePointers.size > 1) {
       wasMultiTouch = true;
+      cancelLongPress(true);
       return;
     }
     if (e.pointerType === 'mouse' && e.button !== 0) {
       primaryPointerId = null;
       return;
     }
+    cancelLongPress(true);
     primaryPointerId = e.pointerId;
     downX = e.clientX;
     downY = e.clientY;
     wasMultiTouch = false;
+
+    const inTacticalBattle =
+      mode === 'TACTICAL' &&
+      !isSwitchingBiome &&
+      !isPlayingEnemyTurn &&
+      !isOverlayModalOpen &&
+      (appMode !== 'ROGUELIKE' || rogueRun.getSnapshot().phase === 'BATTLE') &&
+      getEngine().getState().status === 'PLAYING';
+
+    if (inTacticalBattle && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+      const hitEnemy = pickEnemyAtPointer(e.clientX, e.clientY);
+      if (hitEnemy) {
+        longPressPointerId = e.pointerId;
+        longPressStartX = e.clientX;
+        longPressStartY = e.clientY;
+        const targetEnemyId = hitEnemy.id;
+        longPressTimer = window.setTimeout(() => {
+          longPressTimer = null;
+          if (
+            mode !== 'TACTICAL' ||
+            isSwitchingBiome ||
+            isPlayingEnemyTurn ||
+            isOverlayModalOpen ||
+            wasMultiTouch ||
+            (appMode === 'ROGUELIKE' && rogueRun.getSnapshot().phase !== 'BATTLE')
+          ) {
+            return;
+          }
+          const alive = getEngine()
+            .getState()
+            .units.some((u) => u.hp > 0 && u.team === 'ENEMY' && u.id === targetEnemyId);
+          if (!alive) return;
+          longPressTriggered = true;
+          setInspectedEnemy(targetEnemyId, true);
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(12);
+          }
+        }, LONG_PRESS_MS);
+      }
+    }
   };
 
   const onPointerMove = (e: PointerEvent) => {
+    if (longPressTimer !== null && e.pointerId === longPressPointerId) {
+      const moveDist = Math.hypot(e.clientX - longPressStartX, e.clientY - longPressStartY);
+      if (moveDist > LONG_PRESS_MOVE_THRESHOLD_PX) {
+        cancelLongPress(false);
+      }
+    }
+
     if (
       mode !== 'TACTICAL' ||
       isSwitchingBiome ||
@@ -1817,8 +1960,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     const state = engine.getState();
     if (state.status !== 'PLAYING') return;
 
-    const point = pickTacticalPlane(e.clientX, e.clientY);
-    if (!point) {
+    const cell = pickTacticalCell(e.clientX, e.clientY);
+    if (!cell) {
       if (hoveredCell) {
         hoveredCell = null;
         pendingTarget = null;
@@ -1828,21 +1971,17 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       return;
     }
 
-    const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
-    if (!cell) return;
+    const hoveredEnemy = pickEnemyAtPointer(e.clientX, e.clientY);
+    if (!inspectPinned && !activeConsumableId) {
+      setInspectedEnemy(hoveredEnemy ? hoveredEnemy.id : null, false);
+    }
+
     if (hoveredCell && hoveredCell.col === cell.col && hoveredCell.row === cell.row) {
       return;
     }
 
     hoveredCell = cell;
     hoveredSince = performance.now();
-
-    const hoveredEnemy = state.units.find(
-      (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
-    );
-    if (!inspectPinned && !activeConsumableId) {
-      setInspectedEnemy(hoveredEnemy ? hoveredEnemy.id : null, false);
-    }
 
     if (appMode === 'RPG' && activeConsumableId) {
       const preview = rpgEngine.previewConsumable(activeConsumableId, cell.col, cell.row);
@@ -1870,6 +2009,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const onPointerUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
+    if (e.pointerId === longPressPointerId) {
+      cancelLongPress(false);
+    }
+    if (longPressTriggered) {
+      longPressTriggered = false;
+      swallowNextClickUntil = performance.now() + 300;
+      if (activePointers.size === 0) {
+        primaryPointerId = null;
+        wasMultiTouch = false;
+      }
+      return;
+    }
+
     const modalBlocking =
       isOverlayModalOpen ||
       (rogueRun.getSnapshot().phase !== 'INACTIVE' && rogueRun.getSnapshot().phase !== 'BATTLE');
@@ -1933,23 +2085,17 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
           }
         } else {
           const engine = getEngine();
-          const point = pickTacticalPlane(e.clientX, e.clientY);
-          if (point) {
-            const state = engine.getState();
-            if (state.status !== 'PLAYING') {
-              return;
-            }
-            const cell = ctx.tacticalGrid.worldToCell(point.x, point.z);
-            if (!cell) return;
-
-            const clickedEnemy = state.units.find(
-              (u) => u.team === 'ENEMY' && u.x === cell.col && u.y === cell.row,
-            );
-            const isValidTarget =
-              appMode === 'RPG' && activeConsumableId
-                ? rpgEngine.previewConsumable(activeConsumableId, cell.col, cell.row) !== null
-                : selectedUnitId !== null &&
-                  engine.previewAction(selectedUnitId, selectedSkill, cell.col, cell.row) !== null;
+          const state = engine.getState();
+          if (state.status !== 'PLAYING') {
+            return;
+          }
+          const cell = pickTacticalCell(e.clientX, e.clientY);
+          if (!cell) {
+            pendingTarget = null;
+            setInspectedEnemy(null);
+            syncTacticalVisuals(false);
+          } else {
+            const isValidTarget = isCellValidActionTarget(cell.col, cell.row);
 
             if (isValidTarget) {
               const sameAsPending =
@@ -1963,22 +2109,18 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
                 hoveredCell.row === cell.row &&
                 performance.now() - hoveredSince >= 120;
 
+              setInspectedEnemy(null);
               if (sameAsPending || mouseSettledHover) {
-                setInspectedEnemy(null);
                 executeOnCell(cell.col, cell.row);
               } else {
                 pendingTarget = cell;
-                if (clickedEnemy && !activeConsumableId) {
-                  setInspectedEnemy(clickedEnemy.id, true);
-                } else {
-                  setInspectedEnemy(null);
-                }
                 syncTacticalVisuals(false);
               }
             } else {
               const clickedAlly = state.units.find(
                 (u) => u.team === 'ALLY' && u.x === cell.col && u.y === cell.row,
               );
+              setInspectedEnemy(null);
               if (activeConsumableId) {
                 activeConsumableId = null;
                 pendingTarget = null;
@@ -1986,15 +2128,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
               } else if (clickedAlly) {
                 selectedUnitId = clickedAlly.id;
                 pendingTarget = null;
-                setInspectedEnemy(null);
-                syncTacticalVisuals(false);
-              } else if (clickedEnemy) {
-                pendingTarget = null;
-                setInspectedEnemy(clickedEnemy.id, true);
                 syncTacticalVisuals(false);
               } else {
                 pendingTarget = null;
-                setInspectedEnemy(null);
                 syncTacticalVisuals(false);
               }
             }
@@ -2010,9 +2146,29 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const onPointerCancel = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
+    if (e.pointerId === longPressPointerId) {
+      cancelLongPress(true);
+    }
     if (activePointers.size === 0) {
       primaryPointerId = null;
       wasMultiTouch = false;
+    }
+  };
+
+  const onPointerLeave = (e: PointerEvent) => {
+    if (e.pointerId === longPressPointerId) {
+      cancelLongPress(true);
+    }
+  };
+
+  const onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
+  const onCanvasClick = (e: MouseEvent) => {
+    if (performance.now() < swallowNextClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
     }
   };
 
@@ -2020,6 +2176,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   dom.addEventListener('pointermove', onPointerMove);
   dom.addEventListener('pointerup', onPointerUp);
   dom.addEventListener('pointercancel', onPointerCancel);
+  dom.addEventListener('pointerleave', onPointerLeave);
+  dom.addEventListener('contextmenu', onContextMenu);
+  dom.addEventListener('click', onCanvasClick);
 
   // --- Desktop Keyboard WASD / Arrow Roaming & Q/E Stepped Rotation ---
   const pressedKeys = new Set<string>();
@@ -2065,6 +2224,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   };
 
   const onWindowBlur = () => {
+    cancelLongPress(true);
     pressedKeys.clear();
     heldRotateKeys.clear();
   };
@@ -2453,6 +2613,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     },
     endTurn() {
       if (isPlayingEnemyTurn) return;
+      cancelLongPress(true);
       activeConsumableId = null;
       setInspectedEnemy(null);
       pendingTarget = null;
@@ -2686,6 +2847,9 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       dom.removeEventListener('pointermove', onPointerMove);
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('pointercancel', onPointerCancel);
+      dom.removeEventListener('pointerleave', onPointerLeave);
+      dom.removeEventListener('contextmenu', onContextMenu);
+      dom.removeEventListener('click', onCanvasClick);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
