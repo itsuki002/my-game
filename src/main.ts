@@ -79,12 +79,15 @@ const rogueUI = mountRoguelikeUI(
   {
     onOpenPrep: () => bridge.openRoguelikePrep(),
     onToggleDepth: (id) => bridge.toggleRoguelikeDepth(id),
+    onSelectPusherPersona: (id) => bridge.setRoguelikePusherPersona(id),
+    onSelectObserverPersona: (id) => bridge.setRoguelikeObserverPersona(id),
     onStartRun: () => bridge.startRoguelikeRun(),
     onChooseShard: (id) => bridge.chooseRoguelikeShard(id),
     onRestartRun: () => bridge.restartRoguelikeRun(),
     onExitToRpg: () => bridge.exitRoguelikeToRpg(),
   },
   topRightActions,
+  sceneCtx.getPersonaAvatars(),
 );
 
 syncModalBlocked = () => {

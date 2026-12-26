@@ -217,12 +217,12 @@ function baseStage(): StageConfig {
   const e = new TacticalEngine(swapStage, { shards: ['LUCID_ANCHOR'], depths: [], seed: 9 });
   e.executeInsight('ally-observer', 2, 2); // LUCID_BRIDGE #1 (ap 1->2)
   e.executeInsight('ally-observer', 4, 2); // LUCID_BRIDGE #2 (ap 2->3)
-  e.executeMove('ally-pusher', 6, 2); // ap 2
-  e.executeMove('ally-observer', 1, 3); // ap 1
+  e.executeMove('ally-pusher', 6, 2); // free move (ap stays 3)
+  e.executeMove('ally-observer', 1, 3); // free move (ap stays 3)
   const beforeSwap = JSON.stringify(e.getState());
   const swapEvt = e.executeInsight('ally-observer', 4, 2);
   assert.equal(swapEvt.kind, 'INSIGHT_SWAP');
-  assert.equal(e.getState().ap, 1); // 0 AP cost
+  assert.equal(e.getState().ap, 3); // 0 AP cost
   assert.equal(e.getState().lucidAnchorUsed, true);
   assert.equal(e.getState().units.find((u) => u.id === 'ally-observer')?.x, 6);
   assert.equal(e.getState().units.find((u) => u.id === 'ally-pusher')?.x, 1);

@@ -6,10 +6,10 @@ export interface GridCell {
   row: number;
 }
 
-export type TargetRangeStyle = 'MOVE' | 'INSIGHT' | 'PUSH' | 'ITEM';
+export type TargetRangeStyle = 'MOVE' | 'INSIGHT' | 'PUSH' | 'PULL' | 'ITEM';
 
 export interface PreviewVisual {
-  kind: 'MOVE' | 'INSIGHT' | 'PUSH' | 'ITEM';
+  kind: 'MOVE' | 'INSIGHT' | 'PUSH' | 'PULL' | 'ITEM';
   targetCell: GridCell;
   movePath?: GridCell[];
   pushArrow?: {
@@ -336,6 +336,11 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         rangeFillMat.color.set('#ffbd5c');
         rangeBorderPeak = 0.6;
         rangeFillPeak = 0.16;
+      } else if (style === 'PULL') {
+        rangeBorderMat.color.set('#78c7d4');
+        rangeFillMat.color.set('#78c7d4');
+        rangeBorderPeak = 0.62;
+        rangeFillPeak = 0.17;
       } else if (style === 'ITEM') {
         rangeBorderMat.color.set('#6fd4c0');
         rangeFillMat.color.set('#6fd4c0');
@@ -394,7 +399,7 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
         pathGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
         pathGeo.computeBoundingSphere();
         pathLine.visible = true;
-      } else if (preview.kind === 'PUSH' && preview.pushArrow) {
+      } else if ((preview.kind === 'PUSH' || preview.kind === 'PULL') && preview.pushArrow) {
         const fromW = cellToWorld(preview.pushArrow.fromCell.col, preview.pushArrow.fromCell.row);
         if (preview.pushArrow.immuneAnchored) {
           anchoredBlockRing.position.set(fromW.x, 0.04, fromW.z);
@@ -423,13 +428,13 @@ export function createTacticalGrid(spec: GridSpec): TacticalGridHandle {
             impactRing.visible = true;
           } else if (preview.pushArrow.blockedNoDamage) {
             const shaftLen = 0.41 + extra;
-            arrowMat.color.set('#c7a474');
+            arrowMat.color.set(preview.kind === 'PULL' ? '#78c7d4' : '#c7a474');
             arrowShaft.scale.z = shaftLen / 0.62;
             arrowShaft.position.z = shaftLen * 0.5;
             arrowHead.position.z = shaftLen + 0.01;
           } else {
             const shaftLen = 0.62 + extra;
-            arrowMat.color.set('#ffbd5c');
+            arrowMat.color.set(preview.kind === 'PULL' ? '#78c7d4' : '#ffbd5c');
             arrowShaft.scale.z = shaftLen / 0.62;
             arrowShaft.position.z = shaftLen * 0.5;
             arrowHead.position.z = shaftLen - 0.02;

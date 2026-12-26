@@ -28,6 +28,8 @@ import type {
   EquipmentId,
   EquipmentSlot,
   MemoryShardId,
+  ObserverPersonaId,
+  PusherPersonaId,
   RpgBattleOptions,
   SkillType,
 } from '../logic/types';
@@ -71,6 +73,8 @@ export interface SceneBridgeHandle {
   activateExplorePrompt: () => void;
   openRoguelikePrep: () => void;
   toggleRoguelikeDepth: (id: DepthModifierId) => void;
+  setRoguelikePusherPersona: (id: PusherPersonaId) => void;
+  setRoguelikeObserverPersona: (id: ObserverPersonaId) => void;
   startRoguelikeRun: () => void;
   chooseRoguelikeShard: (id: MemoryShardId) => void;
   restartRoguelikeRun: () => void;
@@ -618,9 +622,15 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     if (state.status !== 'PLAYING') return false;
     const unit = state.units.find((u) => u.id === unitId && u.team === 'ALLY');
     if (!unit) return false;
-    if (skill === 'MOVE') return (engine.canMoveForFree(unit.id) || state.ap > 0) && !unit.hasMoved;
-    if (skill === 'PUSH') return state.ap > 0 && !unit.hasActed;
-    return !unit.hasActed && (state.ap > 0 || engine.getValidTargets(unit.id, 'INSIGHT').length > 0);
+    if (skill === 'MOVE') return engine.getMovesLeft(unit.id) > 0;
+    if (skill === 'PUSH' || skill === 'PULL') {
+      return state.ap > 0 && engine.getSkillUsesLeft(unit.id) > 0;
+    }
+    return (
+      engine.getSkillUsesLeft(unit.id) > 0 &&
+      (state.ap >= engine.getInsightRealApCost() ||
+        engine.getValidTargets(unit.id, 'INSIGHT').length > 0)
+    );
   };
 
   const ensureValidSelection = () => {
@@ -641,7 +651,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     const skills = engine.getSkillsForUnit(current.id);
     if (!skills.includes(selectedSkill) || !canUnitUseSkill(current.id, selectedSkill)) {
       const preferred: SkillType[] =
-        current.role === 'OBSERVER' ? ['INSIGHT', 'MOVE'] : ['PUSH', 'MOVE'];
+        current.role === 'OBSERVER' ? ['INSIGHT', 'MOVE'] : ['PUSH', 'PULL', 'MOVE'];
       const next = preferred.find((sk) => skills.includes(sk) && canUnitUseSkill(current!.id, sk));
       selectedSkill = next ?? skills[0] ?? 'MOVE';
     }
@@ -687,14 +697,14 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         friendlyFireHighlight,
       };
     }
-    if (preview.skill === 'PUSH' && preview.pushResult) {
+    if ((preview.skill === 'PUSH' || preview.skill === 'PULL') && preview.pushResult) {
       const pr = preview.pushResult;
       const toCol =
         pr.collided || pr.blockedNoDamage ? pr.knockbackX + pr.dx : pr.knockbackX;
       const toRow =
         pr.collided || pr.blockedNoDamage ? pr.knockbackY + pr.dy : pr.knockbackY;
       return {
-        kind: 'PUSH',
+        kind: preview.skill,
         targetCell: { col: preview.targetX, row: preview.targetY },
         pushArrow: {
           fromCell: { col: preview.targetX, row: preview.targetY },
@@ -729,30 +739,41 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       if (snapObserver) {
         character.snapTo(obsWorld.x, obsWorld.z, 0.28);
       }
-      character.setDimmed(observer.hasMoved && observer.hasActed);
+      character.setDimmed(
+        engine.getMovesLeft(observer.id) <= 0 && engine.getSkillUsesLeft(observer.id) <= 0,
+      );
     } else {
       character.setDimmed(false);
     }
 
+    const activePusherPersona: PusherPersonaId =
+      appMode === 'ROGUELIKE' ? rogueRun.getSnapshot().pusherPersona : 'DEFAULT';
     const incomingDmg = state.status === 'PLAYING' ? engine.getIncomingDamageMap() : {};
-    const unitDescs: UnitVisualDesc[] = state.units.map((u) => ({
-      id: u.id,
-      team: u.team,
-      role: u.role,
-      col: u.x,
-      row: u.y,
-      hp: u.hp,
-      maxHp: u.maxHp,
-      isPhantom: u.isPhantom,
-      hidePhantomTell: u.isPhantom && hidePhantomTell,
-      anchored: Boolean(u.anchored),
-      unfocused: Boolean(u.unfocused),
-      dimmed: u.team === 'ALLY' && u.hasMoved && u.hasActed,
-      selected: u.id === selectedUnitId && state.status === 'PLAYING' && !activeConsumableId,
-      hasMoved: u.hasMoved,
-      hasActed: u.hasActed,
-      incomingDamage: u.team === 'ALLY' ? (incomingDmg[u.id] ?? 0) : 0,
-    }));
+    const unitDescs: UnitVisualDesc[] = state.units.map((u) => {
+      const mLeft = u.team === 'ALLY' ? engine.getMovesLeft(u.id) : 0;
+      const sLeft = u.team === 'ALLY' ? engine.getSkillUsesLeft(u.id) : 0;
+      return {
+        id: u.id,
+        team: u.team,
+        role: u.role,
+        persona: u.role === 'PUSHER' ? activePusherPersona : 'DEFAULT',
+        col: u.x,
+        row: u.y,
+        hp: u.hp,
+        maxHp: u.maxHp,
+        isPhantom: u.isPhantom,
+        hidePhantomTell: u.isPhantom && hidePhantomTell,
+        anchored: Boolean(u.anchored),
+        unfocused: Boolean(u.unfocused),
+        dimmed: u.team === 'ALLY' && mLeft <= 0 && sLeft <= 0,
+        selected: u.id === selectedUnitId && state.status === 'PLAYING' && !activeConsumableId,
+        hasMoved: u.hasMoved,
+        hasActed: u.hasActed,
+        movesLeft: mLeft,
+        skillUsesLeft: sLeft,
+        incomingDamage: u.team === 'ALLY' ? (incomingDmg[u.id] ?? 0) : 0,
+      };
+    });
 
     const intentDescs: IntentVisualDesc[] = [];
     for (const it of state.intents) {
@@ -867,7 +888,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         maxHp: u.maxHp,
         hasMoved: u.hasMoved,
         hasActed: u.hasActed,
-        freeMoveReady: engine.canMoveForFree(u.id),
+        movesLeft: engine.getMovesLeft(u.id),
+        maxMoves: engine.getMaxMoves(u.id),
+        skillUsesLeft: engine.getSkillUsesLeft(u.id),
+        maxSkillUses: engine.getMaxSkillUses(u.id),
+        freeMoveReady: true,
       }));
 
     const availableSkills = selectedUnitId ? engine.getSkillsForUnit(selectedUnitId) : [];
@@ -922,12 +947,22 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
     if (evt.kind === 'INSIGHT_RIFT' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'RIFT_SHATTER');
+      if (evt.unfocusedSplashHits) {
+        for (const hit of evt.unfocusedSplashHits) {
+          tacticalUnits.spawnBurst(hit.x, hit.y, 'UNFOCUS_MARK');
+        }
+      }
       ctx.triggerJuice(0.08, 0.1);
     } else if (evt.kind === 'INSIGHT_PHANTOM' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PHANTOM_DISSOLVE');
       if (evt.splashHits) {
         for (const hit of evt.splashHits) {
           tacticalUnits.spawnBurst(hit.x, hit.y, 'PUSH_SPARK');
+        }
+      }
+      if (evt.unfocusedSplashHits) {
+        for (const hit of evt.unfocusedSplashHits) {
+          tacticalUnits.spawnBurst(hit.x, hit.y, 'UNFOCUS_MARK');
         }
       }
       ctx.triggerJuice(0.08, 0.12);
@@ -1042,6 +1077,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       evt = engine.executeMove(selectedUnitId, col, row);
     } else if (selectedSkill === 'INSIGHT') {
       evt = engine.executeInsight(selectedUnitId, col, row);
+    } else if (selectedSkill === 'PULL') {
+      evt = engine.executePull(selectedUnitId, col, row);
     } else {
       evt = engine.executePush(selectedUnitId, col, row);
     }
@@ -1233,6 +1270,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       switchTimer = null;
       const targetBiome = getBiome(targetId);
       ctx.loadBiome(targetBiome);
+      ctx.setObserverPersona('DEFAULT');
       syncWorldInteractableVisuals();
 
       activeZone = getZonesForCurrentBiome()[0];
@@ -1298,6 +1336,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       if (ctx.currentBiome.id !== node.biomeId) {
         ctx.loadBiome(getBiome(node.biomeId));
       }
+      ctx.setObserverPersona(rogueRun.getSnapshot().observerPersona);
 
       const zones = getZonesForCurrentBiome();
       const targetZone = (node.zoneId ? zones.find((z) => z.id === node.zoneId) : undefined) ?? zones[0];
@@ -1379,6 +1418,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     emitRoguelike();
   };
 
+  const setRoguelikePusherPersona = (id: PusherPersonaId) => {
+    rogueRun.setPusherPersona(id);
+    emitRoguelike();
+  };
+
+  const setRoguelikeObserverPersona = (id: ObserverPersonaId) => {
+    rogueRun.setObserverPersona(id);
+    emitRoguelike();
+  };
+
   const startRoguelikeRun = () => {
     if (isSwitchingBiome) return;
     rogueRun.startRun();
@@ -1429,6 +1478,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       if (restore && ctx.currentBiome.id !== restore.biomeId) {
         ctx.loadBiome(getBiome(restore.biomeId));
       }
+      ctx.setObserverPersona('DEFAULT');
       syncWorldInteractableVisuals();
 
       const zones = getZonesForCurrentBiome();
@@ -2092,6 +2142,8 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     },
     openRoguelikePrep,
     toggleRoguelikeDepth,
+    setRoguelikePusherPersona,
+    setRoguelikeObserverPersona,
     startRoguelikeRun,
     chooseRoguelikeShard,
     restartRoguelikeRun,

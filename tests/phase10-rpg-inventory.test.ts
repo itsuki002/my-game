@@ -159,20 +159,30 @@ function makeMemoryStorage(): StorageLike & { store: Map<string, string> } {
   assert.equal(engine.getState().units.find((u) => u.id === 'enemy-real-1'), undefined);
   assert.equal(engine.getState().units.find((u) => u.id === 'enemy-real-2')?.hp, 1);
 
-  // Spend remaining 3 AP (use observer moves or insight) — here just test BOOT_LIGHT free move does NOT spend AP
+  // Spend 0 AP on Turn 1 move 1, and BOOT_LIGHT grants an extra move (2/2 -> 1/2 -> 0/2)
   const apBefore = engine.getState().ap;
   assert.equal(engine.canMoveForFree('ally-pusher'), true);
+  assert.equal(engine.getMovesLeft('ally-pusher'), 2);
+  assert.equal(engine.getMaxMoves('ally-pusher'), 2);
   const mvEvt = engine.executeMove('ally-pusher', 0, 0);
   assert.equal(mvEvt.kind, 'MOVE');
-  assert.equal(engine.getState().ap, apBefore, 'BOOT_LIGHT turn 1 move costs 0 AP');
+  assert.equal(engine.getState().ap, apBefore, 'Move costs 0 AP');
+  assert.equal(engine.getMovesLeft('ally-pusher'), 1, 'BOOT_LIGHT allows 2nd move on Turn 1');
+  const mvEvt2 = engine.executeMove('ally-pusher', 1, 0);
+  assert.equal(mvEvt2.kind, 'MOVE');
+  assert.equal(engine.getState().ap, apBefore, '2nd move also costs 0 AP');
+  assert.equal(engine.getMovesLeft('ally-pusher'), 0);
 
-  // Turn 2: BOOT_LIGHT no longer free
+  // Turn 2: moves reset to 1/1 and still cost 0 AP
   engine.endTurn();
   assert.equal(engine.getState().turn, 2);
-  assert.equal(engine.canMoveForFree('ally-pusher'), false);
+  assert.equal(engine.getMovesLeft('ally-pusher'), 1);
+  assert.equal(engine.getMaxMoves('ally-pusher'), 1);
+  assert.equal(engine.canMoveForFree('ally-pusher'), true);
   const apT2 = engine.getState().ap;
-  engine.executeMove('ally-pusher', 1, 0);
-  assert.equal(engine.getState().ap, apT2 - 1, 'BOOT_LIGHT turn 2 move costs 1 AP');
+  engine.executeMove('ally-pusher', 0, 0);
+  assert.equal(engine.getState().ap, apT2, 'Turn 2 move is also free (0 AP)');
+  assert.equal(engine.getMovesLeft('ally-pusher'), 0);
 
   // BOOT_CLEATS: move range 4 and immune to POCKET_SPRING bounce
   const cleatEngine = new TacticalEngine(

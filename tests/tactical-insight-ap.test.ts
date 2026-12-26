@@ -120,6 +120,7 @@ function makeTestStage(): StageConfig {
     engine.getState().units.find((u) => u.id === 'ally-observer')?.hasActed,
     false,
   );
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 2);
 
   const undoEvt = engine.undo();
   assert.equal(undoEvt.kind, 'UNDO');
@@ -162,33 +163,38 @@ function makeTestStage(): StageConfig {
   );
 }
 
-// 3-6. ap = 0 (reached via real actions while observer hasActed stays false)
+// 3-6. ap = 0 (reached via 1 AP pushes + 1 AP real insight, while observer still has 1/2 skill uses left)
 {
-  const engine = new TacticalEngine(makeTestStage());
-  assert.equal(engine.executePush('ally-pusher', 5, 5).kind, 'PUSH_HIT'); // ap: 3 -> 2
-  assert.equal(engine.executeMove('ally-pusher', 5, 3).kind, 'MOVE'); // ap: 2 -> 1
-  assert.equal(engine.executeMove('ally-observer', 2, 1).kind, 'MOVE'); // ap: 1 -> 0
-  // Observer at (2,1): dist to phantom (2,3)=2, anchor (1,2)=2, real-near (1,3)=3, rift (3,2)=2
+  const st = makeTestStage();
+  st.maxAp = 2;
+  const engine = new TacticalEngine(st);
+  // Push (5,5) -> ap: 2 -> 1 (pusher skill uses 2 -> 1), then move pusher free (0 AP) & insight real (1,3) -> ap: 1 -> 0 (observer skill uses 2 -> 1)
+  assert.equal(engine.executePush('ally-pusher', 5, 5).kind, 'PUSH_HIT');
+  assert.equal(engine.executeMove('ally-pusher', 5, 3).kind, 'MOVE'); // free move!
+  assert.equal(engine.getState().ap, 1);
+  assert.equal(engine.executeInsight('ally-observer', 1, 3).kind, 'INSIGHT_REAL'); // ap: 1 -> 0, skillUses 2 -> 1
   assert.equal(engine.getState().ap, 0);
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 1);
   assert.equal(
     engine.getState().units.find((u) => u.id === 'ally-observer')?.hasActed,
     false,
   );
 
-  // 3. Valid targets at 0 AP include rift & phantom, exclude real & anchor
+  // 3. Valid targets at 0 AP include rift & phantom, exclude real & anchor; free MOVE is still available!
   const targets = engine.getValidTargets('ally-observer', 'INSIGHT');
   const has = (x: number, y: number) => targets.some((t) => t.x === x && t.y === y);
   assert.equal(has(3, 2), true, 'FAKE_RIFT should remain targetable at 0 AP');
   assert.equal(has(2, 3), true, 'PHANTOM_ENEMY should remain targetable at 0 AP');
   assert.equal(has(1, 2), false, 'ANCHOR_ENEMY must be excluded at 0 AP');
   assert.equal(has(1, 3), false, 'REAL_ENEMY must be excluded at 0 AP');
-  assert.equal(engine.getValidTargets('ally-observer', 'MOVE').length, 0);
+  assert.ok(engine.getValidTargets('ally-observer', 'MOVE').length > 0, 'free MOVE remains available at 0 AP');
 
   // 4. 0 AP -> insight FAKE_RIFT -> ap = 1, tile becomes LUCID_BRIDGE, undo -> ap = 0 & FAKE_RIFT
   const riftEvt = engine.executeInsight('ally-observer', 3, 2);
   assert.equal(riftEvt.kind, 'INSIGHT_RIFT');
   assert.equal(riftEvt.apGained, 1);
   assert.equal(engine.getState().ap, 1);
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 1, 'rift insight does not consume skill use');
   assert.equal(engine.getState().grid[2][3], 'LUCID_BRIDGE');
   engine.undo();
   assert.equal(engine.getState().ap, 0);
@@ -199,6 +205,7 @@ function makeTestStage(): StageConfig {
   assert.equal(phantomEvt.kind, 'INSIGHT_PHANTOM');
   assert.equal(phantomEvt.apGained, 1);
   assert.equal(engine.getState().ap, 1);
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 1, 'phantom insight does not consume skill use');
   assert.equal(
     engine.getState().units.some((u) => u.id === 'enemy-phantom'),
     false,
@@ -210,20 +217,17 @@ function makeTestStage(): StageConfig {
     true,
   );
 
-  // 6. 0 AP -> insight real/anchor enemy -> INVALID, ap stays 0, hasActed stays false
+  // 6. 0 AP -> insight real/anchor enemy -> INVALID, ap stays 0, skillUsesLeft stays 1
   const invalidReal = engine.executeInsight('ally-observer', 1, 3);
   assert.equal(invalidReal.kind, 'INVALID');
   assert.match(invalidReal.message ?? '', /AP/);
   const invalidAnchor = engine.executeInsight('ally-observer', 1, 2);
   assert.equal(invalidAnchor.kind, 'INVALID');
   assert.equal(engine.getState().ap, 0);
-  assert.equal(
-    engine.getState().units.find((u) => u.id === 'ally-observer')?.hasActed,
-    false,
-  );
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 1);
 }
 
-// 7. ap > 0 -> insight ANCHOR_ENEMY spends 1 AP, removes anchored, adds unfocused, sets hasActed
+// 7. ap > 0 -> insight ANCHOR_ENEMY spends 1 AP, removes anchored, adds unfocused, decrements skillUsesLeft (2 -> 1)
 {
   const engine = new TacticalEngine(makeTestStage());
   const evt = engine.executeInsight('ally-observer', 1, 2);
@@ -235,6 +239,15 @@ function makeTestStage(): StageConfig {
   const anchor = engine.getState().units.find((u) => u.id === 'enemy-anchor');
   assert.equal(anchor?.anchored, false);
   assert.equal(anchor?.unfocused, true);
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 1);
+  assert.equal(
+    engine.getState().units.find((u) => u.id === 'ally-observer')?.hasActed,
+    false,
+  );
+  // 2nd real insight exhausts skillUsesLeft (1 -> 0) and sets hasActed = true
+  const evt2 = engine.executeInsight('ally-observer', 1, 3);
+  assert.equal(evt2.kind, 'INSIGHT_REAL');
+  assert.equal(engine.getSkillUsesLeft('ally-observer'), 0);
   assert.equal(
     engine.getState().units.find((u) => u.id === 'ally-observer')?.hasActed,
     true,

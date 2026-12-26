@@ -13,7 +13,10 @@ export type UnitRole =
 
 export type GameStatus = 'PLAYING' | 'VICTORY' | 'DEFEAT';
 
-export type SkillType = 'MOVE' | 'INSIGHT' | 'PUSH';
+export type SkillType = 'MOVE' | 'INSIGHT' | 'PUSH' | 'PULL';
+
+export type PusherPersonaId = 'DEFAULT' | 'CONDUCTOR';
+export type ObserverPersonaId = 'DEFAULT' | 'ASTRAL_LIBRARIAN';
 
 export type EnemyIntentKind = 'MELEE' | 'SNIPER_RAY' | 'WEAVER_RIFT' | 'WEAVER_PHANTOM';
 
@@ -34,6 +37,10 @@ export interface Unit {
   isPhantom: boolean;
   hasMoved: boolean;
   hasActed: boolean;
+  movesLeft?: number;
+  maxMoves?: number;
+  skillUsesLeft?: number;
+  maxSkillUses?: number;
   anchored?: boolean;
   unfocused?: boolean;
 }
@@ -81,6 +88,8 @@ export type DepthModifierId =
 export interface BattleRules {
   shards: MemoryShardId[];
   depths: DepthModifierId[];
+  pusherPersona?: PusherPersonaId;
+  observerPersona?: ObserverPersonaId;
   seed?: number;
 }
 
@@ -239,6 +248,7 @@ export interface ActionFeedbackEvent {
   appliedUnfocused?: boolean;
   apGained?: number;
   splashHits?: GridPos[];
+  unfocusedSplashHits?: GridPos[];
   spawnedRifts?: GridPos[];
   friendlyFireHits?: GridPos[];
   turnSteps?: EnemyTurnStep[];

@@ -85,7 +85,7 @@ export const EQUIPMENT_LIST: ReadonlyArray<EquipmentMeta> = [
     slot: 'FOOTWEAR',
     price: 45,
     source: 'SHOP',
-    description: '每场战斗第 1 回合，该角色首次移动不耗 AP。',
+    description: '每场战斗第 1 回合，该角色可额外移动 1 次（移动 2/2）。',
   },
   {
     id: 'BOOT_CLEATS',

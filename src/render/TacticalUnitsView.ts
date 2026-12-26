@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { EnemyIntentKind, UnitRole } from '../logic/types';
+import type { EnemyIntentKind, PusherPersonaId, UnitRole } from '../logic/types';
 import type { PixelTextures } from './PixelTextureGen';
 import type { GridSpec } from './StationDiorama';
 
@@ -7,6 +7,7 @@ export interface UnitVisualDesc {
   id: string;
   team: 'ALLY' | 'ENEMY';
   role: UnitRole;
+  persona?: PusherPersonaId;
   col: number;
   row: number;
   hp: number;
@@ -19,6 +20,8 @@ export interface UnitVisualDesc {
   selected: boolean;
   hasMoved?: boolean;
   hasActed?: boolean;
+  movesLeft?: number;
+  skillUsesLeft?: number;
   incomingDamage?: number;
 }
 
@@ -103,6 +106,7 @@ interface StandeeNode {
   id: string;
   team: 'ALLY' | 'ENEMY';
   role: UnitRole;
+  persona: PusherPersonaId;
   isPhantom: boolean;
   hidePhantomTell: boolean;
   root: THREE.Group;
@@ -119,7 +123,8 @@ interface StandeeNode {
   hpGroup: THREE.Group;
   hpPips: THREE.Mesh[];
   movePip: THREE.Mesh | null;
-  skillPip: THREE.Mesh | null;
+  skillPip1: THREE.Mesh | null;
+  skillPip2: THREE.Mesh | null;
   dangerBadge: THREE.Mesh | null;
   dangerBadgeMat: THREE.MeshBasicMaterial | null;
   targetPos: THREE.Vector3;
@@ -522,8 +527,9 @@ export function createTacticalUnitsView(
   observerAnchor.add(observerHpGroup);
   const observerHpPips: THREE.Mesh[] = [];
   const observerMovePip = new THREE.Mesh(statusPipGeo, moveReadyMat);
-  const observerSkillPip = new THREE.Mesh(statusPipGeo, skillReadyMat);
-  observerHpGroup.add(observerMovePip, observerSkillPip);
+  const observerSkillPip1 = new THREE.Mesh(statusPipGeo, skillReadyMat);
+  const observerSkillPip2 = new THREE.Mesh(statusPipGeo, skillReadyMat);
+  observerHpGroup.add(observerMovePip, observerSkillPip1, observerSkillPip2);
 
   const observerDangerBadgeMat = new THREE.MeshBasicMaterial({
     transparent: true,
@@ -549,9 +555,10 @@ export function createTacticalUnitsView(
     maxHp: number,
     isAlly: boolean,
     movePip?: THREE.Mesh | null,
-    skillPip?: THREE.Mesh | null,
-    hasMoved?: boolean,
-    hasActed?: boolean,
+    skillPip1?: THREE.Mesh | null,
+    skillPip2?: THREE.Mesh | null,
+    movesLeft?: number,
+    skillUsesLeft?: number,
   ) => {
     while (pips.length < maxHp) {
       const pip = new THREE.Mesh(hpPipGeo, hpEmptyMat);
@@ -560,7 +567,7 @@ export function createTacticalUnitsView(
     }
     const spacing = 0.135;
     const totalW = (maxHp - 1) * spacing;
-    const leftShift = isAlly && movePip && skillPip ? -0.11 : 0;
+    const leftShift = isAlly && movePip && skillPip1 && skillPip2 ? -0.155 : 0;
     for (let i = 0; i < pips.length; i++) {
       const pip = pips[i];
       if (i < maxHp) {
@@ -571,17 +578,23 @@ export function createTacticalUnitsView(
         pip.visible = false;
       }
     }
-    if (isAlly && movePip && skillPip) {
+    if (isAlly && movePip && skillPip1 && skillPip2) {
       const rightEdge = totalW * 0.5 + leftShift;
+      const mLeft = movesLeft ?? 0;
+      const sLeft = skillUsesLeft ?? 0;
       movePip.visible = true;
-      skillPip.visible = true;
+      skillPip1.visible = true;
+      skillPip2.visible = true;
       movePip.position.set(rightEdge + 0.115, 0, 0.002);
-      skillPip.position.set(rightEdge + 0.215, 0, 0.002);
-      movePip.material = hasMoved ? statusSpentMat : moveReadyMat;
-      skillPip.material = hasActed ? statusSpentMat : skillReadyMat;
-    } else if (movePip && skillPip) {
+      skillPip1.position.set(rightEdge + 0.21, 0, 0.002);
+      skillPip2.position.set(rightEdge + 0.305, 0, 0.002);
+      movePip.material = mLeft > 0 ? moveReadyMat : statusSpentMat;
+      skillPip1.material = sLeft >= 1 ? skillReadyMat : statusSpentMat;
+      skillPip2.material = sLeft >= 2 ? skillReadyMat : statusSpentMat;
+    } else if (movePip && skillPip1 && skillPip2) {
       movePip.visible = false;
-      skillPip.visible = false;
+      skillPip1.visible = false;
+      skillPip2.visible = false;
     }
   };
 
@@ -629,8 +642,10 @@ export function createTacticalUnitsView(
     return mg;
   };
 
-  const getSpriteForRole = (role: UnitRole): THREE.CanvasTexture => {
-    if (role === 'PUSHER') return textures.pusherSprite;
+  const getSpriteForRole = (role: UnitRole, persona?: PusherPersonaId): THREE.CanvasTexture => {
+    if (role === 'PUSHER') {
+      return persona === 'CONDUCTOR' ? textures.conductorSprite : textures.pusherSprite;
+    }
     if (role === 'ANCHOR_ENEMY') return textures.anchorEnemySprite;
     if (role === 'WEAVER_ENEMY') return textures.weaverEnemySprite;
     if (role === 'SNIPER_ENEMY') return textures.sniperEnemySprite;
@@ -638,7 +653,8 @@ export function createTacticalUnitsView(
   };
 
   const createStandeeNode = (desc: UnitVisualDesc): StandeeNode => {
-    const baseTex = getSpriteForRole(desc.role);
+    const persona: PusherPersonaId = desc.persona ?? 'DEFAULT';
+    const baseTex = getSpriteForRole(desc.role, persona);
     const spriteTex = baseTex.clone();
     spriteTex.magFilter = THREE.NearestFilter;
     spriteTex.minFilter = THREE.NearestFilter;
@@ -725,14 +741,16 @@ export function createTacticalUnitsView(
     root.add(hpGroup);
     const hpPips: THREE.Mesh[] = [];
     let movePip: THREE.Mesh | null = null;
-    let skillPip: THREE.Mesh | null = null;
+    let skillPip1: THREE.Mesh | null = null;
+    let skillPip2: THREE.Mesh | null = null;
     let dangerBadge: THREE.Mesh | null = null;
     let dangerBadgeMat: THREE.MeshBasicMaterial | null = null;
 
     if (desc.team === 'ALLY') {
       movePip = new THREE.Mesh(statusPipGeo, moveReadyMat);
-      skillPip = new THREE.Mesh(statusPipGeo, skillReadyMat);
-      hpGroup.add(movePip, skillPip);
+      skillPip1 = new THREE.Mesh(statusPipGeo, skillReadyMat);
+      skillPip2 = new THREE.Mesh(statusPipGeo, skillReadyMat);
+      hpGroup.add(movePip, skillPip1, skillPip2);
 
       dangerBadgeMat = new THREE.MeshBasicMaterial({
         transparent: true,
@@ -757,9 +775,10 @@ export function createTacticalUnitsView(
       desc.maxHp,
       desc.team === 'ALLY',
       movePip,
-      skillPip,
-      desc.hasMoved,
-      desc.hasActed,
+      skillPip1,
+      skillPip2,
+      desc.movesLeft ?? (desc.hasMoved ? 0 : 1),
+      desc.skillUsesLeft ?? (desc.hasActed ? 0 : 2),
     );
 
     unitsGroup.add(root);
@@ -773,6 +792,7 @@ export function createTacticalUnitsView(
       id: desc.id,
       team: desc.team,
       role: desc.role,
+      persona,
       isPhantom: desc.isPhantom,
       hidePhantomTell: hideTell,
       root,
@@ -789,7 +809,8 @@ export function createTacticalUnitsView(
       hpGroup,
       hpPips,
       movePip,
-      skillPip,
+      skillPip1,
+      skillPip2,
       dangerBadge,
       dangerBadgeMat,
       targetPos: startPos.clone(),
@@ -1119,9 +1140,10 @@ export function createTacticalUnitsView(
             desc.maxHp,
             true,
             observerMovePip,
-            observerSkillPip,
-            desc.hasMoved,
-            desc.hasActed,
+            observerSkillPip1,
+            observerSkillPip2,
+            desc.movesLeft ?? (desc.hasMoved ? 0 : 1),
+            desc.skillUsesLeft ?? (desc.hasActed ? 0 : 2),
           );
           const obsDmg = desc.incomingDamage ?? 0;
           if (obsDmg > 0) {
@@ -1138,7 +1160,18 @@ export function createTacticalUnitsView(
         }
 
         aliveIds.add(desc.id);
+        const desiredPersona: PusherPersonaId = desc.persona ?? 'DEFAULT';
         let node = standees.get(desc.id);
+        if (node && node.persona !== desiredPersona) {
+          unitsGroup.remove(node.root);
+          if (node.fakeShadow) tileGroup.remove(node.fakeShadow);
+          node.mat.dispose();
+          node.spriteTex.dispose();
+          node.ghostMat?.dispose();
+          node.dangerBadgeMat?.dispose();
+          standees.delete(desc.id);
+          node = undefined;
+        }
         if (!node) {
           node = createStandeeNode(desc);
           standees.set(desc.id, node);
@@ -1172,9 +1205,10 @@ export function createTacticalUnitsView(
           desc.maxHp,
           desc.team === 'ALLY',
           node.movePip,
-          node.skillPip,
-          desc.hasMoved,
-          desc.hasActed,
+          node.skillPip1,
+          node.skillPip2,
+          desc.movesLeft ?? (desc.hasMoved ? 0 : 1),
+          desc.skillUsesLeft ?? (desc.hasActed ? 0 : 2),
         );
         if (node.dangerBadge && node.dangerBadgeMat) {
           const dmg = desc.team === 'ALLY' ? (desc.incomingDamage ?? 0) : 0;

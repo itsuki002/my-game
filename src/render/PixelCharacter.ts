@@ -25,6 +25,7 @@ export interface PixelCharacterHandle {
     walkSpeed?: number,
   ) => void;
   setDimmed: (dimmed: boolean) => void;
+  setSpriteTexture: (baseTex: THREE.CanvasTexture) => void;
   getPosition: () => THREE.Vector3;
   update: (dt: number, elapsed: number, camera: THREE.Camera) => void;
   dispose: () => void;
@@ -66,7 +67,7 @@ export function createPixelCharacter(
   let walkMaxZ = bounds.platformEdgeZ - 0.28;
 
   // Clone texture so horizontal facing flip never mutates shared base texture
-  const spriteTex = textures.observerSprite.clone();
+  let spriteTex = textures.observerSprite.clone();
   spriteTex.magFilter = THREE.NearestFilter;
   spriteTex.minFilter = THREE.NearestFilter;
   spriteTex.generateMipmaps = false;
@@ -313,6 +314,30 @@ export function createPixelCharacter(
 
     setDimmed(dimmed: boolean) {
       standeeMat.emissiveIntensity = dimmed ? 0.1 : 0.24;
+    },
+
+    setSpriteTexture(baseTex: THREE.CanvasTexture) {
+      const next = baseTex.clone();
+      next.magFilter = THREE.NearestFilter;
+      next.minFilter = THREE.NearestFilter;
+      next.generateMipmaps = false;
+      next.colorSpace = THREE.SRGBColorSpace;
+      next.wrapS = THREE.RepeatWrapping;
+      next.wrapT = THREE.ClampToEdgeWrapping;
+      if (facingLeft) {
+        next.repeat.x = -1;
+        next.offset.x = 1;
+      } else {
+        next.repeat.x = 1;
+        next.offset.x = 0;
+      }
+      next.needsUpdate = true;
+      const prev = spriteTex;
+      spriteTex = next;
+      standeeMat.map = spriteTex;
+      standeeMat.emissiveMap = spriteTex;
+      standeeMat.needsUpdate = true;
+      prev.dispose();
     },
 
     getPosition() {

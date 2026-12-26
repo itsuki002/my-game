@@ -9,6 +9,8 @@ export interface PixelTextures {
   signFace: THREE.CanvasTexture;
   observerSprite: THREE.CanvasTexture;
   pusherSprite: THREE.CanvasTexture;
+  conductorSprite: THREE.CanvasTexture;
+  astralLibrarianSprite: THREE.CanvasTexture;
   enemySprite: THREE.CanvasTexture;
   anchorEnemySprite: THREE.CanvasTexture;
   weaverEnemySprite: THREE.CanvasTexture;
@@ -1072,6 +1074,173 @@ function buildSniperEnemySprite(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 13. Dream Persona ("末班列车员") pixel standee (24x32, navy double-breasted uniform, gold peaked cap, amber signal lantern). */
+function buildConductorSprite(): THREE.CanvasTexture {
+  const w = 24;
+  const h = 32;
+  const { canvas, ctx } = makeCanvas(w, h);
+  ctx.clearRect(0, 0, w, h);
+
+  const palette: Record<string, string> = {
+    o: '#121621', // crisp silhouette outline
+    n: '#23395b', // deep sea-navy double-breasted uniform
+    N: '#17253d', // uniform shadow
+    l: '#365480', // uniform highlight lapel
+    g: '#e5b85b', // gold cap trim & brass buttons
+    G: '#fff0b8', // bright gold glint
+    b: '#141d2e', // dark cap visor brim
+    w: '#f0f2f5', // crisp white collar shirt
+    h: '#231f28', // dark hair peeking under cap
+    s: '#ebd0b4', // warm skin
+    S: '#cfa987', // skin shadow
+    e: '#181b26', // eyes
+    a: '#f2b84b', // amber signal lantern glass
+    A: '#fff2c2', // lantern bright core
+    r: '#b88f54', // brass lantern frame / handle
+    k: '#1a1e29', // dark trousers & boots
+  };
+
+  // Every row strictly 24 chars, cols 0..1 and 22..23 all '.'
+  const rows: string[] = [
+    '........................',
+    '.......oooooooooo.......',
+    '......onnnllllnnno......',
+    '.....onnnnnGGnnnnno.....',
+    '.....onnnnnGGnnnnno.....',
+    '.....oggggggggggggo.....',
+    '....oobbbbbbbbbbbboo....',
+    '.....oohhhhhhhhhoo......',
+    '.....oohssssssshoo......',
+    '......osessesssso.......',
+    '......osessesssso.......',
+    '......oSsssssssSo.......',
+    '.......ooSsssSoo........',
+    '......onowwwwwoNo.......',
+    '.....onNnwgggwNNo.......',
+    '....onnnNngngNnnno......',
+    '...onllnngnnngnllno.oo..',
+    '...onllNngnnngnllNorro..',
+    '...oNnnNngnnngnNnnoaAo..',
+    '...oNnnNngnnngnNnnoAAo..',
+    '...oNnnNngggngnNnsoaro..',
+    '...oNnnNnnNNnnNnnNo.oo..',
+    '....oNNnNnnnnNnnNo......',
+    '....oNNnNngngNnnNo......',
+    '....oNNnNnnnnNnnNo......',
+    '.....oNnNnnnnNnNo.......',
+    '.....oNNNo..oNNNo.......',
+    '......oNo....oNo........',
+    '......oko....oko........',
+    '......oko....oko........',
+    '.....okkko..okkko.......',
+    '.....ooooo..ooooo.......',
+  ];
+
+  for (let y = 0; y < h; y++) {
+    const row = rows[y];
+    if (!row) continue;
+    for (let x = 0; x < w; x++) {
+      const color = palette[row[x]];
+      if (color) px(ctx, x, y, color);
+    }
+  }
+
+  const tex = createCrispPixelTexture(canvas, false);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 14. Dream Persona ("星象司书") pixel standee (24x32, pine-emerald capelet, pale gold hair, beret, cyan star-chart scroll). */
+function buildAstralLibrarianSprite(): THREE.CanvasTexture {
+  const w = 24;
+  const h = 32;
+  const { canvas, ctx } = makeCanvas(w, h);
+  ctx.clearRect(0, 0, w, h);
+
+  const palette: Record<string, string> = {
+    o: '#141a1a', // crisp dark outline
+    b: '#1f362f', // dark beret base
+    B: '#325449', // beret highlight fold
+    g: '#e5c16c', // brass star badge, clasp & scroll caps
+    h: '#e8d29d', // pale golden long hair
+    H: '#f7ecc9', // hair highlight sheen
+    d: '#bfa46b', // hair shade
+    s: '#f0d7be', // warm fair skin
+    S: '#d1b092', // skin shadow
+    e: '#212b2a', // eyes
+    c: '#2b5848', // pine-emerald short capelet
+    C: '#1c3b30', // capelet shadow fold
+    l: '#3f7864', // capelet rim highlight
+    p: '#22302d', // dark pleated skirt / sleeves
+    P: '#172220', // skirt shadow
+    q: '#8ee6ff', // cyan glowing star-chart scroll
+    Q: '#e4fbff', // scroll bright starlight core
+    k: '#231f24', // dark boots
+  };
+
+  // Every row strictly 24 chars, cols 0..1 and 22..23 all '.'
+  const rows: string[] = [
+    '........................',
+    '........oooooooo........',
+    '......ooBBBBBBBboo......',
+    '.....oBBbbbgbbbbbo......',
+    '.....obbbbbbbbbbbbo.....',
+    '.....oohHHHHHHHhoo......',
+    '....ohHhHhhhhhhHhho.....',
+    '....ohHhhssssshhhho.....',
+    '....ohhhssessesshho.....',
+    '....ohdhssessesshdo.....',
+    '....ohdhSsssssssSdo.....',
+    '....ohddooSsssSoddo.....',
+    '....ohddolllglloddo.....',
+    '...ohdoolccccccclodo....',
+    '...ohdocclccccccllco....',
+    '...oodocclcccccclccCo...',
+    '....oocclccgoooooCCco...',
+    '....oCcclccogqqqgoCco...',
+    '....oCCclccogqQqgoCco...',
+    '....oCCcCccogQQqgosCo...',
+    '.....oCCcCCogqqqgoCo....',
+    '.....oCCoooogooooCCo....',
+    '......oppPPPPPPpppo.....',
+    '......opPppPPppPPpo.....',
+    '......opPppPPppPPpo.....',
+    '......opPppPPppPPpo.....',
+    '......oPPppPPppPPPo.....',
+    '.......ooooooooooo......',
+    '........oko...oko.......',
+    '........oko...oko.......',
+    '.......okkko.okkko......',
+    '.......ooooo.ooooo......',
+  ];
+
+  for (let y = 0; y < h; y++) {
+    const row = rows[y];
+    if (!row) continue;
+    for (let x = 0; x < w; x++) {
+      const color = palette[row[x]];
+      if (color) px(ctx, x, y, color);
+    }
+  }
+
+  const tex = createCrispPixelTexture(canvas, false);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Convert a CanvasTexture's backing canvas into a PNG data URL for DOM pixel avatars. */
+export function textureToDataUrl(tex: THREE.CanvasTexture): string {
+  const img = tex.image as HTMLCanvasElement | undefined;
+  if (img && typeof img.toDataURL === 'function') {
+    return img.toDataURL('image/png');
+  }
+  return '';
+}
+
 export function generatePixelTextures(): PixelTextures {
   const stoneTile = buildStoneTile();
   const woodPlank = buildWoodPlank();
@@ -1081,6 +1250,8 @@ export function generatePixelTextures(): PixelTextures {
   const signFace = buildSignFace();
   const observerSprite = buildObserverSprite();
   const pusherSprite = buildPusherSprite();
+  const conductorSprite = buildConductorSprite();
+  const astralLibrarianSprite = buildAstralLibrarianSprite();
   const enemySprite = buildEnemySprite();
   const anchorEnemySprite = buildAnchorEnemySprite();
   const weaverEnemySprite = buildWeaverEnemySprite();
@@ -1099,6 +1270,8 @@ export function generatePixelTextures(): PixelTextures {
     signFace,
     observerSprite,
     pusherSprite,
+    conductorSprite,
+    astralLibrarianSprite,
     enemySprite,
     anchorEnemySprite,
     weaverEnemySprite,
@@ -1116,6 +1289,8 @@ export function generatePixelTextures(): PixelTextures {
       signFace.dispose();
       observerSprite.dispose();
       pusherSprite.dispose();
+      conductorSprite.dispose();
+      astralLibrarianSprite.dispose();
       enemySprite.dispose();
       anchorEnemySprite.dispose();
       weaverEnemySprite.dispose();

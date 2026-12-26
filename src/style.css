@@ -1710,3 +1710,147 @@ canvas {
     font-size: 13px;
   }
 }
+
+/* --- Phase 11: Dream Persona Selector (opaque dark glass, 390x844 portrait ready) --- */
+.rogue-chip.is-persona {
+  border-color: rgba(142, 230, 255, 0.52);
+  color: #daf5ff;
+  background: rgba(24, 42, 54, 0.88);
+}
+
+.rogue-persona-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(14, 18, 30, 0.82);
+  border: 1px solid rgba(255, 210, 138, 0.24);
+}
+
+.rogue-persona-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rogue-persona-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffe8b3;
+  letter-spacing: 0.08em;
+}
+
+.rogue-persona-hint {
+  font-size: 10px;
+  color: rgba(226, 216, 200, 0.68);
+  letter-spacing: 0.04em;
+}
+
+.rogue-persona-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rogue-persona-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(22, 27, 42, 0.72);
+  border: 1px solid rgba(255, 210, 138, 0.16);
+}
+
+.rogue-persona-slot-label {
+  font-size: 10px;
+  color: rgba(226, 216, 200, 0.72);
+  letter-spacing: 0.08em;
+}
+
+.rogue-persona-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.rogue-persona-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  background: rgba(28, 34, 52, 0.85);
+  border: 1px solid rgba(255, 210, 138, 0.22);
+  color: rgba(238, 228, 210, 0.88);
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+  font-size: 11px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.rogue-persona-btn:hover {
+  border-color: rgba(255, 214, 146, 0.56);
+  background: rgba(38, 45, 68, 0.92);
+}
+
+.rogue-persona-btn.is-selected {
+  border-color: rgba(255, 208, 120, 0.88);
+  background: rgba(66, 52, 34, 0.9);
+  color: #fff2d1;
+}
+
+.rogue-persona-avatar {
+  width: 24px;
+  height: 32px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  object-fit: contain;
+  display: block;
+}
+
+.rogue-persona-name {
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.rogue-persona-desc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.rogue-persona-gain {
+  color: #7ee0ae;
+}
+
+.rogue-persona-debuff {
+  color: #f29d7e;
+}
+
+@media (max-width: 640px) {
+  .rogue-persona-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .rogue-persona-btn {
+    flex-direction: row;
+    gap: 6px;
+    padding: 5px 7px;
+  }
+
+  .rogue-persona-avatar {
+    width: 20px;
+    height: 26px;
+  }
+}

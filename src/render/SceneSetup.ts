@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { BiomeDefinition, BiomeDioramaResult } from '../biomes/BiomeTypes';
+import type { ObserverPersonaId } from '../logic/types';
 import { createAtmosphereParticles, type AtmosphereHandle } from './AtmosphereParticles';
 import { updateOccluderCutout } from './OccluderCutout';
 import { createPixelCharacter, type PixelCharacterHandle } from './PixelCharacter';
-import { generatePixelTextures } from './PixelTextureGen';
+import { generatePixelTextures, textureToDataUrl } from './PixelTextureGen';
 import { createPostProcess } from './PostProcess';
 import { createTacticalGrid, type TacticalGridHandle } from './TacticalGrid';
 import { createTacticalUnitsView, type TacticalUnitsViewHandle } from './TacticalUnitsView';
@@ -15,6 +16,13 @@ const BASE_MAX_DISTANCE = 24.0;
 const PORTRAIT_MAX_DISTANCE = 32.0;
 const BASE_CAMERA_TARGET = new THREE.Vector3(0, 0.4, 0);
 const BASE_CAMERA_OFFSET = new THREE.Vector3(9.5, 7.1, 11.5);
+
+export interface PersonaAvatarUrls {
+  DEFAULT_PUSHER: string;
+  CONDUCTOR: string;
+  DEFAULT_OBSERVER: string;
+  ASTRAL_LIBRARIAN: string;
+}
 
 export interface StationSceneContext {
   scene: THREE.Scene;
@@ -29,6 +37,8 @@ export interface StationSceneContext {
   container: HTMLElement;
   loadBiome: (biome: BiomeDefinition) => void;
   setActiveGridSpec: (spec: { originX: number; originZ: number; cols: number; rows: number; cellSize: number; elevation?: number }) => void;
+  setObserverPersona: (persona: ObserverPersonaId) => void;
+  getPersonaAvatars: () => PersonaAvatarUrls;
   setCutoutEnabled: (enabled: boolean) => void;
   requestShadowUpdate: () => void;
   triggerJuice: (hitstopSec?: number, shakeAmp?: number) => void;
@@ -464,6 +474,22 @@ export function initStationScene(
       ctx.tacticalGrid = tacticalGrid;
       ctx.tacticalUnits = tacticalUnits;
       shadowDirtyFrames = Math.max(shadowDirtyFrames, 2);
+    },
+    setObserverPersona(persona: ObserverPersonaId) {
+      const baseTex =
+        persona === 'ASTRAL_LIBRARIAN'
+          ? textures.astralLibrarianSprite
+          : textures.observerSprite;
+      character.setSpriteTexture(baseTex);
+      shadowDirtyFrames = Math.max(shadowDirtyFrames, 2);
+    },
+    getPersonaAvatars() {
+      return {
+        DEFAULT_PUSHER: textureToDataUrl(textures.pusherSprite),
+        CONDUCTOR: textureToDataUrl(textures.conductorSprite),
+        DEFAULT_OBSERVER: textureToDataUrl(textures.observerSprite),
+        ASTRAL_LIBRARIAN: textureToDataUrl(textures.astralLibrarianSprite),
+      };
     },
     setCutoutEnabled(enabled: boolean) {
       cutoutTargetEnabled = enabled ? 1.0 : 0.0;

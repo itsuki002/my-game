@@ -224,7 +224,7 @@ function makeReadabilityStage(): StageConfig {
 
   const realPrev = engine.previewAction('ally-observer', 'INSIGHT', 2, 3);
   assert.equal(realPrev?.previewTone, 'warn');
-  assert.ok(realPrev?.label.includes('将结束本回合技能'));
+  assert.ok(realPrev?.label.includes('消耗 1 次技能，余 1 次'));
   assert.ok(realPrev?.label.includes('建议先拆穿幻觉'));
 
   // Remove rift and phantom -> reminder disappears on real enemies

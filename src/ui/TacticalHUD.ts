@@ -15,6 +15,10 @@ export interface HUDUnitItem {
   maxHp: number;
   hasMoved: boolean;
   hasActed: boolean;
+  movesLeft?: number;
+  maxMoves?: number;
+  skillUsesLeft?: number;
+  maxSkillUses?: number;
   freeMoveReady?: boolean;
 }
 
@@ -346,7 +350,9 @@ export function mountTacticalHUD(
         const tab = document.createElement('button');
         tab.type = 'button';
         const isSelected = ally.id === state.selectedUnitId;
-        const exhausted = ally.hasMoved && ally.hasActed;
+        const mLeft = ally.movesLeft ?? (ally.hasMoved ? 0 : 1);
+        const sLeft = ally.skillUsesLeft ?? (ally.hasActed ? 0 : 2);
+        const exhausted = mLeft <= 0 && sLeft <= 0;
         tab.className = `tactical-tab${isSelected ? ' is-selected' : ''}${exhausted ? ' is-dim' : ''}`;
         tab.textContent = `${ally.name} ${ally.hp}/${ally.maxHp}`;
         tab.disabled = locked;
@@ -356,6 +362,14 @@ export function mountTacticalHUD(
 
       // Skill buttons with remaining uses & AP cost (+ optional RPG-only bag toggle)
       const selectedAlly = state.allies.find((a) => a.id === state.selectedUnitId);
+      const selMovesLeft = selectedAlly
+        ? (selectedAlly.movesLeft ?? (selectedAlly.hasMoved ? 0 : 1))
+        : 0;
+      const selMaxMoves = selectedAlly?.maxMoves ?? 1;
+      const selSkillsLeft = selectedAlly
+        ? (selectedAlly.skillUsesLeft ?? (selectedAlly.hasActed ? 0 : 2))
+        : 0;
+      const selMaxSkills = selectedAlly?.maxSkillUses ?? 2;
       skillRow.innerHTML = '';
       for (const skill of state.availableSkills) {
         const sBtn = document.createElement('button');
@@ -364,17 +378,20 @@ export function mountTacticalHUD(
         const disabled = locked || !state.usableSkills.includes(skill);
         sBtn.className = `tactical-btn tactical-skill-btn${isActive && !disabled ? ' is-active' : ''}`;
         if (skill === 'MOVE') {
-          if (selectedAlly?.hasMoved) {
+          if (selMovesLeft <= 0) {
             sBtn.textContent = '已移动';
-          } else if (selectedAlly?.freeMoveReady) {
-            sBtn.textContent = '移动 (1/1) · 免费';
           } else {
-            sBtn.textContent = '移动 (1/1) · 1 AP';
+            sBtn.textContent = `移动 (${selMovesLeft}/${selMaxMoves}) · 免费`;
           }
         } else if (skill === 'PUSH') {
-          sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '推撞 (1/1) · 1 AP';
+          sBtn.textContent =
+            selSkillsLeft <= 0 ? '已用尽' : `推撞 (${selSkillsLeft}/${selMaxSkills}) · 1 AP`;
+        } else if (skill === 'PULL') {
+          sBtn.textContent =
+            selSkillsLeft <= 0 ? '已用尽' : `牵引 (${selSkillsLeft}/${selMaxSkills}) · 1 AP`;
         } else {
-          sBtn.textContent = selectedAlly?.hasActed ? '已行动' : '识破 (1/1)';
+          sBtn.textContent =
+            selSkillsLeft <= 0 ? '已用尽' : `识破 (${selSkillsLeft}/${selMaxSkills})`;
         }
         sBtn.disabled = disabled;
         sBtn.addEventListener('click', () => {

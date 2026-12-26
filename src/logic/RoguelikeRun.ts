@@ -1,4 +1,23 @@
-import type { BattleRules, DepthModifierId, MemoryShardId, StageConfig, Unit } from './types';
+import type {
+  BattleRules,
+  DepthModifierId,
+  MemoryShardId,
+  ObserverPersonaId,
+  PusherPersonaId,
+  StageConfig,
+  Unit,
+} from './types';
+
+export interface PersonaMeta<TId extends string> {
+  id: TId;
+  name: string;
+  unitName: string;
+  gain: string;
+  debuff: string;
+}
+
+export type PusherPersonaMeta = PersonaMeta<PusherPersonaId>;
+export type ObserverPersonaMeta = PersonaMeta<ObserverPersonaId>;
 
 export interface MemoryShardMeta {
   id: MemoryShardId;
@@ -41,6 +60,8 @@ export interface RoguelikeRunSnapshot {
   totalNodes: number;
   currentNode: RoguelikeNodeDef | null;
   selectedDepths: DepthModifierId[];
+  pusherPersona: PusherPersonaId;
+  observerPersona: ObserverPersonaId;
   ownedShards: MemoryShardId[];
   rewardChoices: MemoryShardId[];
   allyHp: Record<string, number>;
@@ -49,6 +70,52 @@ export interface RoguelikeRunSnapshot {
   ending: RoguelikeEnding | null;
   previewEnding: RoguelikeEnding;
 }
+
+export const PUSHER_PERSONAS: ReadonlyArray<PusherPersonaMeta> = [
+  {
+    id: 'DEFAULT',
+    name: '本我',
+    unitName: '行者',
+    gain: '标准属性：移动 3 格，近身推撞 1 格',
+    debuff: '无额外减益',
+  },
+  {
+    id: 'CONDUCTOR',
+    name: '末班列车员',
+    unitName: '末班列车员',
+    gain: '检票推拉：射程 2 格直线，可自由使用「推撞」或「牵引」（均触发互撞）',
+    debuff: '基础移动范围固定为 1 格',
+  },
+];
+
+export const OBSERVER_PERSONAS: ReadonlyArray<ObserverPersonaMeta> = [
+  {
+    id: 'DEFAULT',
+    name: '本我',
+    unitName: '观测者',
+    gain: '标准属性：识破 3 格，识破真实异常体消耗 1 AP',
+    debuff: '无额外减益',
+  },
+  {
+    id: 'ASTRAL_LIBRARIAN',
+    name: '星象司书',
+    unitName: '星象司书',
+    gain: '全图无限识破；拆穿幻影或裂隙时，相邻真实异常体自动挂「失焦易伤」',
+    debuff: '对真实异常体直接施放「识破」消耗 2 AP',
+  },
+];
+
+export const PUSHER_PERSONA_MAP: Readonly<Record<PusherPersonaId, PusherPersonaMeta>> =
+  Object.fromEntries(PUSHER_PERSONAS.map((p) => [p.id, p])) as Record<
+    PusherPersonaId,
+    PusherPersonaMeta
+  >;
+
+export const OBSERVER_PERSONA_MAP: Readonly<Record<ObserverPersonaId, ObserverPersonaMeta>> =
+  Object.fromEntries(OBSERVER_PERSONAS.map((p) => [p.id, p])) as Record<
+    ObserverPersonaId,
+    ObserverPersonaMeta
+  >;
 
 export const MEMORY_SHARDS: ReadonlyArray<MemoryShardMeta> = [
   {
@@ -261,6 +328,8 @@ export class RoguelikeRun {
   private phase: RoguelikePhase = 'INACTIVE';
   private nodeIndex = 0;
   private selectedDepths: DepthModifierId[] = [];
+  private pusherPersona: PusherPersonaId = 'DEFAULT';
+  private observerPersona: ObserverPersonaId = 'DEFAULT';
   private ownedShards: MemoryShardId[] = [];
   private rewardChoices: MemoryShardId[] = [];
   private allyHp: Record<string, number> = {
@@ -281,6 +350,16 @@ export class RoguelikeRun {
     this.totalTurns = 0;
     this.totalUndos = 0;
     this.ending = null;
+  }
+
+  public setPusherPersona(id: PusherPersonaId): void {
+    if (this.phase !== 'PREP') return;
+    this.pusherPersona = id;
+  }
+
+  public setObserverPersona(id: ObserverPersonaId): void {
+    if (this.phase !== 'PREP') return;
+    this.observerPersona = id;
   }
 
   public toggleDepth(id: DepthModifierId): void {
@@ -329,6 +408,11 @@ export class RoguelikeRun {
         if (carried !== undefined) {
           unit.hp = Math.max(1, Math.min(unit.maxHp, carried));
         }
+        if (unit.role === 'PUSHER') {
+          unit.name = PUSHER_PERSONA_MAP[this.pusherPersona].unitName;
+        } else if (unit.role === 'OBSERVER') {
+          unit.name = OBSERVER_PERSONA_MAP[this.observerPersona].unitName;
+        }
       }
     }
     return config;
@@ -338,6 +422,8 @@ export class RoguelikeRun {
     return {
       shards: [...this.ownedShards],
       depths: [...this.selectedDepths],
+      pusherPersona: this.pusherPersona,
+      observerPersona: this.observerPersona,
       seed: ((this.runSeed + this.nodeIndex * 7919) >>> 0) || 104729,
     };
   }
@@ -396,6 +482,8 @@ export class RoguelikeRun {
       totalNodes: ROGUELIKE_NODES.length,
       currentNode: this.getCurrentNode(),
       selectedDepths: [...this.selectedDepths],
+      pusherPersona: this.pusherPersona,
+      observerPersona: this.observerPersona,
       ownedShards: [...this.ownedShards],
       rewardChoices: [...this.rewardChoices],
       allyHp: { ...this.allyHp },
