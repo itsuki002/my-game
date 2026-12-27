@@ -26,7 +26,9 @@ export interface DioramaResult {
   lampLightPositions: THREE.Vector3[];
   emissiveBulbs: THREE.MeshStandardMaterial[];
   portal: {
-    targetBiomeId: 'town' | 'station' | 'library';
+    targetBiomeId: 'town' | 'meadow' | 'station' | 'library';
+    portalId?: string;
+    exitDirection?: { x: number; z: number };
     label: string;
     position: THREE.Vector3;
     interactRadius: number;
@@ -42,7 +44,7 @@ export interface DioramaResult {
     platformTopY: number;
     trackTopY: number;
   };
-  update: (elapsed: number, camera?: THREE.Camera) => void;
+  update: (elapsed: number, camera?: THREE.Camera, dt?: number) => void;
   dispose: () => void;
 }
 

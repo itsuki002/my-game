@@ -35,7 +35,7 @@ export interface StationSceneContext {
   tacticalGrid: TacticalGridHandle;
   tacticalUnits: TacticalUnitsViewHandle;
   container: HTMLElement;
-  loadBiome: (biome: BiomeDefinition) => void;
+  loadBiome: (biome: BiomeDefinition, spawnOverride?: { x: number; z: number }) => void;
   setActiveGridSpec: (spec: { originX: number; originZ: number; cols: number; rows: number; cellSize: number; elevation?: number }) => void;
   setObserverPersona: (persona: ObserverPersonaId) => void;
   getPersonaAvatars: () => PersonaAvatarUrls;
@@ -73,12 +73,19 @@ export function initStationScene(
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(initialBiome.atmosphere.backgroundColor);
-  scene.fog = new THREE.FogExp2(
-    initialBiome.atmosphere.fogColor,
-    initialBiome.atmosphere.fogDensity,
-  );
+  scene.fog =
+    initialBiome.atmosphere.fogMode === 'linear'
+      ? new THREE.Fog(
+          initialBiome.atmosphere.fogColor,
+          initialBiome.atmosphere.fogNear ?? 28,
+          initialBiome.atmosphere.fogFar ?? 84,
+        )
+      : new THREE.FogExp2(
+          initialBiome.atmosphere.fogColor,
+          initialBiome.atmosphere.fogDensity,
+        );
 
-  const camera = new THREE.PerspectiveCamera(BASE_FOV, width / height, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, width / height, 0.1, 200);
   camera.position.copy(BASE_CAMERA_TARGET).add(BASE_CAMERA_OFFSET);
   camera.lookAt(BASE_CAMERA_TARGET);
 
@@ -207,7 +214,10 @@ export function initStationScene(
   const applyAtmosphereLights = (biome: BiomeDefinition) => {
     const atm = biome.atmosphere;
     scene.background = new THREE.Color(atm.backgroundColor);
-    scene.fog = new THREE.FogExp2(atm.fogColor, atm.fogDensity);
+    scene.fog =
+      atm.fogMode === 'linear'
+        ? new THREE.Fog(atm.fogColor, atm.fogNear ?? 28, atm.fogFar ?? 84)
+        : new THREE.FogExp2(atm.fogColor, atm.fogDensity);
 
     postProcess.setParams({
       bloomStrength: atm.bloomStrength ?? 0.35,
@@ -345,7 +355,7 @@ export function initStationScene(
       }
     }
 
-    diorama.update(elapsed, camera);
+    diorama.update(elapsed, camera, simDt);
     frameHook?.(simDt, elapsed);
     character.update(simDt, elapsed, camera);
     const obsPos = character.getPosition();
@@ -407,7 +417,7 @@ export function initStationScene(
     tacticalGrid,
     tacticalUnits,
     container,
-    loadBiome(biome: BiomeDefinition) {
+    loadBiome(biome: BiomeDefinition, spawnOverride?: { x: number; z: number }) {
       // Strictly release GPU memory of previous biome before allocating next
       disposeCurrentBiomeResources();
 
@@ -436,11 +446,13 @@ export function initStationScene(
       scene.add(tacticalUnits.group);
 
       const walkSpeed = (biome.worldWidth ?? 8) > 12 ? 3.25 : 2.35;
+      const spawnX = spawnOverride?.x ?? biome.exploreSpawn.x;
+      const spawnZ = spawnOverride?.z ?? biome.exploreSpawn.z;
       character.reconfigure(
         diorama.obstacles,
         diorama.platformBounds,
-        biome.exploreSpawn.x,
-        biome.exploreSpawn.z,
+        spawnX,
+        spawnZ,
         diorama.getElevation,
         walkSpeed,
       );

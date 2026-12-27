@@ -2,6 +2,7 @@ import type { SceneMode } from '../bridge/SceneBridge';
 
 export interface ModeToggleHandle {
   setMode: (mode: SceneMode) => void;
+  setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -27,6 +28,10 @@ export function mountModeToggle(
     setMode(mode: SceneMode) {
       btn.textContent = BUTTON_LABELS[mode];
       btn.classList.toggle('is-tactical', mode === 'TACTICAL');
+    },
+    setVisible(visible: boolean) {
+      btn.hidden = !visible;
+      btn.style.display = visible ? '' : 'none';
     },
     dispose() {
       btn.removeEventListener('click', onToggle);

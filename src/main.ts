@@ -1,7 +1,12 @@
 import './style.css';
-import { BIOME_LIST, getBiome } from './biomes';
+import { OVERWORLD_BIOME_LIST, getBiome } from './biomes';
 import { createSceneBridge } from './bridge/SceneBridge';
-import { CHEST_PLATEAU_ID } from './logic/RpgInventory';
+import { OVERWORLD_TO_BIOME_ID } from './logic/OverworldMap';
+import {
+  CHEST_MEADOW_ID,
+  CHEST_PLATEAU_ID,
+  RpgProfileManager,
+} from './logic/RpgInventory';
 import { initStationScene } from './render/SceneSetup';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
 import { mountDialogueUI } from './ui/DialogueUI';
@@ -19,13 +24,14 @@ if (!appRoot) {
   throw new Error('Missing #app mount node.');
 }
 
-const initialBiome = getBiome('town');
+const rpgProfile = new RpgProfileManager();
+const initialBiome = getBiome(OVERWORLD_TO_BIOME_ID[rpgProfile.getState().currentRegion]);
 const sceneCtx = initStationScene(appRoot, initialBiome);
-const bridge = createSceneBridge(sceneCtx);
+const bridge = createSceneBridge(sceneCtx, rpgProfile);
 
 const label = mountOverlayLabel(
   appRoot,
-  BIOME_LIST.map((b) => ({ id: b.id, name: b.name })),
+  OVERWORLD_BIOME_LIST.map((b) => ({ id: b.id, name: b.name })),
   bridge.getBiomeId(),
   bridge.getMode(),
   (biomeId) => bridge.switchBiome(biomeId),
@@ -101,6 +107,11 @@ const syncChrome = () => {
   const inRogueBattle = appMode === 'ROGUELIKE' && snap.phase === 'BATTLE';
   const showTactical = appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL';
   const showExploreTopRight = appMode === 'RPG' && mode === 'EXPLORE';
+  const currentBiome = getBiome(bridge.getBiomeId());
+  const showModeToggle =
+    appMode === 'ROGUELIKE'
+      ? inRogueBattle
+      : currentBiome.hasTacticalMode !== false || mode === 'TACTICAL';
 
   topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
@@ -114,6 +125,7 @@ const syncChrome = () => {
     label.setState(bridge.getBiomeId(), mode, bridge.getActiveZoneName());
   }
   toggle.setMode(mode);
+  toggle.setVisible(showModeToggle);
   rotateControls.setMode(mode);
   hud.setVisible(showTactical);
   if (!showTactical) enemyInspector.render(null);
@@ -247,9 +259,39 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       speaker: '写生少女',
       pages: [
         '河镇一到午后，屋瓦和石板的影子就会变得特别干净，很适合拿来画微缩风景呢。',
-        '听说西南角那扇旧木门通向黄昏里的「失焦站台」，再往深处还有一座尘埃浮动的「静默书库」。',
+        '顺着水岸东头的木拱门走过石桥，就是阳光通透的「风车草坡」；要是想探探深层里的奇异回响，在河边长椅小憩片刻就能进入「深层推演」呢。',
       ],
     });
+    return;
+  }
+
+  if (item.kind === 'npc_chen') {
+    const count = bridge.recordNpcTalk('npc-chen');
+    const meadowOpened = profile.openedChests.includes(CHEST_MEADOW_ID);
+    if (count === 1) {
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '呀，是从晴昼河镇走石桥上来的客人吧！今天坡上吹的南风正舒坦，风车转得不急不缓。',
+          '平日里我替镇上林伯磨些面粉，顺便照看这架老风车。从坡边往西瞧，还能望见河镇那一排红瓦屋顶呢。',
+          '对了，风车后头的草坪边留着一只旧木箱，旁边那几堆石叠路标也有些年头了——你有空绕过去歇歇脚、看看里头吧。',
+        ],
+      });
+    } else if (!meadowOpened) {
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '顺着风车旁边的草坪绕到后头，就能看见那只旧木箱啦，里面的小玩意儿兴许用得上。',
+        ],
+      });
+    } else {
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '风车转轴上完油，下午就能安静转到日落啦。下回从晴昼镇上来吹风，随时找我聊天！',
+        ],
+      });
+    }
     return;
   }
 
@@ -260,6 +302,19 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       pages: [
         res.ok
           ? `打开了覆着微尘的旧木箱！${res.message}。可在右上角「整备」中为角色穿戴。`
+          : res.message,
+      ],
+    });
+    return;
+  }
+
+  if (item.kind === 'chest_meadow') {
+    const res = bridge.openChest(CHEST_MEADOW_ID);
+    dialogueUI.open({
+      speaker: '草坡旧木箱',
+      pages: [
+        res.ok
+          ? `打开了风车后方的旧木箱！${res.message}。可在右上角「整备」查看。`
           : res.message,
       ],
     });
@@ -294,8 +349,8 @@ const unsubPortal = bridge.onPortalPromptChange((text) => {
   }
 });
 
-const unsubFade = bridge.onFadeChange((faded) => {
-  fadeOverlay.setFadedOut(faded);
+const unsubFade = bridge.onFadeChange((faded, tone) => {
+  fadeOverlay.setFadedOut(faded, tone);
 });
 
 let hasBossBar = false;

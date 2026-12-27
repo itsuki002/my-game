@@ -26,6 +26,7 @@ export interface PixelCharacterHandle {
   ) => void;
   setDimmed: (dimmed: boolean) => void;
   setSpriteTexture: (baseTex: THREE.CanvasTexture) => void;
+  setFacingWorldDir: (dirX: number, dirZ: number, camera: THREE.Camera) => void;
   getPosition: () => THREE.Vector3;
   update: (dt: number, elapsed: number, camera: THREE.Camera) => void;
   dispose: () => void;
@@ -338,6 +339,21 @@ export function createPixelCharacter(
       standeeMat.emissiveMap = spriteTex;
       standeeMat.needsUpdate = true;
       prev.dispose();
+    },
+
+    setFacingWorldDir(dirX: number, dirZ: number, camera: THREE.Camera) {
+      camera.getWorldDirection(camForward);
+      camForward.y = 0;
+      if (camForward.lengthSq() > 0.0001) {
+        camForward.normalize();
+        camRight.crossVectors(camForward, worldUp).normalize();
+      } else {
+        camRight.set(1, 0, 0);
+      }
+      const screenRightDelta = dirX * camRight.x + dirZ * camRight.z;
+      if (Math.abs(screenRightDelta) > 0.0001) {
+        setFacing(screenRightDelta < 0);
+      }
     },
 
     getPosition() {

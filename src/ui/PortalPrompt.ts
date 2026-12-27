@@ -31,7 +31,7 @@ export function mountPortalPrompt(
 }
 
 export interface BiomeFadeHandle {
-  setFadedOut: (faded: boolean) => void;
+  setFadedOut: (faded: boolean, tone?: 'dark' | 'warm') => void;
   dispose: () => void;
 }
 
@@ -41,7 +41,10 @@ export function mountBiomeFadeOverlay(container: HTMLElement): BiomeFadeHandle {
   container.appendChild(curtain);
 
   return {
-    setFadedOut(faded: boolean) {
+    setFadedOut(faded: boolean, tone: 'dark' | 'warm' = 'dark') {
+      if (faded) {
+        curtain.classList.toggle('is-warm-light', tone === 'warm');
+      }
       curtain.classList.toggle('is-active', faded);
     },
     dispose() {

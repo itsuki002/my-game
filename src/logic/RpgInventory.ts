@@ -1,3 +1,7 @@
+import {
+  isOverworldRegion,
+  type OverworldRegionId,
+} from './OverworldMap.ts';
 import type {
   AllyUnitId,
   ConsumableBag,
@@ -13,6 +17,9 @@ export const INITIAL_RPG_GOLD = 60;
 export const RPG_VICTORY_GOLD = 25;
 export const CHEST_PLATEAU_ID = 'plateau-chest';
 export const CHEST_PLATEAU_GOLD = 30;
+export const CHEST_MEADOW_ID = 'meadow-chest';
+export const CHEST_MEADOW_GOLD = 35;
+export const CHEST_MEADOW_CONSUMABLE: ConsumableId = 'POCKET_SPRING';
 export const QUEST_PARCEL_GOLD = 40;
 export const RPG_STORAGE_KEY = 'hd2d_sunny_town_rpg_profile_v1';
 
@@ -40,6 +47,8 @@ export interface RpgProfileState {
   loadouts: RpgLoadoutMap;
   openedChests: string[];
   questState: QuestStatus;
+  currentRegion: OverworldRegionId;
+  npcDialogueProgress: Record<string, number>;
 }
 
 export interface StorageLike {
@@ -164,6 +173,8 @@ export function createInitialRpgProfile(): RpgProfileState {
     },
     openedChests: [],
     questState: 'NOT_STARTED',
+    currentRegion: 'sunny_town',
+    npcDialogueProgress: {},
   };
 }
 
@@ -241,6 +252,20 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
   ) {
     base.questState = obj.questState;
   }
+  if (typeof obj.currentRegion === 'string' && isOverworldRegion(obj.currentRegion)) {
+    base.currentRegion = obj.currentRegion;
+  } else {
+    base.currentRegion = 'sunny_town';
+  }
+  if (obj.npcDialogueProgress && typeof obj.npcDialogueProgress === 'object' && !Array.isArray(obj.npcDialogueProgress)) {
+    const progress: Record<string, number> = {};
+    for (const [npcId, count] of Object.entries(obj.npcDialogueProgress)) {
+      if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+        progress[npcId] = Math.floor(count);
+      }
+    }
+    base.npcDialogueProgress = progress;
+  }
   return base;
 }
 
@@ -249,6 +274,7 @@ export interface RpgActionResult {
   message: string;
   goldDelta?: number;
   equipmentGained?: EquipmentId;
+  consumableGained?: ConsumableId;
 }
 
 export class RpgProfileManager {
@@ -366,21 +392,74 @@ export class RpgProfileManager {
     if (this.state.openedChests.includes(chestId)) {
       return { ok: false, message: '宝箱已经空了' };
     }
-    if (chestId !== CHEST_PLATEAU_ID) {
-      return { ok: false, message: '未知的宝箱' };
+    if (chestId === CHEST_PLATEAU_ID) {
+      this.state.openedChests.push(chestId);
+      this.state.gold += CHEST_PLATEAU_GOLD;
+      if (!this.state.ownedEquipment.includes('BOOT_WADING')) {
+        this.state.ownedEquipment.push('BOOT_WADING');
+      }
+      this.persist();
+      return {
+        ok: true,
+        message: `获得 ${CHEST_PLATEAU_GOLD} G 与鞋履「涉水短靴」`,
+        goldDelta: CHEST_PLATEAU_GOLD,
+        equipmentGained: 'BOOT_WADING',
+      };
     }
-    this.state.openedChests.push(chestId);
-    this.state.gold += CHEST_PLATEAU_GOLD;
-    if (!this.state.ownedEquipment.includes('BOOT_WADING')) {
-      this.state.ownedEquipment.push('BOOT_WADING');
+    if (chestId === CHEST_MEADOW_ID) {
+      this.state.openedChests.push(chestId);
+      if (this.state.consumables[CHEST_MEADOW_CONSUMABLE] < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_MEADOW_GOLD;
+        this.state.consumables[CHEST_MEADOW_CONSUMABLE] += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `获得 ${CHEST_MEADOW_GOLD} G 与「${CONSUMABLE_MAP[CHEST_MEADOW_CONSUMABLE].name}」×1`,
+          goldDelta: CHEST_MEADOW_GOLD,
+          consumableGained: CHEST_MEADOW_CONSUMABLE,
+        };
+      }
+      if (this.state.consumables.HOT_COCOA < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_MEADOW_GOLD;
+        this.state.consumables.HOT_COCOA += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `便携弹簧已满，改获 ${CHEST_MEADOW_GOLD} G 与「${CONSUMABLE_MAP.HOT_COCOA.name}」×1`,
+          goldDelta: CHEST_MEADOW_GOLD,
+          consumableGained: 'HOT_COCOA',
+        };
+      }
+      const fallbackGold = CHEST_MEADOW_GOLD + 15;
+      this.state.gold += fallbackGold;
+      this.persist();
+      return {
+        ok: true,
+        message: `随身道具已满，折换获得 ${fallbackGold} G`,
+        goldDelta: fallbackGold,
+      };
     }
+    return { ok: false, message: '未知的宝箱' };
+  }
+
+  public setCurrentRegion(regionId: OverworldRegionId): RpgActionResult {
+    if (!isOverworldRegion(regionId)) {
+      return { ok: false, message: '未知的表世界区域' };
+    }
+    this.state.currentRegion = regionId;
     this.persist();
-    return {
-      ok: true,
-      message: `获得 ${CHEST_PLATEAU_GOLD} G 与鞋履「涉水短靴」`,
-      goldDelta: CHEST_PLATEAU_GOLD,
-      equipmentGained: 'BOOT_WADING',
-    };
+    return { ok: true, message: `已切换至区域 ${regionId}` };
+  }
+
+  public recordNpcTalk(npcId: string): number {
+    const next = (this.state.npcDialogueProgress[npcId] ?? 0) + 1;
+    this.state.npcDialogueProgress[npcId] = next;
+    this.persist();
+    return next;
+  }
+
+  public getNpcTalkCount(npcId: string): number {
+    return this.state.npcDialogueProgress[npcId] ?? 0;
   }
 
   public acceptParcelQuest(): RpgActionResult {

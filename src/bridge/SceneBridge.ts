@@ -7,6 +7,13 @@ import type {
   WorldInteractable,
 } from '../biomes/BiomeTypes';
 import {
+  BIOME_TO_OVERWORLD_ID,
+  getOverworldRegion,
+  isOverworldBiomeId,
+  resolveOverworldPortal,
+} from '../logic/OverworldMap';
+import {
+  CHEST_MEADOW_ID,
   CHEST_PLATEAU_ID,
   RPG_VICTORY_GOLD,
   RpgProfileManager,
@@ -68,7 +75,7 @@ export interface SceneBridgeHandle {
   setMode: (nextMode: SceneMode) => void;
   toggleMode: () => void;
   enterTacticalZone: (zoneId?: string) => void;
-  switchBiome: (targetId: BiomeId) => void;
+  switchBiome: (targetId: BiomeId, portalId?: string) => void;
   rotateCamera: (stepDelta: -1 | 1) => void;
   activatePortal: () => void;
   activateExplorePrompt: () => void;
@@ -85,6 +92,7 @@ export interface SceneBridgeHandle {
   equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
   unequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
   openChest: (chestId: string) => RpgActionResult;
+  recordNpcTalk: (npcId: string) => number;
   acceptParcelQuest: () => RpgActionResult;
   collectParcel: () => RpgActionResult;
   completeParcelQuest: () => RpgActionResult;
@@ -99,7 +107,7 @@ export interface SceneBridgeHandle {
   onModeChange: (listener: (mode: SceneMode) => void) => () => void;
   onBiomeChange: (listener: (biomeId: BiomeId) => void) => () => void;
   onPortalPromptChange: (listener: (label: string | null) => void) => () => void;
-  onFadeChange: (listener: (faded: boolean) => void) => () => void;
+  onFadeChange: (listener: (faded: boolean, tone?: 'dark' | 'warm') => void) => () => void;
   onHudChange: (listener: (state: TacticalHUDState) => void) => () => void;
   onToast: (listener: (message: string) => void) => () => void;
   onApGain: (listener: (info: ApGainVisualEvent) => void) => () => void;
@@ -167,7 +175,10 @@ function offsetFromSpherical(
   return out;
 }
 
-export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
+export function createSceneBridge(
+  ctx: StationSceneContext,
+  existingProfile?: RpgProfileManager,
+): SceneBridgeHandle {
   // Note: Always read ctx.diorama, ctx.tacticalGrid, ctx.tacticalUnits dynamically
   // because ctx.loadBiome() and ctx.setActiveGridSpec() replace them.
   const { camera, renderer, controls, character, container } = ctx;
@@ -211,7 +222,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     return best;
   };
 
-  const rpgProfile = new RpgProfileManager();
+  const rpgProfile = existingProfile ?? new RpgProfileManager();
   const getRpgBattleOptions = (): RpgBattleOptions => {
     const p = rpgProfile.getState();
     return {
@@ -223,6 +234,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     const p = rpgProfile.getState();
     ctx.diorama.syncWorldState?.({
       chestOpened: p.openedChests.includes(CHEST_PLATEAU_ID),
+      meadowChestOpened: p.openedChests.includes(CHEST_MEADOW_ID),
       parcelVisible: p.questState === 'ACCEPTED',
     });
   };
@@ -266,7 +278,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
   const modeListeners = new Set<(mode: SceneMode) => void>();
   const biomeListeners = new Set<(biomeId: BiomeId) => void>();
   const portalListeners = new Set<(label: string | null) => void>();
-  const fadeListeners = new Set<(faded: boolean) => void>();
+  const fadeListeners = new Set<(faded: boolean, tone?: 'dark' | 'warm') => void>();
   const hudListeners = new Set<(state: TacticalHUDState) => void>();
   const toastListeners = new Set<(message: string) => void>();
   const apGainListeners = new Set<(info: ApGainVisualEvent) => void>();
@@ -656,8 +668,22 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     const aspect = Math.max(w / Math.max(h, 1), 0.1);
     const initPose = computePresetPose('EXPLORE', w, h);
     applyPoseImmediate(initPose, aspect);
+    if (isOverworldBiomeId(ctx.currentBiome.id)) {
+      const def = getOverworldRegion(BIOME_TO_OVERWORLD_ID[ctx.currentBiome.id]);
+      character.setFacingWorldDir(def.defaultSpawn.facing === 'E' ? 1 : -1, 0, camera);
+    }
     ctx.setCutoutEnabled(true);
   }
+
+  let portalPushAnim: {
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    startDist: number;
+    endDist: number;
+    pitch: number;
+    age: number;
+    duration: number;
+  } | null = null;
 
   let transition: {
     startTarget: THREE.Vector3;
@@ -1273,6 +1299,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
   const enterTacticalZone = (zoneId?: string) => {
     if (isSwitchingBiome) return;
+    if (appMode === 'RPG' && ctx.currentBiome.hasTacticalMode === false) return;
 
     const zones = getZonesForCurrentBiome();
     const heroPos = character.getPosition();
@@ -1433,17 +1460,28 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     }
   };
 
-  // --- Multi-Biome Soft Transition (0.35s fade out -> dispose & swap -> 0.35s fade in) ---
-  const switchBiome = (targetId: BiomeId) => {
+  // --- Overworld Bidirectional Transition (0.28s camera push + warm fade -> dispose & swap -> fade in) ---
+  const switchBiome = (targetId: BiomeId, portalId?: string) => {
     if (
       appMode === 'ROGUELIKE' ||
       isSwitchingBiome ||
       targetId === ctx.currentBiome.id ||
-      mode !== 'EXPLORE'
+      mode !== 'EXPLORE' ||
+      !isOverworldBiomeId(targetId)
     ) {
       return;
     }
+
+    const fromRegion = isOverworldBiomeId(ctx.currentBiome.id)
+      ? BIOME_TO_OVERWORLD_ID[ctx.currentBiome.id]
+      : null;
+    const toRegion = BIOME_TO_OVERWORLD_ID[targetId];
+    const portalDef =
+      fromRegion && portalId ? resolveOverworldPortal(fromRegion, portalId) : null;
+    const spawn = portalDef ? portalDef.targetSpawn : getOverworldRegion(toRegion).defaultSpawn;
+
     isSwitchingBiome = true;
+    controls.enabled = false;
     clearPlaybackTimers();
     setInspectedEnemy(null);
     pressedKeys.clear();
@@ -1451,15 +1489,37 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
     forcedPrompt = null;
     setExplorePrompt(null);
 
-    for (const cb of fadeListeners) cb(true);
+    if (portalDef) {
+      const startDist = Math.max(camera.position.distanceTo(controls.target), 1.0);
+      const startTarget = controls.target.clone();
+      const endTarget = startTarget
+        .clone()
+        .add(new THREE.Vector3(portalDef.exitDirection.x * 1.4, 0, portalDef.exitDirection.z * 1.4));
+      portalPushAnim = {
+        startTarget,
+        endTarget,
+        startDist,
+        endDist: Math.max(6.2, startDist - 1.35),
+        pitch: EXPLORE_PITCH,
+        age: 0,
+        duration: 0.28,
+      };
+    } else {
+      portalPushAnim = null;
+    }
+
+    for (const cb of fadeListeners) cb(true, 'warm');
 
     if (switchTimer !== null) window.clearTimeout(switchTimer);
     switchTimer = window.setTimeout(() => {
       switchTimer = null;
+      portalPushAnim = null;
+
       const targetBiome = getBiome(targetId);
-      ctx.loadBiome(targetBiome);
+      ctx.loadBiome(targetBiome, { x: spawn.x, z: spawn.z });
       ctx.setObserverPersona('DEFAULT');
-      syncWorldInteractableVisuals();
+      rpgProfile.setCurrentRegion(toRegion);
+      emitRpgProfile();
 
       activeZone = getZonesForCurrentBiome()[0];
       loadedZoneId = activeZone.id;
@@ -1487,6 +1547,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       const aspect = Math.max(w / Math.max(h, 1), 0.1);
       const pose = computePresetPose('EXPLORE', w, h);
       applyPoseImmediate(pose, aspect);
+      character.setFacingWorldDir(spawn.facing === 'E' ? 1 : -1, 0, camera);
       controls.enabled = true;
       ctx.setCutoutEnabled(true);
 
@@ -1495,11 +1556,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
 
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          for (const cb of fadeListeners) cb(false);
+          for (const cb of fadeListeners) cb(false, 'warm');
           isSwitchingBiome = false;
         });
       });
-    }, BIOME_FADE_MS);
+    }, 300);
   };
 
   // --- Phase 9 Standalone Roguelike Mode 「深层推演」 ---
@@ -1664,7 +1725,7 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       mode = 'EXPLORE';
 
       if (restore && ctx.currentBiome.id !== restore.biomeId) {
-        ctx.loadBiome(getBiome(restore.biomeId));
+        ctx.loadBiome(getBiome(restore.biomeId), { x: restore.heroX, z: restore.heroZ });
       }
       ctx.setObserverPersona('DEFAULT');
       syncWorldInteractableVisuals();
@@ -2072,10 +2133,16 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
             }
           } else if (pickPortal(e.clientX, e.clientY)) {
             const p = ctx.diorama.portal;
-            character.moveTo(p.position.x, p.position.z);
-            const prompt: ExplorePrompt = { kind: 'portal', label: p.label };
-            forcedPrompt = prompt;
-            setExplorePrompt(prompt);
+            const pos = character.getPosition();
+            const d = Math.hypot(pos.x - p.position.x, pos.z - p.position.z);
+            if (d <= p.interactRadius + 0.85) {
+              switchBiome(p.targetBiomeId, p.portalId);
+            } else {
+              character.moveTo(p.position.x, p.position.z);
+              const prompt: ExplorePrompt = { kind: 'portal', label: p.label };
+              forcedPrompt = prompt;
+              setExplorePrompt(prompt);
+            }
           } else {
             const point = pickWalkableTop(e.clientX, e.clientY);
             if (point) {
@@ -2282,6 +2349,21 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
       }
     }
 
+    if (portalPushAnim) {
+      portalPushAnim.age += dt;
+      const rawT = Math.min(portalPushAnim.age / portalPushAnim.duration, 1);
+      const eased = easeInOutCubic(rawT);
+      controls.target.lerpVectors(portalPushAnim.startTarget, portalPushAnim.endTarget, eased);
+      const curDist = THREE.MathUtils.lerp(
+        portalPushAnim.startDist,
+        portalPushAnim.endDist,
+        eased,
+      );
+      offsetFromSpherical(currentYaw, portalPushAnim.pitch, curDist, curOffset);
+      camera.position.copy(controls.target).add(curOffset);
+      camera.lookAt(controls.target);
+    }
+
     if (transition) {
       transition.age += dt;
       const rawT = Math.min(transition.age / transition.duration, 1);
@@ -2449,18 +2531,19 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         exitRoguelikeToRpg();
         return;
       }
+      if (mode === 'EXPLORE' && ctx.currentBiome.hasTacticalMode === false) return;
       applyMode(mode === 'EXPLORE' ? 'TACTICAL' : 'EXPLORE');
     },
     enterTacticalZone,
     switchBiome,
     rotateCamera,
     activatePortal() {
-      switchBiome(ctx.diorama.portal.targetBiomeId);
+      switchBiome(ctx.diorama.portal.targetBiomeId, ctx.diorama.portal.portalId);
     },
     activateExplorePrompt() {
       if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG' || isOverlayModalOpen) return;
       if (activePrompt.kind === 'portal') {
-        switchBiome(ctx.diorama.portal.targetBiomeId);
+        switchBiome(ctx.diorama.portal.targetBiomeId, ctx.diorama.portal.portalId);
       } else if (activePrompt.kind === 'interactable') {
         activateInteractable(activePrompt.interactable);
       } else {
@@ -2514,6 +2597,11 @@ export function createSceneBridge(ctx: StationSceneContext): SceneBridgeHandle {
         emitRpgProfile();
       }
       return res;
+    },
+    recordNpcTalk(npcId: string) {
+      const count = rpgProfile.recordNpcTalk(npcId);
+      emitRpgProfile();
+      return count;
     },
     acceptParcelQuest() {
       const res = rpgProfile.acceptParcelQuest();

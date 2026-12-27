@@ -4,7 +4,7 @@ import type { ParticleMode } from '../render/AtmosphereParticles';
 import type { PixelTextures } from '../render/PixelTextureGen';
 import type { DioramaResult } from '../render/StationDiorama';
 
-export type BiomeId = 'town' | 'station' | 'library';
+export type BiomeId = 'town' | 'meadow' | 'station' | 'library';
 
 export interface ParticleBounds {
   minX: number;
@@ -19,6 +19,9 @@ export interface BiomeAtmosphere {
   backgroundColor: string;
   fogColor: string;
   fogDensity: number;
+  fogMode?: 'exp2' | 'linear';
+  fogNear?: number;
+  fogFar?: number;
   hemiSkyColor: string;
   hemiGroundColor: string;
   hemiIntensity: number;
@@ -41,6 +44,8 @@ export interface BiomeAtmosphere {
 
 export interface PortalAnchor {
   targetBiomeId: BiomeId;
+  portalId?: string;
+  exitDirection?: { x: number; z: number };
   label: string;
   position: THREE.Vector3;
   interactRadius: number;
@@ -72,7 +77,9 @@ export type WorldInteractableKind =
   | 'npc_lin'
   | 'npc_fisherman'
   | 'npc_painter'
+  | 'npc_chen'
   | 'chest_plateau'
+  | 'chest_meadow'
   | 'quest_parcel'
   | 'bench_rest';
 
@@ -91,7 +98,11 @@ export interface BiomeDioramaResult extends DioramaResult {
   anomalyPosition: THREE.Vector3;
   anomalies?: AnomalyAnchor[];
   interactables?: WorldInteractable[];
-  syncWorldState?: (state: { chestOpened: boolean; parcelVisible: boolean }) => void;
+  syncWorldState?: (state: {
+    chestOpened: boolean;
+    meadowChestOpened?: boolean;
+    parcelVisible: boolean;
+  }) => void;
   walkableMeshes?: THREE.Object3D[];
   getElevation?: (x: number, z: number) => number;
 }
@@ -103,6 +114,7 @@ export interface BiomeDefinition {
   exploreSpawn: { x: number; z: number };
   worldWidth?: number;
   worldDepth?: number;
+  hasTacticalMode?: boolean;
   tacticalStage: StageConfig;
   tacticalZones?: TacticalZone[];
   buildDiorama: (sharedTextures: PixelTextures) => BiomeDioramaResult;

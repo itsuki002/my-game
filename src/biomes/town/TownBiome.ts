@@ -535,7 +535,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     [11.8, 0.8, -3.5, 0.9], [-12.0, 0.0, 3.8, 0.96], [-11.8, 0.0, 8.6, 1.08],
     [-9.2, 0.0, 8.8, 0.9], [-5.2, 0.0, 8.9, 0.86], [-3.2, 0.0, 4.4, 0.82],
     [7.5, 0.0, 4.3, 0.92], [8.8, 0.0, 8.7, 1.05], [11.8, 0.0, 8.4, 0.98],
-    [11.8, 0.0, 4.2, 0.88], [-7.5, 0.0, -0.4, 0.78], [7.8, 0.0, -0.4, 0.8],
+    [12.6, 0.0, 5.75, 0.92], [13.8, 0.0, 2.35, 0.95], [14.2, 0.0, 5.95, 1.06],
+    [-7.5, 0.0, -0.4, 0.78], [7.8, 0.0, -0.4, 0.8],
     [-2.4, 0.0, -0.45, 0.72], [2.6, 0.0, -0.45, 0.74],
   ];
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.72, 6));
@@ -646,29 +647,218 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     lampLightPositions.push(l.lightPos);
   }
 
-  // --- 11. Portal Anchor Door (「前往：失焦站台」) on South-West Waterfront ---
-  const doorGroup = new THREE.Group();
-  doorGroup.position.set(-7.2, 0.0, 6.2);
-  doorGroup.rotation.y = 0.28;
+  // --- 11. East Real-World Exit (Stone Arched Bridge + Vine Timber Arch + Signpost -> 「风车草坡」) ---
+  const createEastSignTex = (): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 48;
+    const g = c.getContext('2d');
+    if (g) {
+      g.fillStyle = '#5c3c22';
+      g.fillRect(0, 0, 96, 48);
+      g.fillStyle = '#a87c4f';
+      g.fillRect(3, 3, 74, 42);
+      // Pointed arrow tip on right (+X direction)
+      g.fillStyle = '#a87c4f';
+      g.beginPath();
+      g.moveTo(77, 3);
+      g.lineTo(93, 24);
+      g.lineTo(77, 45);
+      g.closePath();
+      g.fill();
+      // Cream top highlight grain
+      g.fillStyle = '#d4ad7d';
+      g.fillRect(6, 6, 68, 5);
+      g.fillStyle = '#755030';
+      g.fillRect(6, 36, 68, 4);
+      // Crisp pixel arrow glyph & wooden rivets
+      g.fillStyle = '#3b2414';
+      g.fillRect(62, 22, 16, 4);
+      g.fillRect(72, 16, 4, 16);
+      g.fillRect(76, 19, 4, 10);
+      g.fillRect(80, 22, 4, 4);
+      // Stylized readable text
+      g.fillStyle = '#2d1c10';
+      g.font = 'bold 14px "Noto Serif SC", sans-serif';
+      g.textBaseline = 'middle';
+      g.fillText('风车坡', 10, 24);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    trackedTextures.push(tex);
+    return tex;
+  };
 
-  const doorPanelMat = trackMat(
+  const eastExitGroup = new THREE.Group();
+  const exitZ = 4.05;
+
+  // Cobble apron & eastward arched stone bridge extending past x=13.0 into countryside trail
+  const bridgeDeckTex = clonePixelTexture(townTex.cobbleWet, 4.5, 1.4);
+  trackedTextures.push(bridgeDeckTex);
+  const bridgeDeckMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: bridgeDeckTex, roughness: 0.7, metalness: 0.04 }),
+  );
+  const eastRoadApron = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.2, 0.24, 2.0)),
+    bridgeDeckMat,
+  );
+  eastRoadApron.position.set(12.2, -0.1, exitZ);
+  eastExitGroup.add(eastRoadApron);
+
+  // Arched stone bridge spans (x = 13.0..17.8)
+  const archSpanCount = 6;
+  const archSegGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.28, 1.96));
+  const parapetGeo = trackGeo(new THREE.BoxGeometry(0.88, 0.34, 0.16));
+  for (let i = 0; i < archSpanCount; i++) {
+    const t = i / (archSpanCount - 1);
+    const segX = 13.2 + t * 4.4;
+    const archY = Math.sin(t * Math.PI) * 0.36;
+    const seg = new THREE.Mesh(archSegGeo, bridgeDeckMat);
+    seg.position.set(segX, archY - 0.14, exitZ);
+    seg.rotation.z = Math.cos(t * Math.PI) * 0.14;
+    eastExitGroup.add(seg);
+
+    const railN = new THREE.Mesh(parapetGeo, stoneTrimMat);
+    railN.position.set(segX, archY + 0.16, exitZ - 0.89);
+    const railS = new THREE.Mesh(parapetGeo, stoneTrimMat);
+    railS.position.set(segX, archY + 0.16, exitZ + 0.89);
+    eastExitGroup.add(railN, railS);
+  }
+  // Bridge stone abutments & scenic continuation path curving up toward east meadow
+  const eastAbutmentGeo = trackGeo(new THREE.BoxGeometry(0.9, 1.5, 2.2));
+  const eastAbutmentW = new THREE.Mesh(eastAbutmentGeo, cobbleWallMat);
+  eastAbutmentW.position.set(13.1, -0.82, exitZ);
+  const eastAbutmentE = new THREE.Mesh(eastAbutmentGeo, cobbleWallMat);
+  eastAbutmentE.position.set(17.7, -0.78, exitZ);
+  eastExitGroup.add(eastAbutmentW, eastAbutmentE);
+
+  const eastTrailMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#c4ab7d', roughness: 0.94, metalness: 0.0 }),
+  );
+  const eastTrail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.5, 0.18, 2.0)), eastTrailMat);
+  eastTrail.position.set(22.4, 0.32, exitZ - 0.7);
+  eastTrail.rotation.z = 0.09;
+  eastTrail.rotation.y = 0.16;
+  eastTrail.userData.noCastShadow = true;
+  eastExitGroup.add(eastTrail);
+
+  // Scenic side brook passing underneath the east stone arched bridge
+  const eastBrookTex = clonePixelTexture(townTex.waterTile, 2.2, 10);
+  trackedTextures.push(eastBrookTex);
+  const eastBrookMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#7a5436',
-      emissive: new THREE.Color('#e8c47d'),
-      emissiveIntensity: 0.22,
-      roughness: 0.68,
+      map: eastBrookTex,
+      emissive: new THREE.Color('#2c8499'),
+      emissiveMap: eastBrookTex,
+      emissiveIntensity: 0.16,
+      roughness: 0.42,
+      metalness: 0.05,
+      opacity: 0.86,
+      transparent: true,
     }),
   );
-  const doorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.12, 1.82, 0.2)), darkBeamMat);
-  doorFrame.position.y = 0.91;
-  const doorFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.84, 1.52)), doorPanelMat);
-  doorFace.position.set(0, 0.78, 0.11);
-  const doorLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.26, 0.16, 0.3)), stoneTrimMat);
-  doorLintel.position.set(0, 1.84, 0.02);
-  doorGroup.add(doorFrame, doorFace, doorLintel);
-  group.add(doorGroup);
+  const eastBrook = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.8, 28.0)), eastBrookMat);
+  eastBrook.rotation.x = -Math.PI / 2;
+  eastBrook.position.set(15.4, -0.58, exitZ + 0.5);
+  eastBrook.userData.noCastShadow = true;
+  eastExitGroup.add(eastBrook);
 
-  const portalHitMeshes: THREE.Object3D[] = [doorFrame, doorFace, doorLintel];
+  // Vine-wrapped oak timber archway spanning the road at x = 12.25
+  const archWoodMat = cottageBeamMat;
+  const archRoofMat = roofShingleMat;
+  const archVineMat = foliageWarmMat;
+  const archPostGeo = trackGeo(new THREE.BoxGeometry(0.18, 2.25, 0.18));
+  const archPostN = new THREE.Mesh(archPostGeo, archWoodMat);
+  archPostN.position.set(12.25, 1.125, exitZ - 0.94);
+  const archPostS = new THREE.Mesh(archPostGeo, archWoodMat);
+  archPostS.position.set(12.25, 1.125, exitZ + 0.94);
+  const archBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.22, 2.4)), archWoodMat);
+  archBeam.position.set(12.25, 2.25, exitZ);
+  const archRoofCapA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.1, 2.58)), archRoofMat);
+  archRoofCapA.position.set(12.11, 2.42, exitZ);
+  archRoofCapA.rotation.z = 0.28;
+  const archRoofCapB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.1, 2.58)), archRoofMat);
+  archRoofCapB.position.set(12.39, 2.42, exitZ);
+  archRoofCapB.rotation.z = -0.28;
+  const vineBlockGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.28, 0.42));
+  const vineA = new THREE.Mesh(vineBlockGeo, archVineMat);
+  vineA.position.set(12.25, 2.14, exitZ - 0.72);
+  const vineB = new THREE.Mesh(vineBlockGeo, archVineMat);
+  vineB.position.set(12.25, 1.9, exitZ - 0.86);
+  vineB.scale.set(0.85, 1.25, 0.75);
+  const vineC = new THREE.Mesh(vineBlockGeo, archVineMat);
+  vineC.position.set(12.25, 2.16, exitZ + 0.68);
+  const vineD = new THREE.Mesh(vineBlockGeo, archVineMat);
+  vineD.position.set(12.25, 1.82, exitZ + 0.86);
+  vineD.scale.set(0.85, 1.15, 0.75);
+  const blossomMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#fff3d6', roughness: 0.8, metalness: 0.0 }),
+  );
+  const blossomGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.11));
+  const blossom1 = new THREE.Mesh(blossomGeo, blossomMat);
+  blossom1.position.set(12.42, 2.08, exitZ - 0.76);
+  const blossom2 = new THREE.Mesh(blossomGeo, blossomMat);
+  blossom2.position.set(12.08, 2.12, exitZ + 0.65);
+  eastExitGroup.add(
+    archPostN,
+    archPostS,
+    archBeam,
+    archRoofCapA,
+    archRoofCapB,
+    vineA,
+    vineB,
+    vineC,
+    vineD,
+    blossom1,
+    blossom2,
+  );
+
+  // Directional wooden signpost pointing East -> 「风车草坡」
+  const signPost = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.09, 1.05, 0.09)),
+    darkBeamMat,
+  );
+  signPost.position.set(11.75, 0.525, exitZ - 0.86);
+  const eastSignTex = createEastSignTex();
+  const signBoardMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: eastSignTex, roughness: 0.78, metalness: 0.02 }),
+  );
+  const signBoard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.76, 0.34, 0.07)),
+    signBoardMat,
+  );
+  signBoard.position.set(11.98, 0.92, exitZ - 0.86);
+  signBoard.rotation.y = 0.18;
+  eastExitGroup.add(signPost, signBoard);
+
+  // Generous invisible tap collider spanning archway & bridge entrance
+  const eastHitMat = trackMat(
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  );
+  const eastHitBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 2.5, 2.5)),
+    eastHitMat,
+  );
+  eastHitBox.position.set(12.6, 1.25, exitZ);
+  eastHitBox.userData.noCastShadow = true;
+  eastExitGroup.add(eastHitBox);
+
+  group.add(eastExitGroup);
+
+  const portalHitMeshes: THREE.Object3D[] = [
+    eastHitBox,
+    archPostN,
+    archPostS,
+    archBeam,
+    archRoofCapA,
+    archRoofCapB,
+    signBoard,
+    signPost,
+  ];
 
   // --- 12. Everyday Town NPCs, Shop Stall, Easel, Chest, Parcel & Rest Bench ---
   const npcStandeeGeo = trackGeo(new THREE.PlaneGeometry(0.75, 1.0));
@@ -983,6 +1173,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     anomalyA.hitMeshes[0],
     anomalyB.hitMeshes[0],
     waterPlane,
+    eastBrook,
+    eastHitBox,
     npcLin.bubble,
     npcFisherman.bubble,
     npcPainter.bubble,
@@ -997,7 +1189,143 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     }
   });
 
-  // --- 14. Complete Collision AABBs (keeping bridge, both stairs, Slice A & B clear) ---
+  // --- 13b. Non-Walkable Low-Poly Outer Horizon Ring (eliminates floating-island look) ---
+  const horizonGroup = new THREE.Group();
+  const valleyMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#a8cca0', roughness: 0.98, metalness: 0.0 }),
+  );
+  const valleySkirt = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(165, 165)), valleyMat);
+  valleySkirt.rotation.x = -Math.PI / 2;
+  valleySkirt.position.set(0, -2.35, 0);
+  horizonGroup.add(valleySkirt);
+
+  // Extended sunlit river ribbons continuing West and East past the town cut
+  const extRiverTex = clonePixelTexture(townTex.waterTile, 16, 1.4);
+  trackedTextures.push(extRiverTex);
+  const extRiverMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: extRiverTex,
+      emissive: new THREE.Color('#4fa3b8'),
+      emissiveMap: extRiverTex,
+      emissiveIntensity: 0.16,
+      roughness: 0.45,
+      metalness: 0.04,
+      opacity: 0.88,
+      transparent: true,
+    }),
+  );
+  const extRiverGeo = trackGeo(new THREE.PlaneGeometry(46, 3.6));
+  const riverWestExt = new THREE.Mesh(extRiverGeo, extRiverMat);
+  riverWestExt.rotation.x = -Math.PI / 2;
+  riverWestExt.position.set(-36, -0.36, 1.6);
+  const riverEastExt = new THREE.Mesh(extRiverGeo, extRiverMat);
+  riverEastExt.rotation.x = -Math.PI / 2;
+  riverEastExt.position.set(36, -0.36, 1.6);
+  horizonGroup.add(riverWestExt, riverEastExt);
+
+  // Layered low-poly rolling hills (shared geometries & 3 atmospheric flat-shaded materials)
+  const hillMidGeo = trackGeo(new THREE.DodecahedronGeometry(1, 0));
+  const hillConeGeo = trackGeo(new THREE.ConeGeometry(1, 1.4, 6));
+  const hillMatNear = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#82b072', roughness: 0.96, metalness: 0.0, flatShading: true }),
+  );
+  const hillMatMid = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#75a36e', roughness: 0.96, metalness: 0.0, flatShading: true }),
+  );
+  const hillMatFar = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#9fc2ba', roughness: 0.98, metalness: 0.0, flatShading: true }),
+  );
+
+  const hillDefs: Array<[number, number, number, number, number, number, THREE.Material, boolean]> = [
+    // Near warm-green rolling hills flanking town (especially East hillside rising toward Windmill Meadow)
+    [29, -1.6, -3.5, 11.5, 5.4, 10.0, hillMatNear, false],
+    [26, -1.8, 12.0, 10.0, 3.8, 8.5, hillMatNear, false],
+    [24, -1.4, -18.5, 11.0, 5.2, 9.5, hillMatMid, false],
+    [-25, -1.6, -14.0, 11.5, 4.8, 9.0, hillMatNear, false],
+    [-27, -1.8, 10.5, 9.5, 3.4, 8.0, hillMatMid, false],
+    [-4, -1.5, -24.5, 14.0, 5.6, 8.5, hillMatMid, false],
+    [12, -1.5, -26.5, 12.5, 6.2, 8.5, hillMatNear, false],
+    [-16, -1.6, 25.0, 13.0, 3.2, 8.5, hillMatMid, false],
+    [10, -1.8, 26.5, 12.0, 3.0, 8.5, hillMatNear, false],
+    // Outer paler cyan-sage mountain silhouettes blending into linear horizon fog
+    [48, -1.0, -24, 18, 11.0, 15, hillMatFar, true],
+    [52, -1.2, 16, 16, 9.0, 14, hillMatFar, true],
+    [18, -1.0, -45, 22, 13.5, 16, hillMatFar, true],
+    [-14, -1.0, -48, 24, 14.0, 16, hillMatFar, true],
+    [-44, -1.0, -32, 19, 11.5, 15, hillMatFar, true],
+    [-50, -1.2, 12, 17, 8.5, 14, hillMatFar, true],
+    [-34, -1.4, 42, 18, 8.0, 14, hillMatFar, true],
+    [8, -1.4, 46, 20, 8.2, 14, hillMatFar, true],
+    [40, -1.2, 38, 17, 9.2, 14, hillMatFar, true],
+  ];
+  for (const [hx, hy, hz, sx, sy, sz, mat, isCone] of hillDefs) {
+    const hMesh = new THREE.Mesh(isCone ? hillConeGeo : hillMidGeo, mat);
+    hMesh.position.set(hx, hy + (isCone ? sy * 0.65 : 0), hz);
+    hMesh.scale.set(sx, sy, sz);
+    hMesh.rotation.y = (hx * 0.17 + hz * 0.23);
+    horizonGroup.add(hMesh);
+  }
+
+  // Distant hillside tree silhouettes (1 InstancedMesh draw call)
+  const farTreeGeo = trackGeo(new THREE.ConeGeometry(0.95, 2.2, 5));
+  const farTreeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#5f8f59', roughness: 0.96, metalness: 0.0, flatShading: true }),
+  );
+  const farTreeCoords: Array<[number, number, number, number]> = [
+    [22.5, 1.4, -7.2, 1.15], [24.2, 2.0, -1.8, 1.0], [21.5, 0.8, 8.8, 0.95],
+    [25.5, 1.2, 9.6, 1.1], [28.0, 2.8, -8.5, 1.25], [16.5, 0.6, -15.5, 1.1],
+    [8.0, 1.2, -18.5, 1.2], [-6.5, 1.5, -17.5, 1.15], [-16.0, 1.0, -14.5, 1.05],
+    [-21.0, 1.4, -9.0, 1.1], [-22.5, 0.7, 7.5, 0.95], [-18.5, 0.4, 15.0, 1.0],
+    [-6.0, 0.2, 18.0, 0.9], [14.0, 0.5, 18.5, 0.95],
+  ];
+  const farTreeInst = new THREE.InstancedMesh(farTreeGeo, farTreeMat, farTreeCoords.length);
+  farTreeCoords.forEach(([fx, fy, fz, s], i) => {
+    dummy.position.set(fx, fy + 1.0 * s, fz);
+    dummy.rotation.set(0, i * 0.9, 0);
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    farTreeInst.setMatrixAt(i, dummy.matrix);
+  });
+  farTreeInst.instanceMatrix.needsUpdate = true;
+  horizonGroup.add(farTreeInst);
+
+  // Distant East Windmill Silhouette (hinting at neighboring 「风车草坡」!)
+  const distWindmill = new THREE.Group();
+  distWindmill.position.set(30.5, 2.9, -2.5);
+  distWindmill.rotation.y = -0.35;
+  const dwTowerMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#e6dcc5', roughness: 0.92, metalness: 0.0, flatShading: true }),
+  );
+  const dwRoofMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#b8624b', roughness: 0.9, metalness: 0.0, flatShading: true }),
+  );
+  const dwSailMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#f5efe0', roughness: 0.9, metalness: 0.0 }),
+  );
+  const dwTower = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.95, 1.45, 3.8, 6)), dwTowerMat);
+  dwTower.position.y = 1.9;
+  const dwRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.25, 1.5, 6)), dwRoofMat);
+  dwRoof.position.y = 4.45;
+  const dwSails = new THREE.Group();
+  dwSails.position.set(-0.95, 3.25, 0.55);
+  dwSails.rotation.y = -0.6;
+  const dwBladeGeo = trackGeo(new THREE.BoxGeometry(0.45, 3.4, 0.08));
+  const dwBladeA = new THREE.Mesh(dwBladeGeo, dwSailMat);
+  const dwBladeB = new THREE.Mesh(dwBladeGeo, dwSailMat);
+  dwBladeB.rotation.z = Math.PI * 0.5;
+  dwSails.add(dwBladeA, dwBladeB);
+  distWindmill.add(dwTower, dwRoof, dwSails);
+  horizonGroup.add(distWindmill);
+
+  horizonGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+    }
+  });
+  group.add(horizonGroup);
+
+  // --- 14. Complete Collision AABBs (keeping bridge, both stairs, east exit, Slice A & B clear) ---
   const obstacles: ObstacleRect[] = [
     // River west & east of arched bridge
     { minX: -13.0, maxX: -1.3, minZ: 0.25, maxZ: 2.95 },
@@ -1029,8 +1357,9 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     // Lamp posts outside slices
     { minX: 1.48, maxX: 1.82, minZ: 3.08, maxZ: 3.42 }, // bridgehead lamp
     { minX: -2.68, maxX: -2.32, minZ: -5.68, maxZ: -5.32 }, // plateau lamp
-    // Portal doorway backing
-    { minX: -7.8, maxX: -6.6, minZ: 5.85, maxZ: 6.35 },
+    // East archway posts & signpost (leaving wide central lane z = 3.28..4.82)
+    { minX: 11.6, maxX: 12.38, minZ: 2.98, maxZ: 3.28 },
+    { minX: 12.12, maxX: 12.38, minZ: 4.82, maxZ: 5.14 },
     // Everyday RPG props outside tactical slices
     { minX: 8.2, maxX: 9.0, minZ: 4.9, maxZ: 6.1 }, // shop counter
     { minX: -2.05, maxX: -1.65, minZ: -6.1, maxZ: -5.6 }, // painter easel
@@ -1056,10 +1385,12 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     lampLightPositions,
     emissiveBulbs,
     portal: {
-      targetBiomeId: 'station',
-      label: '前往：失焦站台',
-      position: new THREE.Vector3(-7.0, 0.0, 6.75),
-      interactRadius: 2.1,
+      targetBiomeId: 'meadow',
+      portalId: 'town_east_to_meadow',
+      exitDirection: { x: 1, z: 0 },
+      label: '前往：风车草坡',
+      position: new THREE.Vector3(12.35, 0.0, exitZ),
+      interactRadius: 1.85,
       hitMeshes: portalHitMeshes,
     },
     anomalyPosition: anomalyA.position.clone(),
@@ -1082,9 +1413,12 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
-    update(elapsed: number, camera?: THREE.Camera) {
+    update(elapsed: number, camera?: THREE.Camera, dt?: number) {
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
+      eastBrookTex.offset.y = (elapsed * 0.05) % 1;
+      extRiverTex.offset.x = (elapsed * 0.03) % 1;
+      dwSails.rotation.z -= (dt ?? 0.016) * 0.38;
 
       for (let i = 0; i < animatedAnomalies.length; i++) {
         const a = animatedAnomalies[i];
@@ -1121,6 +1455,9 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       benchMote.rotation.y = elapsed * 0.8;
     },
     dispose() {
+      group.traverse((obj) => {
+        if (obj instanceof THREE.InstancedMesh) obj.dispose();
+      });
       for (const geo of trackedGeometries) geo.dispose();
       for (const mat of trackedMaterials) mat.dispose();
       for (const tex of trackedTextures) tex.dispose();
@@ -1134,10 +1471,14 @@ export const townBiome: BiomeDefinition = {
   name: '晴昼河镇',
   worldWidth: 26,
   worldDepth: 20,
+  hasTacticalMode: true,
   atmosphere: {
     backgroundColor: '#cde4f5',
     fogColor: '#d9ebf7',
     fogDensity: 0.011,
+    fogMode: 'linear',
+    fogNear: 28,
+    fogFar: 86,
     hemiSkyColor: '#dff1ff',
     hemiGroundColor: '#7a8a6c',
     hemiIntensity: 1.25,
