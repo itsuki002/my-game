@@ -2,6 +2,7 @@ import type { SceneMode } from '../bridge/SceneBridge';
 
 export interface CameraRotateControlsHandle {
   setMode: (mode: SceneMode) => void;
+  setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -41,10 +42,15 @@ export function mountCameraRotateControls(
     wrap.classList.toggle('is-tactical', mode === 'TACTICAL');
   };
 
+  const setVisible = (visible: boolean) => {
+    wrap.style.display = visible ? 'flex' : 'none';
+  };
+
   setMode(initialMode);
 
   return {
     setMode,
+    setVisible,
     dispose() {
       ccwBtn.removeEventListener('click', handleCcw);
       cwBtn.removeEventListener('click', handleCw);

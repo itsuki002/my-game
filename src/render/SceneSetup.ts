@@ -15,7 +15,15 @@ const PORTRAIT_DISTANCE_SCALE = 1.35;
 const BASE_MAX_DISTANCE = 24.0;
 const PORTRAIT_MAX_DISTANCE = 32.0;
 const BASE_CAMERA_TARGET = new THREE.Vector3(0, 0.4, 0);
-const BASE_CAMERA_OFFSET = new THREE.Vector3(9.5, 7.1, 11.5);
+const BASE_CAMERA_OFFSET = new THREE.Vector3(0, 5.2, 10.4);
+
+function buildSceneFog(atm: BiomeDefinition['atmosphere']): THREE.Fog | THREE.FogExp2 | null {
+  if (atm.fogMode === 'none') return null;
+  if (atm.fogMode === 'linear') {
+    return new THREE.Fog(atm.fogColor, atm.fogNear ?? 28, atm.fogFar ?? 84);
+  }
+  return new THREE.FogExp2(atm.fogColor, atm.fogDensity);
+}
 
 export interface PersonaAvatarUrls {
   DEFAULT_PUSHER: string;
@@ -73,17 +81,7 @@ export function initStationScene(
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(initialBiome.atmosphere.backgroundColor);
-  scene.fog =
-    initialBiome.atmosphere.fogMode === 'linear'
-      ? new THREE.Fog(
-          initialBiome.atmosphere.fogColor,
-          initialBiome.atmosphere.fogNear ?? 28,
-          initialBiome.atmosphere.fogFar ?? 84,
-        )
-      : new THREE.FogExp2(
-          initialBiome.atmosphere.fogColor,
-          initialBiome.atmosphere.fogDensity,
-        );
+  scene.fog = buildSceneFog(initialBiome.atmosphere);
 
   const camera = new THREE.PerspectiveCamera(BASE_FOV, width / height, 0.1, 200);
   camera.position.copy(BASE_CAMERA_TARGET).add(BASE_CAMERA_OFFSET);
@@ -214,15 +212,13 @@ export function initStationScene(
   const applyAtmosphereLights = (biome: BiomeDefinition) => {
     const atm = biome.atmosphere;
     scene.background = new THREE.Color(atm.backgroundColor);
-    scene.fog =
-      atm.fogMode === 'linear'
-        ? new THREE.Fog(atm.fogColor, atm.fogNear ?? 28, atm.fogFar ?? 84)
-        : new THREE.FogExp2(atm.fogColor, atm.fogDensity);
+    scene.fog = buildSceneFog(atm);
 
     postProcess.setParams({
       bloomStrength: atm.bloomStrength ?? 0.35,
       bloomThreshold: atm.bloomThreshold ?? 0.82,
       vignetteStrength: atm.vignetteStrength ?? 0.28,
+      tiltShiftMaxBlur: atm.tiltShiftMaxBlur ?? 4.5,
     });
 
     hemiLight.color.set(atm.hemiSkyColor);

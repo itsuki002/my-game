@@ -10,6 +10,7 @@ import type {
   TacticalZone,
   WorldInteractable,
 } from '../BiomeTypes';
+import { TOWN_SKY_TOP_HEX, createTownBackdrop } from './TownBackdrop';
 import { generateTownTextures } from './TownTextures';
 
 /** Continuous terrain height function across plateau, stone stairs, arched bridge, and waterfront. */
@@ -535,9 +536,16 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     [11.8, 0.8, -3.5, 0.9], [-12.0, 0.0, 3.8, 0.96], [-11.8, 0.0, 8.6, 1.08],
     [-9.2, 0.0, 8.8, 0.9], [-5.2, 0.0, 8.9, 0.86], [-3.2, 0.0, 4.4, 0.82],
     [7.5, 0.0, 4.3, 0.92], [8.8, 0.0, 8.7, 1.05], [11.8, 0.0, 8.4, 0.98],
-    [12.6, 0.0, 5.75, 0.92], [13.8, 0.0, 2.35, 0.95], [14.2, 0.0, 5.95, 1.06],
+    [12.3, 0.0, 5.85, 0.92],
     [-7.5, 0.0, -0.4, 0.78], [7.8, 0.0, -0.4, 0.8],
     [-2.4, 0.0, -0.45, 0.72], [2.6, 0.0, -0.45, 0.74],
+    // West flank border trees (anchored on West visual margin wings)
+    [-13.8, 0.8, -8.1, 1.1], [-15.2, 0.8, -5.6, 0.96], [-17.4, 0.8, -7.8, 1.12],
+    [-18.8, 0.8, -4.4, 0.98], [-14.2, 0.0, 5.4, 1.04], [-16.6, 0.0, 7.2, 1.08],
+    [-18.4, 0.0, 4.4, 0.95],
+    // East plateau & bank border trees (keeping eastTrail lane z=3.0..5.1 clear)
+    [14.0, 0.8, -8.2, 1.08], [16.2, 0.8, -6.4, 0.98], [18.8, 0.8, -7.6, 1.1],
+    [19.2, 0.0, 1.6, 0.96], [20.6, 0.0, 6.4, 1.05], [18.4, 0.0, 7.8, 1.0],
   ];
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.72, 6));
   const coneLowGeo = trackGeo(new THREE.ConeGeometry(0.62, 1.05, 6));
@@ -736,18 +744,28 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   eastAbutmentE.position.set(17.7, -0.78, exitZ);
   eastExitGroup.add(eastAbutmentW, eastAbutmentE);
 
-  const eastTrailMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#c4ab7d', roughness: 0.94, metalness: 0.0 }),
+  // Grounded east grass bank beyond stone bridge abutment (non-walkable visual margin)
+  const eastBank = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(8.4, 0.8, 9.8)),
+    [cobbleWallMat, cobbleWallMat, grassMat, darkBottomMat, cobbleWallMat, cobbleWallMat],
   );
-  const eastTrail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.5, 0.18, 2.0)), eastTrailMat);
-  eastTrail.position.set(22.4, 0.32, exitZ - 0.7);
-  eastTrail.rotation.z = 0.09;
-  eastTrail.rotation.y = 0.16;
+  eastBank.position.set(21.8, -0.4, 5.1);
+  eastBank.userData.noCastShadow = true;
+  eastExitGroup.add(eastBank);
+
+  const eastTrail = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(8.4, 1.9)), dirtPathMat);
+  eastTrail.rotation.x = -Math.PI / 2;
+  eastTrail.position.set(21.8, 0.008, exitZ);
   eastTrail.userData.noCastShadow = true;
   eastExitGroup.add(eastTrail);
 
-  // Scenic side brook passing underneath the east stone arched bridge
-  const eastBrookTex = clonePixelTexture(townTex.waterTile, 2.2, 10);
+  // Side brook passing underneath the east stone arched bridge (z = 0.2..10.0, flush at y = -0.35)
+  const eastBrookBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.6, 0.1, 9.8)), riverbedMat);
+  eastBrookBed.position.set(15.3, -0.78, 5.1);
+  eastBrookBed.userData.noCastShadow = true;
+  eastExitGroup.add(eastBrookBed);
+
+  const eastBrookTex = clonePixelTexture(townTex.waterTile, 2.2, 4.5);
   trackedTextures.push(eastBrookTex);
   const eastBrookMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -761,9 +779,9 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       transparent: true,
     }),
   );
-  const eastBrook = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.8, 28.0)), eastBrookMat);
+  const eastBrook = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.6, 9.8)), eastBrookMat);
   eastBrook.rotation.x = -Math.PI / 2;
-  eastBrook.position.set(15.4, -0.58, exitZ + 0.5);
+  eastBrook.position.set(15.3, -0.35, 5.1);
   eastBrook.userData.noCastShadow = true;
   eastExitGroup.add(eastBrook);
 
@@ -1189,141 +1207,76 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     }
   });
 
-  // --- 13b. Non-Walkable Low-Poly Outer Horizon Ring (eliminates floating-island look) ---
-  const horizonGroup = new THREE.Group();
-  const valleyMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#a8cca0', roughness: 0.98, metalness: 0.0 }),
-  );
-  const valleySkirt = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(165, 165)), valleyMat);
-  valleySkirt.rotation.x = -Math.PI / 2;
-  valleySkirt.position.set(0, -2.35, 0);
-  horizonGroup.add(valleySkirt);
+  // --- 13b. Non-Walkable Lateral Visual Margins & 3-Layer 2D Pixel Parallax Backdrop ---
+  const marginGroup = new THREE.Group();
+  marginGroup.name = 'TownLateralMargins';
 
-  // Extended sunlit river ribbons continuing West and East past the town cut
-  const extRiverTex = clonePixelTexture(townTex.waterTile, 16, 1.4);
-  trackedTextures.push(extRiverTex);
-  const extRiverMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: extRiverTex,
-      emissive: new THREE.Color('#4fa3b8'),
-      emissiveMap: extRiverTex,
-      emissiveIntensity: 0.16,
-      roughness: 0.45,
-      metalness: 0.04,
-      opacity: 0.88,
-      transparent: true,
-    }),
-  );
-  const extRiverGeo = trackGeo(new THREE.PlaneGeometry(46, 3.6));
-  const riverWestExt = new THREE.Mesh(extRiverGeo, extRiverMat);
-  riverWestExt.rotation.x = -Math.PI / 2;
-  riverWestExt.position.set(-36, -0.36, 1.6);
-  const riverEastExt = new THREE.Mesh(extRiverGeo, extRiverMat);
-  riverEastExt.rotation.x = -Math.PI / 2;
-  riverEastExt.position.set(36, -0.36, 1.6);
-  horizonGroup.add(riverWestExt, riverEastExt);
+  const wingPlateauGeo = trackGeo(new THREE.BoxGeometry(13.0, 1.6, 7.0));
+  const wingEmbGeo = trackGeo(new THREE.BoxGeometry(13.0, 0.8, 2.0));
+  const wingPromGeo = trackGeo(new THREE.BoxGeometry(13.0, 0.8, 1.2));
+  const wingGrassBankGeo = trackGeo(new THREE.BoxGeometry(13.0, 0.8, 7.0));
+  const plateauWingMats = [baseSideXMat, baseSideXMat, grassMat, darkBottomMat, cobbleWallMat, baseSideZMat];
+  const promWingMats = [cobbleWallMat, cobbleWallMat, cobblePromMat, darkBottomMat, cobbleWallMat, cobbleWallMat];
+  const southGrassMats = [cobbleWallMat, cobbleWallMat, grassMat, darkBottomMat, cobbleWallMat, cobbleWallMat];
 
-  // Layered low-poly rolling hills (shared geometries & 3 atmospheric flat-shaded materials)
-  const hillMidGeo = trackGeo(new THREE.DodecahedronGeometry(1, 0));
-  const hillConeGeo = trackGeo(new THREE.ConeGeometry(1, 1.4, 6));
-  const hillMatNear = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#82b072', roughness: 0.96, metalness: 0.0, flatShading: true }),
-  );
-  const hillMatMid = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#75a36e', roughness: 0.96, metalness: 0.0, flatShading: true }),
-  );
-  const hillMatFar = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#9fc2ba', roughness: 0.98, metalness: 0.0, flatShading: true }),
-  );
+  // West & East Upper Plateau Wings (x = -26..-13 and +13..+26, z = -10..-3, top y = 0.8)
+  const westPlateauWing = new THREE.Mesh(wingPlateauGeo, plateauWingMats);
+  westPlateauWing.position.set(-19.5, 0.0, -6.5);
+  const eastPlateauWing = new THREE.Mesh(wingPlateauGeo, plateauWingMats);
+  eastPlateauWing.position.set(19.5, 0.0, -6.5);
 
-  const hillDefs: Array<[number, number, number, number, number, number, THREE.Material, boolean]> = [
-    // Near warm-green rolling hills flanking town (especially East hillside rising toward Windmill Meadow)
-    [29, -1.6, -3.5, 11.5, 5.4, 10.0, hillMatNear, false],
-    [26, -1.8, 12.0, 10.0, 3.8, 8.5, hillMatNear, false],
-    [24, -1.4, -18.5, 11.0, 5.2, 9.5, hillMatMid, false],
-    [-25, -1.6, -14.0, 11.5, 4.8, 9.0, hillMatNear, false],
-    [-27, -1.8, 10.5, 9.5, 3.4, 8.0, hillMatMid, false],
-    [-4, -1.5, -24.5, 14.0, 5.6, 8.5, hillMatMid, false],
-    [12, -1.5, -26.5, 12.5, 6.2, 8.5, hillMatNear, false],
-    [-16, -1.6, 25.0, 13.0, 3.2, 8.5, hillMatMid, false],
-    [10, -1.8, 26.5, 12.0, 3.0, 8.5, hillMatNear, false],
-    // Outer paler cyan-sage mountain silhouettes blending into linear horizon fog
-    [48, -1.0, -24, 18, 11.0, 15, hillMatFar, true],
-    [52, -1.2, 16, 16, 9.0, 14, hillMatFar, true],
-    [18, -1.0, -45, 22, 13.5, 16, hillMatFar, true],
-    [-14, -1.0, -48, 24, 14.0, 16, hillMatFar, true],
-    [-44, -1.0, -32, 19, 11.5, 15, hillMatFar, true],
-    [-50, -1.2, 12, 17, 8.5, 14, hillMatFar, true],
-    [-34, -1.4, 42, 18, 8.0, 14, hillMatFar, true],
-    [8, -1.4, 46, 20, 8.2, 14, hillMatFar, true],
-    [40, -1.2, 38, 17, 9.2, 14, hillMatFar, true],
-  ];
-  for (const [hx, hy, hz, sx, sy, sz, mat, isCone] of hillDefs) {
-    const hMesh = new THREE.Mesh(isCone ? hillConeGeo : hillMidGeo, mat);
-    hMesh.position.set(hx, hy + (isCone ? sy * 0.65 : 0), hz);
-    hMesh.scale.set(sx, sy, sz);
-    hMesh.rotation.y = (hx * 0.17 + hz * 0.23);
-    horizonGroup.add(hMesh);
-  }
+  // West & East Retaining Embankment Continuations (z = -3..-1, top y = 0.8)
+  const westEmbWing = new THREE.Mesh(wingEmbGeo, wallMats);
+  westEmbWing.position.set(-19.5, 0.4, -2.0);
+  const eastEmbWing = new THREE.Mesh(wingEmbGeo, wallMats);
+  eastEmbWing.position.set(19.5, 0.4, -2.0);
 
-  // Distant hillside tree silhouettes (1 InstancedMesh draw call)
-  const farTreeGeo = trackGeo(new THREE.ConeGeometry(0.95, 2.2, 5));
-  const farTreeMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#5f8f59', roughness: 0.96, metalness: 0.0, flatShading: true }),
-  );
-  const farTreeCoords: Array<[number, number, number, number]> = [
-    [22.5, 1.4, -7.2, 1.15], [24.2, 2.0, -1.8, 1.0], [21.5, 0.8, 8.8, 0.95],
-    [25.5, 1.2, 9.6, 1.1], [28.0, 2.8, -8.5, 1.25], [16.5, 0.6, -15.5, 1.1],
-    [8.0, 1.2, -18.5, 1.2], [-6.5, 1.5, -17.5, 1.15], [-16.0, 1.0, -14.5, 1.05],
-    [-21.0, 1.4, -9.0, 1.1], [-22.5, 0.7, 7.5, 0.95], [-18.5, 0.4, 15.0, 1.0],
-    [-6.0, 0.2, 18.0, 0.9], [14.0, 0.5, 18.5, 0.95],
-  ];
-  const farTreeInst = new THREE.InstancedMesh(farTreeGeo, farTreeMat, farTreeCoords.length);
-  farTreeCoords.forEach(([fx, fy, fz, s], i) => {
-    dummy.position.set(fx, fy + 1.0 * s, fz);
-    dummy.rotation.set(0, i * 0.9, 0);
-    dummy.scale.set(s, s, s);
-    dummy.updateMatrix();
-    farTreeInst.setMatrixAt(i, dummy.matrix);
-  });
-  farTreeInst.instanceMatrix.needsUpdate = true;
-  horizonGroup.add(farTreeInst);
+  // West & East North Promenade Continuations (z = -1..0.2, top y = 0.0)
+  const westPromWing = new THREE.Mesh(wingPromGeo, promWingMats);
+  westPromWing.position.set(-19.5, -0.4, -0.4);
+  const eastPromWing = new THREE.Mesh(wingPromGeo, promWingMats);
+  eastPromWing.position.set(19.5, -0.4, -0.4);
 
-  // Distant East Windmill Silhouette (hinting at neighboring 「风车草坡」!)
-  const distWindmill = new THREE.Group();
-  distWindmill.position.set(30.5, 2.9, -2.5);
-  distWindmill.rotation.y = -0.35;
-  const dwTowerMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#e6dcc5', roughness: 0.92, metalness: 0.0, flatShading: true }),
-  );
-  const dwRoofMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#b8624b', roughness: 0.9, metalness: 0.0, flatShading: true }),
-  );
-  const dwSailMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#f5efe0', roughness: 0.9, metalness: 0.0 }),
-  );
-  const dwTower = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.95, 1.45, 3.8, 6)), dwTowerMat);
-  dwTower.position.y = 1.9;
-  const dwRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.25, 1.5, 6)), dwRoofMat);
-  dwRoof.position.y = 4.45;
-  const dwSails = new THREE.Group();
-  dwSails.position.set(-0.95, 3.25, 0.55);
-  dwSails.rotation.y = -0.6;
-  const dwBladeGeo = trackGeo(new THREE.BoxGeometry(0.45, 3.4, 0.08));
-  const dwBladeA = new THREE.Mesh(dwBladeGeo, dwSailMat);
-  const dwBladeB = new THREE.Mesh(dwBladeGeo, dwSailMat);
-  dwBladeB.rotation.z = Math.PI * 0.5;
-  dwSails.add(dwBladeA, dwBladeB);
-  distWindmill.add(dwTower, dwRoof, dwSails);
-  horizonGroup.add(distWindmill);
+  // West South Grass Bank & River Channel Continuation (x = -26..-13, flush with main river at x = -13)
+  const westSouthBank = new THREE.Mesh(wingGrassBankGeo, southGrassMats);
+  westSouthBank.position.set(-19.5, -0.4, 6.5);
+  const westRiverbed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13.0, 0.1, 2.8)), riverbedMat);
+  westRiverbed.position.set(-19.5, -0.78, 1.6);
+  const westWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13.0, 2.8)), waterMat);
+  westWater.rotation.x = -Math.PI / 2;
+  westWater.position.set(-19.5, -0.35, 1.6);
+  const westCurbGeo = trackGeo(new THREE.BoxGeometry(13.0, 0.14, 0.24));
+  const westNorthCurb = new THREE.Mesh(westCurbGeo, stoneTrimMat);
+  westNorthCurb.position.set(-19.5, -0.02, 0.12);
+  const westSouthCurb = new THREE.Mesh(westCurbGeo, stoneTrimMat);
+  westSouthCurb.position.set(-19.5, -0.02, 3.08);
+  const eastNorthCurb = new THREE.Mesh(westCurbGeo, stoneTrimMat);
+  eastNorthCurb.position.set(19.5, -0.02, 0.12);
 
-  horizonGroup.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+  marginGroup.add(
+    westPlateauWing,
+    eastPlateauWing,
+    westEmbWing,
+    eastEmbWing,
+    westPromWing,
+    eastPromWing,
+    westSouthBank,
+    westRiverbed,
+    westWater,
+    westNorthCurb,
+    westSouthCurb,
+    eastNorthCurb,
+  );
+  marginGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
       obj.castShadow = false;
-      obj.receiveShadow = false;
+      obj.receiveShadow = obj !== westWater;
     }
   });
-  group.add(horizonGroup);
+  group.add(marginGroup);
+
+  const backdrop = createTownBackdrop();
+  group.add(backdrop.group);
 
   // --- 14. Complete Collision AABBs (keeping bridge, both stairs, east exit, Slice A & B clear) ---
   const obstacles: ObstacleRect[] = [
@@ -1413,12 +1366,11 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
-    update(elapsed: number, camera?: THREE.Camera, dt?: number) {
+    update(elapsed: number, camera?: THREE.Camera) {
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
       eastBrookTex.offset.y = (elapsed * 0.05) % 1;
-      extRiverTex.offset.x = (elapsed * 0.03) % 1;
-      dwSails.rotation.z -= (dt ?? 0.016) * 0.38;
+      backdrop.update(elapsed, camera);
 
       for (let i = 0; i < animatedAnomalies.length; i++) {
         const a = animatedAnomalies[i];
@@ -1455,6 +1407,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       benchMote.rotation.y = elapsed * 0.8;
     },
     dispose() {
+      backdrop.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();
       });
@@ -1473,21 +1426,19 @@ export const townBiome: BiomeDefinition = {
   worldDepth: 20,
   hasTacticalMode: true,
   atmosphere: {
-    backgroundColor: '#cde4f5',
-    fogColor: '#d9ebf7',
-    fogDensity: 0.011,
-    fogMode: 'linear',
-    fogNear: 28,
-    fogFar: 86,
-    hemiSkyColor: '#dff1ff',
-    hemiGroundColor: '#7a8a6c',
+    backgroundColor: TOWN_SKY_TOP_HEX,
+    fogColor: TOWN_SKY_TOP_HEX,
+    fogDensity: 0,
+    fogMode: 'none',
+    hemiSkyColor: '#e4f2ff',
+    hemiGroundColor: '#8c9470',
     hemiIntensity: 1.25,
     dirColor: '#fff4dc',
-    dirIntensity: 1.85,
-    dirPosition: [-12, 16, -8],
-    fillColor: '#c9e0f5',
-    fillIntensity: 0.55,
-    fillPosition: [6, 6, 16],
+    dirIntensity: 1.9,
+    dirPosition: [-10, 18, 12],
+    fillColor: '#cfe6fa',
+    fillIntensity: 0.45,
+    fillPosition: [8, 7, 14],
     pointLightColor: '#ffe0a8',
     pointLightIntensity: 0.55,
     pointLightDistance: 7,
@@ -1501,9 +1452,10 @@ export const townBiome: BiomeDefinition = {
       minY: 0.25,
       maxY: 3.4,
     },
-    bloomStrength: 0.14,
+    bloomStrength: 0.12,
     bloomThreshold: 1.08,
-    vignetteStrength: 0.12,
+    vignetteStrength: 0.1,
+    tiltShiftMaxBlur: 0,
   },
   exploreSpawn: { x: -0.2, z: 4.4 },
   tacticalStage: TOWN_PLAZA_STAGE,

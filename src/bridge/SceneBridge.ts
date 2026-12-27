@@ -120,22 +120,27 @@ export interface SceneBridgeHandle {
 }
 
 const BASE_FOV = 32;
-const EXPLORE_PITCH = THREE.MathUtils.degToRad(38);
+const EXPLORE_DESKTOP_FOV = 36;
+const EXPLORE_PITCH = THREE.MathUtils.degToRad(26.5);
 const TACTICAL_PITCH = THREE.MathUtils.degToRad(56);
 const EXPLORE_POLAR = Math.PI * 0.5 - EXPLORE_PITCH;
 const TACTICAL_POLAR = Math.PI * 0.5 - TACTICAL_PITCH;
 
-const YAW_STEP_RAD = Math.PI / 4; // 45° per step (8 fixed headings)
-const DEFAULT_YAW_STEP_INDEX = 1; // 45° SE diagonal
+const YAW_STEP_RAD = Math.PI / 4; // 45° per step (8 fixed headings in tactical mode)
+const EXPLORE_FIXED_YAW = 0; // Due south, looking toward -Z
+const DEFAULT_TACTICAL_YAW_STEP_INDEX = 1; // 45° SE diagonal for Roguelike 「深层推演」
 const ROTATE_DURATION = 0.32;
 
-const TOWN_EXPLORE_BASE_DIST = 15.0;
-const TOWN_EXPLORE_PORTRAIT_SCALE = 1.22;
-const TOWN_EXPLORE_MIN_DIST = 7.5;
-const TOWN_EXPLORE_MAX_DIST = 22.0;
-const TOWN_EXPLORE_PORTRAIT_MIN_DIST = 8.5;
-const TOWN_EXPLORE_PORTRAIT_MAX_DIST = 25.0;
-const FOLLOW_TARGET_Y_OFFSET = 0.45;
+const TOWN_EXPLORE_BASE_DIST = 11.6;
+const TOWN_EXPLORE_PORTRAIT_SCALE = 1.155;
+const TOWN_EXPLORE_MIN_DIST = 9.5;
+const TOWN_EXPLORE_MAX_DIST = 13.5;
+const TOWN_EXPLORE_PORTRAIT_MIN_DIST = 11.0;
+const TOWN_EXPLORE_PORTRAIT_MAX_DIST = 15.5;
+const PORTRAIT_TOWN_MIN_HALF_WIDTH = 3.15;
+const PORTRAIT_TOWN_MAX_FOV = 54;
+const FOLLOW_TARGET_Y_OFFSET = 0.95;
+const FOLLOW_TARGET_Z_LEAD = -1.1;
 
 const SMALL_EXPLORE_BASE_DIST = 16.0;
 const SMALL_EXPLORE_PORTRAIT_SCALE = 1.35;
@@ -512,8 +517,10 @@ export function createSceneBridge(
     for (const cb of portalListeners) cb(label);
   };
 
-  let yawStepIndex = DEFAULT_YAW_STEP_INDEX;
-  let currentYaw = yawStepIndex * YAW_STEP_RAD;
+  const isExploreRotationLocked = () => appMode === 'RPG' && mode === 'EXPLORE';
+
+  let yawStepIndex = 0;
+  let currentYaw = EXPLORE_FIXED_YAW;
   let yawAnim: {
     startYaw: number;
     endYaw: number;
@@ -532,6 +539,7 @@ export function createSceneBridge(
     scale: number;
     minDist: number;
     maxDist: number;
+    baseFov: number;
     minHalfWidth: number;
     maxFov: number;
   }
@@ -544,6 +552,7 @@ export function createSceneBridge(
         scale: isPortrait ? TACTICAL_PORTRAIT_SCALE : 1.0,
         minDist: isPortrait ? TACTICAL_PORTRAIT_MIN_DIST : TACTICAL_MIN_DIST,
         maxDist: isPortrait ? TACTICAL_PORTRAIT_MAX_DIST : TACTICAL_MAX_DIST,
+        baseFov: BASE_FOV,
         minHalfWidth: 6.45,
         maxFov: 68,
       };
@@ -555,8 +564,9 @@ export function createSceneBridge(
         scale: isPortrait ? TOWN_EXPLORE_PORTRAIT_SCALE : 1.0,
         minDist: isPortrait ? TOWN_EXPLORE_PORTRAIT_MIN_DIST : TOWN_EXPLORE_MIN_DIST,
         maxDist: isPortrait ? TOWN_EXPLORE_PORTRAIT_MAX_DIST : TOWN_EXPLORE_MAX_DIST,
-        minHalfWidth: 5.8,
-        maxFov: 62,
+        baseFov: EXPLORE_DESKTOP_FOV,
+        minHalfWidth: PORTRAIT_TOWN_MIN_HALF_WIDTH,
+        maxFov: PORTRAIT_TOWN_MAX_FOV,
       };
     }
     return {
@@ -565,25 +575,81 @@ export function createSceneBridge(
       scale: isPortrait ? SMALL_EXPLORE_PORTRAIT_SCALE : 1.0,
       minDist: isPortrait ? SMALL_EXPLORE_PORTRAIT_MIN_DIST : SMALL_EXPLORE_MIN_DIST,
       maxDist: isPortrait ? SMALL_EXPLORE_PORTRAIT_MAX_DIST : SMALL_EXPLORE_MAX_DIST,
+      baseFov: BASE_FOV,
       minHalfWidth: 6.6,
       maxFov: 68,
     };
   };
 
-  const getExploreTarget = (out: THREE.Vector3): THREE.Vector3 => {
+  const computeFov = (dist: number, aspect: number, isPortrait: boolean, params: ModeCameraParams): number => {
+    if (!isPortrait) return params.baseFov;
+    const neededFov = THREE.MathUtils.radToDeg(
+      2 * Math.atan(params.minHalfWidth / Math.max(dist * aspect, 0.1)),
+    );
+    return THREE.MathUtils.clamp(neededFov, params.baseFov, params.maxFov);
+  };
+
+  const computeExploreClampBounds = (
+    dist: number,
+    aspect: number,
+    isPortrait: boolean,
+    params: ModeCameraParams,
+    targetY: number,
+  ): { maxX: number; minZ: number; maxZ: number } => {
+    const fov = computeFov(dist, aspect, isPortrait, params);
+    const halfFovV = THREE.MathUtils.degToRad(fov) * 0.5;
+    const halfW = dist * Math.tan(halfFovV) * aspect;
+    const bounds = ctx.diorama.platformBounds;
+    const southFloorLimit = bounds.platformEdgeZ + 0.3;
+    const maxZ =
+      southFloorLimit -
+      dist * Math.cos(params.pitch) +
+      (targetY + dist * Math.sin(params.pitch)) / Math.tan(params.pitch + halfFovV);
+    const minZ = Math.min(bounds.minZ + 3.2, maxZ);
+    const worldHalfX = (ctx.currentBiome.worldWidth ?? 26) * 0.5;
+    const maxX = Math.max(0, worldHalfX + 0.6 - halfW);
+    return { maxX, minZ, maxZ };
+  };
+
+  const clampExploreTarget = (
+    target: THREE.Vector3,
+    dist: number,
+    aspect: number,
+    isPortrait: boolean,
+    params: ModeCameraParams,
+  ): THREE.Vector3 => {
+    if (!isLargeBiome()) return target;
+    const { maxX, minZ, maxZ } = computeExploreClampBounds(
+      dist,
+      aspect,
+      isPortrait,
+      params,
+      target.y,
+    );
+    target.x = THREE.MathUtils.clamp(target.x, -maxX, maxX);
+    target.z = THREE.MathUtils.clamp(target.z, minZ, maxZ);
+    return target;
+  };
+
+  const getExploreTarget = (
+    dist: number,
+    aspect: number,
+    isPortrait: boolean,
+    params: ModeCameraParams,
+    out: THREE.Vector3,
+  ): THREE.Vector3 => {
     const heroPos = character.getPosition();
     if (isLargeBiome()) {
-      return out.set(heroPos.x, heroPos.y + FOLLOW_TARGET_Y_OFFSET, heroPos.z);
+      out.set(heroPos.x, heroPos.y + FOLLOW_TARGET_Y_OFFSET, heroPos.z + FOLLOW_TARGET_Z_LEAD);
+      return clampExploreTarget(out, dist, aspect, isPortrait, params);
     }
     return out.set(heroPos.x * 0.35, heroPos.y + SMALL_TARGET_Y_OFFSET, heroPos.z * 0.35);
   };
 
-  const computeFov = (dist: number, aspect: number, isPortrait: boolean, params: ModeCameraParams): number => {
-    if (!isPortrait) return BASE_FOV;
-    const neededFov = THREE.MathUtils.radToDeg(
-      2 * Math.atan(params.minHalfWidth / Math.max(dist * aspect, 0.1)),
-    );
-    return THREE.MathUtils.clamp(neededFov, BASE_FOV, params.maxFov);
+  const applyAzimuthLock = () => {
+    const locked = isExploreRotationLocked();
+    controls.minAzimuthAngle = locked ? EXPLORE_FIXED_YAW : -Infinity;
+    controls.maxAzimuthAngle = locked ? EXPLORE_FIXED_YAW : Infinity;
   };
 
   interface CameraPose {
@@ -610,8 +676,13 @@ export function createSceneBridge(
     let target: THREE.Vector3;
     let baseDist: number;
     if (targetMode === 'EXPLORE') {
-      target = getExploreTarget(new THREE.Vector3());
       baseDist = savedExploreDist;
+      const distPreview = THREE.MathUtils.clamp(
+        baseDist * params.scale,
+        params.minDist,
+        params.maxDist,
+      );
+      target = getExploreTarget(distPreview, aspect, isPortrait, params, new THREE.Vector3());
     } else {
       const z = zoneOverride ?? activeZone;
       const cx = z.originX + z.cols * z.cellSize * 0.5;
@@ -646,11 +717,12 @@ export function createSceneBridge(
     controls.maxPolarAngle = pose.polar;
     controls.minDistance = pose.minDistance;
     controls.maxDistance = pose.maxDistance;
+    applyAzimuthLock();
     controls.update();
   };
 
   const rotateCamera = (stepDelta: -1 | 1) => {
-    if (isSwitchingBiome) return;
+    if (isSwitchingBiome || isExploreRotationLocked()) return;
     yawStepIndex += stepDelta;
     const targetYaw = yawStepIndex * YAW_STEP_RAD;
     yawAnim = {
@@ -661,7 +733,7 @@ export function createSceneBridge(
     };
   };
 
-  // Snap camera cleanly onto the fixed-pitch stepped-yaw pose on initial mount
+  // Snap camera cleanly onto the fixed due-south slight-top-down pose on initial mount
   {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -690,6 +762,8 @@ export function createSceneBridge(
     endTarget: THREE.Vector3;
     startPitch: number;
     endPitch: number;
+    startYaw: number;
+    endYaw: number;
     startDist: number;
     endDist: number;
     startFov: number;
@@ -1359,6 +1433,8 @@ export function createSceneBridge(
       endTarget: pose.target,
       startPitch,
       endPitch: pose.pitch,
+      startYaw: currentYaw,
+      endYaw: currentYaw,
       startDist,
       endDist: pose.dist,
       startFov: camera.fov,
@@ -1420,6 +1496,10 @@ export function createSceneBridge(
 
     mode = 'EXPLORE';
     activeConsumableId = null;
+    const normalizedStartYaw = Math.atan2(Math.sin(currentYaw), Math.cos(currentYaw));
+    yawStepIndex = 0;
+    yawAnim = null;
+    currentYaw = normalizedStartYaw;
     const pose = computePresetPose('EXPLORE', w, h);
 
     controls.enabled = false;
@@ -1428,6 +1508,8 @@ export function createSceneBridge(
       endTarget: pose.target,
       startPitch,
       endPitch: pose.pitch,
+      startYaw: normalizedStartYaw,
+      endYaw: EXPLORE_FIXED_YAW,
       startDist,
       endDist: pose.dist,
       startFov: camera.fov,
@@ -1535,8 +1617,8 @@ export function createSceneBridge(
       hoveredCell = null;
       showGuide = true;
 
-      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
-      currentYaw = yawStepIndex * YAW_STEP_RAD;
+      yawStepIndex = 0;
+      currentYaw = EXPLORE_FIXED_YAW;
       yawAnim = null;
       savedExploreDist = isLargeBiome() ? TOWN_EXPLORE_BASE_DIST : SMALL_EXPLORE_BASE_DIST;
       savedTacticalDist = TACTICAL_BASE_DIST;
@@ -1611,7 +1693,7 @@ export function createSceneBridge(
       pendingTarget = null;
       hoveredCell = null;
 
-      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
+      yawStepIndex = DEFAULT_TACTICAL_YAW_STEP_INDEX;
       currentYaw = yawStepIndex * YAW_STEP_RAD;
       yawAnim = null;
       savedTacticalDist = TACTICAL_BASE_DIST;
@@ -1744,8 +1826,8 @@ export function createSceneBridge(
       pendingTarget = null;
       hoveredCell = null;
 
-      yawStepIndex = DEFAULT_YAW_STEP_INDEX;
-      currentYaw = yawStepIndex * YAW_STEP_RAD;
+      yawStepIndex = 0;
+      currentYaw = EXPLORE_FIXED_YAW;
       yawAnim = null;
       savedExploreDist = isLargeBiome() ? TOWN_EXPLORE_BASE_DIST : SMALL_EXPLORE_BASE_DIST;
       savedTacticalDist = TACTICAL_BASE_DIST;
@@ -2258,7 +2340,7 @@ export function createSceneBridge(
     if (isOverlayModalOpen) return;
     const k = e.key.toLowerCase();
     if (k === 'q' || k === 'e') {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || isExploreRotationLocked()) return;
       if (!e.repeat && !heldRotateKeys.has(k) && !isSwitchingBiome) {
         heldRotateKeys.add(k);
         e.preventDefault();
@@ -2322,10 +2404,15 @@ export function createSceneBridge(
     const baseDist = mode === 'EXPLORE' ? savedExploreDist : savedTacticalDist;
     const dist = THREE.MathUtils.clamp(baseDist * params.scale, params.minDist, params.maxDist);
 
+    if (mode === 'EXPLORE') {
+      clampExploreTarget(controls.target, dist, aspect, isPortrait, params);
+    }
+
     controls.minPolarAngle = params.polar;
     controls.maxPolarAngle = params.polar;
     controls.minDistance = params.minDist;
     controls.maxDistance = params.maxDist;
+    applyAzimuthLock();
 
     offsetFromSpherical(currentYaw, params.pitch, dist, tmpOffset);
     camera.position.copy(controls.target).add(tmpOffset);
@@ -2371,6 +2458,7 @@ export function createSceneBridge(
 
       const curPitch = THREE.MathUtils.lerp(transition.startPitch, transition.endPitch, eased);
       const curDist = THREE.MathUtils.lerp(transition.startDist, transition.endDist, eased);
+      currentYaw = THREE.MathUtils.lerp(transition.startYaw, transition.endYaw, eased);
       controls.target.lerpVectors(transition.startTarget, transition.endTarget, eased);
       offsetFromSpherical(currentYaw, curPitch, curDist, curOffset);
       camera.position.copy(controls.target).add(curOffset);
@@ -2379,10 +2467,12 @@ export function createSceneBridge(
       camera.lookAt(controls.target);
 
       if (rawT >= 1) {
+        currentYaw = transition.endYaw;
         controls.minPolarAngle = transition.endPolar;
         controls.maxPolarAngle = transition.endPolar;
         controls.minDistance = transition.endMinDistance;
         controls.maxDistance = transition.endMaxDistance;
+        applyAzimuthLock();
         transition = null;
         controls.enabled = true;
         controls.update();
@@ -2473,7 +2563,7 @@ export function createSceneBridge(
       }
     }
 
-    // Lock fixed pitch + stepped yaw while preserving damped wheel/pinch zoom distance
+    // Lock fixed pitch + due-south yaw in explore (stepped yaw in tactical) while preserving wheel/pinch zoom
     if (!transition && !isSwitchingBiome) {
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
@@ -2485,9 +2575,10 @@ export function createSceneBridge(
       const clampedDist = THREE.MathUtils.clamp(rawDist, params.minDist, params.maxDist);
       if (mode === 'EXPLORE') {
         savedExploreDist = clampedDist / params.scale;
-        getExploreTarget(desiredFollowTarget);
+        getExploreTarget(clampedDist, aspect, isPortrait, params, desiredFollowTarget);
         const alpha = 1 - Math.exp(-(isLargeBiome() ? 6.5 : 8.0) * dt);
         controls.target.lerp(desiredFollowTarget, alpha);
+        clampExploreTarget(controls.target, clampedDist, aspect, isPortrait, params);
       } else {
         savedTacticalDist = clampedDist / params.scale;
         const z = activeZone;
@@ -2500,6 +2591,7 @@ export function createSceneBridge(
       controls.maxPolarAngle = params.polar;
       controls.minDistance = params.minDist;
       controls.maxDistance = params.maxDist;
+      applyAzimuthLock();
 
       offsetFromSpherical(currentYaw, params.pitch, clampedDist, curOffset);
       camera.position.copy(controls.target).add(curOffset);

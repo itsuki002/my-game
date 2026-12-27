@@ -12,6 +12,7 @@ export interface PostProcessHandle {
     bloomStrength?: number;
     bloomThreshold?: number;
     vignetteStrength?: number;
+    tiltShiftMaxBlur?: number;
   }) => void;
   dispose: () => void;
 }
@@ -124,9 +125,12 @@ export function createPostProcess(
   );
   composer.addPass(bloomPass);
 
+  let baseMaxBlur = 4.5;
+  let currentPixelRatio = pixelRatio;
+
   const tiltShiftPass = new ShaderPass(TiltShiftShader);
   tiltShiftPass.uniforms.uResolution.value.set(width * pixelRatio, height * pixelRatio);
-  tiltShiftPass.uniforms.uMaxBlur.value = 4.5 * pixelRatio;
+  tiltShiftPass.uniforms.uMaxBlur.value = baseMaxBlur * currentPixelRatio;
   composer.addPass(tiltShiftPass);
 
   // Applies renderer ACESFilmic tone mapping and linear -> sRGB output conversion once
@@ -136,6 +140,7 @@ export function createPostProcess(
   return {
     composer,
     setSize(newWidth: number, newHeight: number, newPixelRatio: number) {
+      currentPixelRatio = newPixelRatio;
       composer.setPixelRatio(newPixelRatio);
       composer.setSize(newWidth, newHeight);
       bloomPass.resolution.set(
@@ -146,13 +151,17 @@ export function createPostProcess(
         newWidth * newPixelRatio,
         newHeight * newPixelRatio,
       );
-      tiltShiftPass.uniforms.uMaxBlur.value = 4.5 * newPixelRatio;
+      tiltShiftPass.uniforms.uMaxBlur.value = baseMaxBlur * newPixelRatio;
     },
     setParams(opts) {
       if (opts.bloomStrength !== undefined) bloomPass.strength = opts.bloomStrength;
       if (opts.bloomThreshold !== undefined) bloomPass.threshold = opts.bloomThreshold;
       if (opts.vignetteStrength !== undefined) {
         tiltShiftPass.uniforms.uVignetteStrength.value = opts.vignetteStrength;
+      }
+      if (opts.tiltShiftMaxBlur !== undefined) {
+        baseMaxBlur = opts.tiltShiftMaxBlur;
+        tiltShiftPass.uniforms.uMaxBlur.value = baseMaxBlur * currentPixelRatio;
       }
     },
     dispose() {

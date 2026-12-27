@@ -19,7 +19,7 @@ export interface BiomeAtmosphere {
   backgroundColor: string;
   fogColor: string;
   fogDensity: number;
-  fogMode?: 'exp2' | 'linear';
+  fogMode?: 'exp2' | 'linear' | 'none';
   fogNear?: number;
   fogFar?: number;
   hemiSkyColor: string;
@@ -40,6 +40,7 @@ export interface BiomeAtmosphere {
   bloomStrength?: number;
   bloomThreshold?: number;
   vignetteStrength?: number;
+  tiltShiftMaxBlur?: number;
 }
 
 export interface PortalAnchor {

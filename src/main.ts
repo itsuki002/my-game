@@ -127,6 +127,7 @@ const syncChrome = () => {
   toggle.setMode(mode);
   toggle.setVisible(showModeToggle);
   rotateControls.setMode(mode);
+  rotateControls.setVisible(showTactical);
   hud.setVisible(showTactical);
   if (!showTactical) enemyInspector.render(null);
   if (mode === 'TACTICAL' || appMode === 'ROGUELIKE') {
