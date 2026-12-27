@@ -600,14 +600,16 @@ export function createSceneBridge(
     const halfFovV = THREE.MathUtils.degToRad(fov) * 0.5;
     const halfW = dist * Math.tan(halfFovV) * aspect;
     const bounds = ctx.diorama.platformBounds;
-    const southFloorLimit = bounds.platformEdgeZ + 0.3;
+    const isMeadow = ctx.currentBiome.id === 'meadow';
+    const southFloorLimit = bounds.platformEdgeZ + (isMeadow ? 0.15 : 0.3);
+    const heightAboveFloor = isMeadow ? FOLLOW_TARGET_Y_OFFSET : targetY;
     const maxZ =
       southFloorLimit -
       dist * Math.cos(params.pitch) +
-      (targetY + dist * Math.sin(params.pitch)) / Math.tan(params.pitch + halfFovV);
-    const minZ = Math.min(bounds.minZ + 3.2, maxZ);
+      (heightAboveFloor + dist * Math.sin(params.pitch)) / Math.tan(params.pitch + halfFovV);
+    const minZ = Math.min(bounds.minZ + (isMeadow ? 3.0 : 3.2), maxZ);
     const worldHalfX = (ctx.currentBiome.worldWidth ?? 26) * 0.5;
-    const maxX = Math.max(0, worldHalfX + 0.6 - halfW);
+    const maxX = Math.max(0, worldHalfX + (isMeadow ? 1.4 : 0.6) - halfW);
     return { maxX, minZ, maxZ };
   };
 
