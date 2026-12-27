@@ -1,13 +1,23 @@
 import type * as THREE from 'three';
-import { createCrispPixelTexture } from '../../render/PixelTextureGen';
+import {
+  createContactShadowTexture,
+  createCrispPixelTexture,
+  createPixelPbrBuilder,
+  createWaterGlintTexture,
+  type PixelPbrMaps,
+} from '../../render/PixelTextureGen';
 
 export interface TownTextures {
-  grassDusk: THREE.CanvasTexture;
-  dirtPath: THREE.CanvasTexture;
-  timberWall: THREE.CanvasTexture;
-  roofShingle: THREE.CanvasTexture;
-  cobbleWet: THREE.CanvasTexture;
+  grassDusk: PixelPbrMaps;
+  dirtPath: PixelPbrMaps;
+  cobblePlaza: PixelPbrMaps;
+  quayWallWet: PixelPbrMaps;
+  cottageWall: PixelPbrMaps;
+  timberGrain: PixelPbrMaps;
+  roofShingle: PixelPbrMaps;
   waterTile: THREE.CanvasTexture;
+  waterGlint: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
   houseWindowWarm: THREE.CanvasTexture;
   npcLinSprite: THREE.CanvasTexture;
   npcFishermanSprite: THREE.CanvasTexture;
@@ -46,172 +56,433 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string):
   ctx.fillRect(x, y, 1, 1);
 }
 
-/** Sunlit afternoon meadow grass with tiny wildflowers (32x32, tileable). */
-function buildGrassDusk(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+/** Sunlit afternoon turf with multi-tone grass blades, moss shadows & tiny wildflowers (64x64 PBR, tileable). */
+function buildGrassDusk(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
   const rand = createRng(881201);
 
-  ctx.fillStyle = '#68964e';
-  ctx.fillRect(0, 0, size, size);
+  b.fillRect(0, 0, size, size, '#6d994e', 132, 234);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const r = rand();
-      if (r < 0.2) px(ctx, x, y, '#4f7a3b');
-      else if (r > 0.8) px(ctx, x, y, '#86b562');
-      else if (r > 0.965) px(ctx, x, y, '#99c46e');
-    }
-  }
-
-  // Sunlit grass blade tufts
-  for (let i = 0; i < 20; i++) {
-    const gx = Math.floor(rand() * size);
-    const gy = Math.floor(rand() * size);
-    px(ctx, gx, gy, '#86b562');
-    px(ctx, (gx + 1) % size, (gy + 1) % size, '#4f7a3b');
-    if (rand() < 0.35) px(ctx, gx, (gy - 1 + size) % size, '#a7cf79');
-  }
-
-  // Subtle scattered cream & blush meadow wildflowers
-  const flowers: Array<[number, number, string]> = [
-    [5, 7, '#fff6d6'],
-    [19, 12, '#ffd4de'],
-    [11, 25, '#fff6d6'],
-    [27, 21, '#ffe699'],
-    [22, 4, '#ffd4de'],
-  ];
-  for (const [fx, fy, col] of flowers) {
-    px(ctx, fx, fy, col);
-    px(ctx, fx, (fy + 1) % size, '#4f7a3b');
-  }
-
-  return createCrispPixelTexture(canvas, true);
-}
-
-/** Warm sunlit ochre dirt lane with pale pebbles (32x32, tileable). */
-function buildDirtPath(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
-  const rand = createRng(882403);
-
-  ctx.fillStyle = '#c4a476';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rand();
-      if (r < 0.18) px(ctx, x, y, '#9e8056');
-      else if (r > 0.84) px(ctx, x, y, '#d9bf94');
-    }
-  }
-
-  for (let i = 0; i < 22; i++) {
-    const sx = Math.floor(rand() * size);
-    const sy = Math.floor(rand() * size);
-    px(ctx, sx, sy, '#e3cca4');
-    px(ctx, (sx + 1) % size, sy, rand() < 0.5 ? '#d9bf94' : '#9e8056');
-  }
-
-  return createCrispPixelTexture(canvas, true);
-}
-
-/** Honey-oak cottage timber boards with clean dark framing (32x32, tileable). */
-function buildTimberWall(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
-  const rand = createRng(883607);
-
-  ctx.fillStyle = '#c99c6b';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    const plankEdge = y % 4 === 0;
-    for (let x = 0; x < size; x++) {
-      if (plankEdge) {
-        px(ctx, x, y, '#7d5634');
-      } else if (x % 16 === 0 || x % 16 === 15) {
-        px(ctx, x, y, '#7d5634');
-      } else {
-        const r = rand();
-        if (y % 4 === 1 && r < 0.62) px(ctx, x, y, '#e0bc8f');
-        else if (r < 0.1) px(ctx, x, y, '#a17449');
-        else if (r > 0.88) px(ctx, x, y, '#e0bc8f');
+      const patch = Math.sin(x * 0.21 + 0.5) + Math.cos(y * 0.19 + 1.2);
+      if (patch < -0.85 && r < 0.45) {
+        b.set(x, y, '#426636', 98, 244); // cool olive-moss hollow
+      } else if (r < 0.18) {
+        b.set(x, y, '#4d753b', 108, 242);
+      } else if (r > 0.84) {
+        b.set(x, y, '#7aa857', 156, 230);
+      } else if (r > 0.94) {
+        b.set(x, y, '#9bc969', 176, 224);
       }
     }
   }
 
-  ctx.fillStyle = '#6e4929';
-  ctx.fillRect(0, 0, size, 2);
-  ctx.fillRect(0, 15, size, 2);
+  // Sunlit grass blade tufts (micro relief breaking up flat turf)
+  for (let i = 0; i < 64; i++) {
+    const gx = Math.floor(rand() * size);
+    const gy = Math.floor(rand() * size);
+    const hi = rand() < 0.35 ? '#add47a' : '#9bc969';
+    b.set(gx, gy, hi, 190, 222);
+    b.set((gx + 1) % size, gy, '#7aa857', 162, 230);
+    b.set(gx, (gy + 1) % size, '#4d753b', 96, 244);
+    b.set((gx + 1) % size, (gy + 1) % size, '#426636', 95, 246);
+  }
 
-  return createCrispPixelTexture(canvas, true);
+  // Scattered cream, blush & golden wildflowers with dark stem anchors
+  for (let i = 0; i < 16; i++) {
+    const fx = Math.floor(rand() * size);
+    const fy = Math.floor(rand() * size);
+    const roll = rand();
+    const col = roll < 0.45 ? '#fff6d6' : roll < 0.78 ? '#ffd4de' : '#ffe699';
+    b.set(fx, fy, col, 195, 222);
+    b.set(fx, (fy + 1) % size, '#426636', 102, 244);
+  }
+
+  return b.build(true, true);
 }
 
-/** Warm sunlit terracotta roof shingles (32x32, tileable). */
-function buildRoofShingle(): THREE.CanvasTexture {
+/** Warm ochre dirt lane with pebbles, shaded divots & stray edge grass tufts (64x64 PBR, tileable). */
+function buildDirtPath(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(882403);
+
+  b.fillRect(0, 0, size, size, '#c7a676', 136, 232);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rand();
+      const rut = Math.sin(x * 0.16) * 0.5 + Math.cos(y * 0.25) * 0.5;
+      if (rut < -0.5 && r < 0.35) {
+        b.set(x, y, '#8a6c48', 92, 244); // shaded divot
+      } else if (r < 0.16) {
+        b.set(x, y, '#9a7b52', 108, 240);
+      } else if (r > 0.82) {
+        b.set(x, y, '#d4b88a', 158, 226);
+      }
+    }
+  }
+
+  // Pale sunlit pebbles with lower contact shadow
+  for (let i = 0; i < 62; i++) {
+    const sx = Math.floor(rand() * size);
+    const sy = Math.floor(rand() * size);
+    b.set(sx, sy, '#e5cfa6', 216, 218);
+    b.set((sx + 1) % size, sy, rand() < 0.55 ? '#d4b88a' : '#9a7b52', 176, 224);
+    b.set(sx, (sy + 1) % size, '#7f6544', 86, 244);
+  }
+
+  // Stray grass tufts along top & bottom rows softening path-grass boundaries
+  for (let x = 0; x < size; x++) {
+    for (let dy = 0; dy < 5; dy++) {
+      const chance = (5 - dy) * 0.14;
+      if (rand() < chance) {
+        b.set(x, dy, dy < 2 ? '#689149' : '#4d753b', 168, 240);
+      }
+      if (rand() < chance) {
+        b.set(x, size - 1 - dy, dy < 2 ? '#689149' : '#4d753b', 168, 240);
+      }
+    }
+  }
+
+  return b.build(true, true);
+}
+
+/** Hue-shifted limestone/slate cobblestone plaza with chipped corners & seam moss (64x64 PBR, tileable). */
+function buildCobblePlaza(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(886013);
+
+  const brickPalette = ['#abaeb4', '#c2beb2', '#b5a898', '#a3a8b0', '#bdb8aa'];
+  const rowH = 8;
+  const brickW = 10;
+
+  for (let row = 0; row < size / rowH; row++) {
+    const y0 = row * rowH;
+    const offset = row % 2 === 0 ? 0 : 5;
+
+    for (let x = 0; x < size; x++) {
+      const bx = Math.floor((x + offset) / brickW);
+      const bRand = createRng(886100 + row * 97 + (bx % 7) * 31);
+      const tone = brickPalette[Math.floor(bRand() * brickPalette.length)];
+      const isChipped = bRand() < 0.11;
+      const chipRight = bRand() < 0.5;
+      const brickLocalX = (x + offset) % brickW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
+        const vJoint = brickLocalX === 0;
+        const hJoint = dy === 0;
+
+        if (vJoint || hJoint) {
+          const mossHere = rand() < 0.14;
+          if (mossHere) {
+            b.set(x, y, rand() < 0.55 ? '#5a7d48' : '#47663b', 46, 248);
+          } else {
+            b.set(x, y, '#565d6a', 32 + Math.floor(rand() * 14), 242 + Math.floor(rand() * 8));
+          }
+          continue;
+        }
+
+        // Chipped old brick corner (~10% of bricks)
+        const inChipCorner =
+          isChipped &&
+          dy === 1 &&
+          (chipRight ? brickLocalX >= brickW - 2 : brickLocalX <= 2);
+        if (inChipCorner) {
+          const mossCorner = rand() < 0.3;
+          b.set(x, y, mossCorner ? '#47663b' : '#656c78', 90, 244);
+          continue;
+        }
+
+        const r = rand();
+        let col = tone;
+        let bump = 182 + Math.floor(r * 26);
+        let rough = 200 + Math.floor(r * 24);
+
+        if (dy === 1) {
+          col = r < 0.72 ? '#d8d5cc' : '#cfd3d9';
+          bump = 208 + Math.floor(r * 8);
+          rough = 196 + Math.floor(r * 16);
+        } else if (dy === rowH - 1) {
+          col = '#7c8696'; // cool slate-blue lower bevel
+          bump = 165;
+          rough = 218 + Math.floor(r * 10);
+        } else if (r < 0.12) {
+          col = '#9498a1';
+          bump = 168;
+          rough = 222;
+        } else if (r > 0.9) {
+          col = '#d6d2c7';
+          bump = 214;
+          rough = 198;
+        }
+        b.set(x, y, col, bump, rough);
+      }
+    }
+  }
+
+  return b.build(true, true);
+}
+
+/** Riverside stone quay masonry with lower damp waterline stain, moss & reduced wet roughness (64x32 PBR, clamped V). */
+function buildQuayWallWet(): PixelPbrMaps {
+  const W = 64;
+  const H = 32;
+  const b = createPixelPbrBuilder(W, H);
+  const rand = createRng(886509);
+
+  const dryPalette = ['#a6a9ae', '#b8b3a6', '#9fa3a8', '#b0a698'];
+  const rowH = 8;
+  const brickW = 12;
+
+  for (let row = 0; row < H / rowH; row++) {
+    const y0 = row * rowH;
+    const offset = row % 2 === 0 ? 0 : 6;
+
+    for (let x = 0; x < W; x++) {
+      const bx = Math.floor((x + offset) / brickW);
+      const bRand = createRng(886600 + row * 71 + (bx % 6) * 19);
+      const dryTone = dryPalette[Math.floor(bRand() * dryPalette.length)];
+      const localX = (x + offset) % brickW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
+        const isSeam = dy === 0 || localX === 0;
+        const isWetZone = y >= 21;
+        const isBaseRoot = y >= 28;
+
+        if (isSeam) {
+          const moss = (y >= 16 || rand() < 0.16) && rand() < 0.42;
+          if (moss) {
+            b.set(x, y, rand() < 0.5 ? '#567d4b' : '#416340', 42, 240);
+          } else {
+            b.set(x, y, isWetZone ? '#2e3c42' : '#585d66', 30 + Math.floor(rand() * 14), isWetZone ? 168 : 238);
+          }
+          continue;
+        }
+
+        const r = rand();
+        if (isBaseRoot) {
+          const moss = rand() < 0.28;
+          b.set(
+            x,
+            y,
+            moss ? '#416340' : '#36474d',
+            162 + Math.floor(r * 24),
+            moss ? 236 : 112 + Math.floor(r * 22), // damp grounded base (0.44..0.53)
+          );
+        } else if (isWetZone) {
+          const moss = y >= 24 && r < 0.18;
+          const col = moss ? '#567d4b' : dy === 1 ? '#57686e' : '#48575c';
+          b.set(
+            x,
+            y,
+            col,
+            166 + Math.floor(r * 34),
+            moss ? 234 : 118 + Math.floor(r * 30), // waterline damp sheen (0.46..0.58)
+          );
+        } else {
+          let col = dryTone;
+          let bump = 172 + Math.floor(r * 38);
+          let rough = 200 + Math.floor(r * 30);
+          if (dy === 1) {
+            col = r < 0.7 ? '#d0ccc2' : '#c6cbd1';
+            bump = 212;
+            rough = 202;
+          } else if (dy === rowH - 1) {
+            col = '#7a808a';
+            bump = 160;
+            rough = 222;
+          }
+          b.set(x, y, col, bump, rough);
+        }
+      }
+    }
+  }
+
+  return b.build(true, false);
+}
+
+/** Honey-oak half-timber cottage wall with plaster grain, wall-root contact darkening & stone plinth (64x64 PBR, clamped V). */
+function buildCottageWall(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(883607);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rand();
+      // Subtle plaster / weathered wood panel body
+      let col = '#d8be98';
+      let bump = 122 + Math.floor(r * 28);
+      let rough = 214 + Math.floor(r * 26);
+      if (r < 0.14) {
+        col = '#b08c62';
+        bump = 115;
+        rough = 232;
+      } else if (r < 0.42) {
+        col = '#c9a87a';
+        bump = 132;
+      } else if (r > 0.9) {
+        col = '#e4cfa8';
+        bump = 148;
+        rough = 208;
+      }
+
+      // Horizontal clapboard seam accents inside lower timber panels
+      if (y >= 30 && y < 56 && y % 6 === 0) {
+        col = '#8c6943';
+        bump = 48;
+        rough = 238;
+      }
+
+      // Half-timber oak beams (top lintel, mid tie beam, vertical posts)
+      const isTopBeam = y < 4;
+      const isMidBeam = y >= 28 && y < 32;
+      const isPost = x < 4 || (x >= 30 && x < 34) || x >= 60;
+      if (isTopBeam || isMidBeam || isPost) {
+        const edge =
+          y === 0 || y === 3 || y === 28 || y === 31 || x === 0 || x === 3 || x === 30 || x === 33 || x === 60 || x === 63;
+        const knot = ((x === 16 && y === 29) || (x === 31 && y === 14) || (x === 48 && y === 2));
+        if (knot) {
+          col = '#4a2f1a';
+          bump = 118;
+          rough = 236;
+        } else if (edge) {
+          col = '#5e3d22';
+          bump = 195;
+          rough = 232;
+        } else {
+          col = r < 0.25 ? '#664326' : '#7a512e';
+          bump = 206 + Math.floor(r * 14);
+          rough = 206 + Math.floor(r * 22);
+        }
+      }
+
+      // Bottom 8 rows (y=56..63): progressive wall-root contact darkening + stone kickboard + moss
+      if (y >= 56) {
+        const seam = y === 56 || x % 10 === 0;
+        const moss = rand() < (y >= 61 ? 0.28 : 0.12);
+        if (y >= 61) {
+          col = moss ? '#4c6e3c' : seam ? '#3e352d' : '#594635';
+          bump = seam ? 42 : 176 + Math.floor(r * 24);
+          rough = moss ? 242 : 226;
+        } else if (y >= 58) {
+          col = moss ? '#4c6e3c' : seam ? '#4e5259' : r < 0.5 ? '#7c828a' : '#5b6169';
+          bump = seam ? 44 : 184 + Math.floor(r * 20);
+          rough = moss ? 240 : 216;
+        } else {
+          col = seam ? '#594635' : '#82664a';
+          bump = seam ? 50 : 170;
+          rough = 228;
+        }
+      }
+
+      b.set(x, y, col, bump, rough);
+    }
+  }
+
+  return b.build(true, false);
+}
+
+/** Longitudinal oak timber plank grain with seams & knots (32x32 PBR, tileable). */
+function buildTimberGrain(): PixelPbrMaps {
   const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(883901);
+
+  for (let y = 0; y < size; y++) {
+    const seamH = y % 8 === 0;
+    const rowOff = (Math.floor(y / 8) % 2) * 16;
+    for (let x = 0; x < size; x++) {
+      const seamV = (x + rowOff) % 32 === 0;
+      if (seamH || seamV) {
+        b.set(x, y, '#4f331e', 40, 234);
+        continue;
+      }
+      const r = rand();
+      const streak = Math.sin(x * 0.25 + y * 0.85) * 0.5 + 0.5;
+      let col = '#8f6239';
+      let bump = 166 + Math.floor(r * 24);
+      let rough = 200 + Math.floor(r * 24);
+      if (y % 8 === 1 && r < 0.72) {
+        col = '#b58555';
+        bump = 192;
+        rough = 196;
+      } else if (streak < 0.28 || r < 0.14) {
+        col = '#6b4628';
+        bump = 144;
+        rough = 220;
+      } else if (r > 0.88) {
+        col = '#b58555';
+        bump = 186;
+        rough = 198;
+      }
+      b.set(x, y, col, bump, rough);
+    }
+  }
+
+  // 3 tiny oval wood knots
+  const knots: Array<[number, number]> = [
+    [9, 4],
+    [23, 12],
+    [13, 27],
+  ];
+  for (const [kx, ky] of knots) {
+    b.set(kx, ky, '#3f2817', 110, 232);
+    b.set((kx + 1) % size, ky, '#4f331e', 124, 226);
+    b.set(kx, (ky + 1) % size, '#6b4628', 136, 220);
+  }
+
+  return b.build(true, true);
+}
+
+/** Sunlit terracotta roof shingles with stepped ridge bump, weathered dark tiles & roof moss (64x64 PBR, tileable). */
+function buildRoofShingle(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
   const rand = createRng(884809);
 
-  ctx.fillStyle = '#b85c42';
-  ctx.fillRect(0, 0, size, size);
-
   const rowH = 4;
+  const tileW = 8;
+
   for (let row = 0; row < size / rowH; row++) {
     const y0 = row * rowH;
     const offset = row % 2 === 0 ? 0 : 4;
-    for (let y = y0; y < y0 + rowH; y++) {
-      for (let x = 0; x < size; x++) {
+
+    for (let x = 0; x < size; x++) {
+      const tx = Math.floor((x + offset) / tileW);
+      const tRand = createRng(884900 + row * 131 + (tx % 8) * 29);
+      const roll = tRand();
+      const aged = roll < 0.12;
+      const baseCol = aged ? (roll < 0.06 ? '#7d3b2f' : '#8c4132') : '#ba5d42';
+      const localX = (x + offset) % tileW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
         const r = rand();
-        if (y === y0 + rowH - 1) {
-          px(ctx, x, y, '#733223');
-        } else if ((x + offset) % 8 === 0) {
-          px(ctx, x, y, '#733223');
-        } else if (y === y0 && r < 0.7) {
-          px(ctx, x, y, '#d67c5c');
-        } else if (r < 0.12) {
-          px(ctx, x, y, '#964430');
-        } else if (r > 0.88) {
-          px(ctx, x, y, '#e09270');
-        }
-      }
-    }
-  }
-
-  return createCrispPixelTexture(canvas, true);
-}
-
-/** Bright sunlit limestone-slate cobblestone street (32x32, tileable). */
-function buildCobbleWet(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
-  const rand = createRng(886013);
-
-  ctx.fillStyle = '#a6aeb8';
-  ctx.fillRect(0, 0, size, size);
-
-  const rowH = 8;
-  for (let row = 0; row < 4; row++) {
-    const y0 = row * rowH;
-    const offset = row % 2 === 0 ? 0 : 5;
-    for (let y = y0; y < y0 + rowH; y++) {
-      for (let x = 0; x < size; x++) {
-        const vJoint = (x + offset) % 10 === 0;
-        if (y === y0 || vJoint) {
-          px(ctx, x, y, '#6d7582');
+        if (dy === rowH - 1) {
+          const moss = r < 0.07;
+          b.set(x, y, moss ? '#577341' : '#6b2f24', 35, moss ? 238 : 236);
+        } else if (localX === 0) {
+          b.set(x, y, '#6b2f24', 45, 234);
+        } else if (dy === 0) {
+          b.set(x, y, aged ? '#a85a47' : r < 0.45 ? '#e39472' : '#db805e', 215, 202 + Math.floor(r * 14));
+        } else if (dy === 1) {
+          b.set(x, y, aged ? baseCol : r > 0.85 ? '#db805e' : baseCol, 175 + Math.floor(r * 10), 208 + Math.floor(r * 16));
         } else {
-          const r = rand();
-          if (y === y0 + 1 && r < 0.68) px(ctx, x, y, '#cbd2db');
-          else if (y >= y0 + rowH - 2 && r < 0.4) px(ctx, x, y, '#8c95a3');
-          else if (r < 0.14) px(ctx, x, y, '#8c95a3');
-          else if (r > 0.86) px(ctx, x, y, '#d4dbe3');
+          b.set(x, y, r < 0.2 ? '#964430' : baseCol, 135 + Math.floor(r * 12), 218 + Math.floor(r * 16));
         }
       }
     }
   }
 
-  return createCrispPixelTexture(canvas, true);
+  return b.build(true, true);
 }
 
 /** Clear turquoise sunlit river water with bright sparkles (32x32, tileable). */
@@ -508,10 +779,14 @@ function buildInteractBubbleTex(): THREE.CanvasTexture {
 export function generateTownTextures(): TownTextures {
   const grassDusk = buildGrassDusk();
   const dirtPath = buildDirtPath();
-  const timberWall = buildTimberWall();
+  const cobblePlaza = buildCobblePlaza();
+  const quayWallWet = buildQuayWallWet();
+  const cottageWall = buildCottageWall();
+  const timberGrain = buildTimberGrain();
   const roofShingle = buildRoofShingle();
-  const cobbleWet = buildCobbleWet();
   const waterTile = buildWaterTile();
+  const waterGlint = createWaterGlintTexture(889101);
+  const contactShadow = createContactShadowTexture();
   const houseWindowWarm = buildHouseWindowWarm();
   const npcLinSprite = buildNpcLinSprite();
   const npcFishermanSprite = buildNpcFishermanSprite();
@@ -521,10 +796,14 @@ export function generateTownTextures(): TownTextures {
   return {
     grassDusk,
     dirtPath,
-    timberWall,
+    cobblePlaza,
+    quayWallWet,
+    cottageWall,
+    timberGrain,
     roofShingle,
-    cobbleWet,
     waterTile,
+    waterGlint,
+    contactShadow,
     houseWindowWarm,
     npcLinSprite,
     npcFishermanSprite,
@@ -533,10 +812,14 @@ export function generateTownTextures(): TownTextures {
     dispose() {
       grassDusk.dispose();
       dirtPath.dispose();
-      timberWall.dispose();
+      cobblePlaza.dispose();
+      quayWallWet.dispose();
+      cottageWall.dispose();
+      timberGrain.dispose();
       roofShingle.dispose();
-      cobbleWet.dispose();
       waterTile.dispose();
+      waterGlint.dispose();
+      contactShadow.dispose();
       houseWindowWarm.dispose();
       npcLinSprite.dispose();
       npcFishermanSprite.dispose();

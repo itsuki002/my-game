@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CHEST_MEADOW_ID } from '../../logic/RpgInventory';
 import { TOWN_PLAZA_STAGE } from '../../logic/TacticalEngine';
 import { applyOccluderCutout } from '../../render/OccluderCutout';
-import { clonePixelTexture, type PixelTextures } from '../../render/PixelTextureGen';
+import { clonePixelPbrMaps, clonePixelTexture, type PixelTextures } from '../../render/PixelTextureGen';
 import type { GridSpec, ObstacleRect } from '../../render/StationDiorama';
 import type {
   BiomeDefinition,
@@ -38,6 +38,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const trackedMaterials: THREE.Material[] = [];
   const trackedTextures: THREE.Texture[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
+  const contactShadowMeshes: THREE.Object3D[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeometries.add(g);
@@ -48,68 +49,226 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     return m;
   };
 
-  // --- Shared Cloned Textures & Materials ---
-  const grassT1Tex = clonePixelTexture(meadowTex.meadowGrass, 4.2, 8.0);
-  const grassT2Tex = clonePixelTexture(meadowTex.meadowGrass, 2.4, 8.0);
-  const grassT3Tex = clonePixelTexture(meadowTex.meadowGrass, 2.6, 8.0);
-  const pathT1Tex = clonePixelTexture(meadowTex.meadowPath, 3.8, 1.0);
-  const pathT2Tex = clonePixelTexture(meadowTex.meadowPath, 2.6, 1.0);
-  const pathT3Tex = clonePixelTexture(meadowTex.meadowPath, 1.8, 1.2);
-  const stoneFaceTex = clonePixelTexture(meadowTex.stoneWall, 4.0, 1.0);
-  const stoneStepTex = clonePixelTexture(meadowTex.stoneWall, 1.2, 1.6);
+  // Shared zero-cost grounding decal material for windmill, retaining walls, bench, chest & cairns
+  const contactShadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: meadowTex.contactShadow,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const contactPlaneGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const addContactShadow = (
+    parent: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+  ) => {
+    const decal = new THREE.Mesh(contactPlaneGeo, contactShadowMat);
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.set(x, y, z);
+    decal.scale.set(w, d, 1);
+    decal.userData.noCastShadow = true;
+    parent.add(decal);
+    contactShadowMeshes.push(decal);
+  };
+
+  // --- Shared Cloned PBR Maps & Materials (64x64 tileable maps halve UV repeat to preserve texel scale) ---
+  const grassT1Pbr = clonePixelPbrMaps(meadowTex.meadowGrass, 2.1, 4.0, trackedTextures);
+  const grassT2Pbr = clonePixelPbrMaps(meadowTex.meadowGrass, 1.2, 4.0, trackedTextures);
+  const grassT3Pbr = clonePixelPbrMaps(meadowTex.meadowGrass, 1.3, 4.0, trackedTextures);
+  const pathT1Pbr = clonePixelPbrMaps(meadowTex.meadowPath, 1.9, 0.5, trackedTextures);
+  const pathT2Pbr = clonePixelPbrMaps(meadowTex.meadowPath, 1.3, 0.5, trackedTextures);
+  const pathT3Pbr = clonePixelPbrMaps(meadowTex.meadowPath, 0.9, 0.6, trackedTextures);
+  const stoneFacePbr = clonePixelPbrMaps(meadowTex.stoneWall, 2.0, 1.0, trackedTextures, true);
+  const stoneStepPbr = clonePixelPbrMaps(meadowTex.stoneStep, 0.6, 0.8, trackedTextures);
+  const stoneTrimPbr = clonePixelPbrMaps(meadowTex.stoneStep, 1.0, 0.6, trackedTextures);
+  const plasterPbr = clonePixelPbrMaps(meadowTex.windmillPlaster, 2.0, 1.0, trackedTextures, true);
+  const plinthPbr = clonePixelPbrMaps(meadowTex.windmillPlinth, 2.0, 1.0, trackedTextures, true);
+  const roofPbr = clonePixelPbrMaps(meadowTex.windmillRoof, 1.5, 1.0, trackedTextures);
+  const woodPbr = clonePixelPbrMaps(meadowTex.woodTimber, 1.4, 1.4, trackedTextures);
   const earthSideX = clonePixelTexture(sharedTextures.earthCrossSection, 11.0, 1.2);
   const earthSideZ = clonePixelTexture(sharedTextures.earthCrossSection, 8.0, 1.2);
-  const plasterTex = clonePixelTexture(meadowTex.windmillPlaster, 3.0, 2.5);
-  const roofTex = clonePixelTexture(meadowTex.windmillRoof, 3.0, 2.0);
   const brookTex = clonePixelTexture(meadowTex.streamWater, 2.2, 7.5);
-  trackedTextures.push(
-    grassT1Tex,
-    grassT2Tex,
-    grassT3Tex,
-    pathT1Tex,
-    pathT2Tex,
-    pathT3Tex,
-    stoneFaceTex,
-    stoneStepTex,
-    earthSideX,
-    earthSideZ,
-    plasterTex,
-    roofTex,
-    brookTex,
-  );
+  trackedTextures.push(earthSideX, earthSideZ, brookTex);
 
-  const grassT1Mat = trackMat(new THREE.MeshStandardMaterial({ map: grassT1Tex, roughness: 0.92, metalness: 0.02 }));
-  const grassT2Mat = trackMat(new THREE.MeshStandardMaterial({ map: grassT2Tex, roughness: 0.92, metalness: 0.02 }));
-  const grassT3Mat = trackMat(new THREE.MeshStandardMaterial({ map: grassT3Tex, roughness: 0.92, metalness: 0.02 }));
-  const pathT1Mat = trackMat(new THREE.MeshStandardMaterial({ map: pathT1Tex, roughness: 0.9, metalness: 0.02 }));
-  const pathT2Mat = trackMat(new THREE.MeshStandardMaterial({ map: pathT2Tex, roughness: 0.9, metalness: 0.02 }));
-  const pathT3Mat = trackMat(new THREE.MeshStandardMaterial({ map: pathT3Tex, roughness: 0.9, metalness: 0.02 }));
-  const stoneMat = trackMat(new THREE.MeshStandardMaterial({ map: stoneFaceTex, roughness: 0.8, metalness: 0.04 }));
-  const stoneStepMat = trackMat(new THREE.MeshStandardMaterial({ map: stoneStepTex, roughness: 0.78, metalness: 0.04 }));
-  const stoneTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#aba79c', roughness: 0.78, metalness: 0.04 }));
-  const darkWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5e4028', roughness: 0.84, metalness: 0.03 }));
-  const warmWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#9c6e44', roughness: 0.82, metalness: 0.03 }));
+  const grassT1Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: grassT1Pbr.map,
+      bumpMap: grassT1Pbr.bumpMap,
+      bumpScale: 0.026,
+      roughnessMap: grassT1Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const grassT2Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: grassT2Pbr.map,
+      bumpMap: grassT2Pbr.bumpMap,
+      bumpScale: 0.026,
+      roughnessMap: grassT2Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const grassT3Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: grassT3Pbr.map,
+      bumpMap: grassT3Pbr.bumpMap,
+      bumpScale: 0.026,
+      roughnessMap: grassT3Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const pathT1Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: pathT1Pbr.map,
+      bumpMap: pathT1Pbr.bumpMap,
+      bumpScale: 0.032,
+      roughnessMap: pathT1Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const pathT2Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: pathT2Pbr.map,
+      bumpMap: pathT2Pbr.bumpMap,
+      bumpScale: 0.032,
+      roughnessMap: pathT2Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const pathT3Mat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: pathT3Pbr.map,
+      bumpMap: pathT3Pbr.bumpMap,
+      bumpScale: 0.032,
+      roughnessMap: pathT3Pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
+  const stoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: stoneFacePbr.map,
+      bumpMap: stoneFacePbr.bumpMap,
+      bumpScale: 0.054,
+      roughnessMap: stoneFacePbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+  );
+  const stoneStepMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: stoneStepPbr.map,
+      bumpMap: stoneStepPbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: stoneStepPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+  );
+  const stoneTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: stoneTrimPbr.map,
+      bumpMap: stoneTrimPbr.bumpMap,
+      bumpScale: 0.042,
+      roughnessMap: stoneTrimPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+  );
+  const darkWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#735035',
+      map: woodPbr.map,
+      bumpMap: woodPbr.bumpMap,
+      bumpScale: 0.036,
+      roughnessMap: woodPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+    }),
+  );
+  const warmWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#b88b5d',
+      map: woodPbr.map,
+      bumpMap: woodPbr.bumpMap,
+      bumpScale: 0.036,
+      roughnessMap: woodPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+    }),
+  );
   const earthXMat = trackMat(new THREE.MeshStandardMaterial({ map: earthSideX, roughness: 0.95, metalness: 0.0 }));
   const earthZMat = trackMat(new THREE.MeshStandardMaterial({ map: earthSideZ, roughness: 0.95, metalness: 0.0 }));
   const darkBottomMat = trackMat(new THREE.MeshStandardMaterial({ color: '#453b35', roughness: 0.96, metalness: 0.0 }));
 
   // Cutout-enabled materials strictly for tall windmill & trees
   const millPlasterMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ map: plasterTex, roughness: 0.84, metalness: 0.02 })),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: plasterPbr.map,
+        bumpMap: plasterPbr.bumpMap,
+        bumpScale: 0.036,
+        roughnessMap: plasterPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.02,
+      }),
+    ),
   );
   const millStoneMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ map: stoneFaceTex, roughness: 0.82, metalness: 0.04 })),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: plinthPbr.map,
+        bumpMap: plinthPbr.bumpMap,
+        bumpScale: 0.055,
+        roughnessMap: plinthPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
+    ),
   );
   const millRoofMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.78, metalness: 0.04 })),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: roofPbr.map,
+        bumpMap: roofPbr.bumpMap,
+        bumpScale: 0.052,
+        roughnessMap: roofPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
+    ),
   );
   const millWoodMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ color: '#6b472b', roughness: 0.84, metalness: 0.03 })),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#80593a',
+        map: woodPbr.map,
+        bumpMap: woodPbr.bumpMap,
+        bumpScale: 0.038,
+        roughnessMap: woodPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.03,
+      }),
+    ),
   );
   const sailMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: meadowTex.sailCanvas,
-      roughness: 0.82,
+      map: meadowTex.sailCanvas.map,
+      bumpMap: meadowTex.sailCanvas.bumpMap,
+      bumpScale: 0.034,
+      roughnessMap: meadowTex.sailCanvas.roughnessMap,
+      roughness: 1.0,
       metalness: 0.02,
       side: THREE.DoubleSide,
     }),
@@ -185,6 +344,9 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   ]);
   stair1WingS.position.set(-1.5, 0.375, 5.1);
   group.add(stair1WingN, stair1WingS);
+  addContactShadow(group, -2.65, 0.012, -4.4, 0.44, 7.2);
+  addContactShadow(group, -2.65, 0.012, 5.1, 0.44, 5.8);
+  addContactShadow(group, -2.65, 0.012, 0.7, 0.38, 3.2);
 
   // Tier 3: Upper Windmill Crest (x: 6.0..11.0, y: 1.45)
   const tier3Under = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.8, 1.45, 16.0)), [
@@ -212,6 +374,9 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   ]);
   stair2WingS.position.set(5.1, 1.1, 4.7);
   group.add(stair2WingN, stair2WingS);
+  addContactShadow(group, 4.05, 0.762, -4.8, 0.44, 6.4);
+  addContactShadow(group, 4.05, 0.762, 4.7, 0.44, 6.6);
+  addContactShadow(group, 4.05, 0.762, -0.1, 0.38, 3.2);
 
   // --- 2. Two Wide Stone Staircases + Invisible Smooth Raycast Ramps ---
   const buildStaircase = (
@@ -276,10 +441,16 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   // --- 3. West Entrance Stone Arched Bridge & Signpost (「返回：晴昼河镇」) ---
   const westExitZ = 0.6;
   const westBridgeGroup = new THREE.Group();
-  const bridgeDeckTex = clonePixelTexture(meadowTex.stoneWall, 3.6, 1.4);
-  trackedTextures.push(bridgeDeckTex);
+  const bridgeDeckPbr = clonePixelPbrMaps(meadowTex.stoneStep, 1.8, 0.7, trackedTextures);
   const bridgeDeckMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: bridgeDeckTex, roughness: 0.74, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: bridgeDeckPbr.map,
+      bumpMap: bridgeDeckPbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: bridgeDeckPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
   );
   const archSpanCount = 6;
   const archSegGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.28, 2.0));
@@ -445,6 +616,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   windmillGroup.add(plinth, tower, collar, roof, door, doorFrame, winFrame, winGlass, sailHub);
   group.add(windmillGroup);
+  addContactShadow(group, 8.25, 1.462, -3.4, 3.3, 3.3);
 
   // --- 5. Meadow Trees (InstancedMesh), Fences, Wildflowers, Bench & Cairns ---
   const dummy = new THREE.Object3D();
@@ -556,6 +728,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   bLegR.position.set(0.4, 0.14, 0);
   benchGroup.add(bSeat, bBack, bLegL, bLegR);
   group.add(benchGroup);
+  addContactShadow(group, -5.6, 0.012, 4.5, 1.45, 0.72);
 
   // Two stacked stone cairn markers (subtle future exploration hook echoing Chen Bo's hint)
   const addCairn = (cx: number, cy: number, cz: number) => {
@@ -573,7 +746,9 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     group.add(g);
   };
   addCairn(0.8, 0.75, 4.2);
+  addContactShadow(group, 0.8, 0.762, 4.2, 0.95, 0.95);
   addCairn(7.8, 1.45, 3.6);
+  addContactShadow(group, 7.8, 1.462, 3.6, 0.95, 0.95);
 
   // --- 6. NPC 「守风车的陈伯」 + Upper-Terrace Meadow Chest ---
   const npcRoot = new THREE.Group();
@@ -624,6 +799,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   chestShimmer.userData.noCastShadow = true;
   chestGroup.add(chestBase, chestBand, chestLidGroup, chestShimmer);
   group.add(chestGroup);
+  addContactShadow(group, 8.25, 1.462, -5.9, 1.05, 0.85);
 
   let meadowChestOpenedState = false;
   const interactables: WorldInteractable[] = [
@@ -652,6 +828,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     westHitBox,
     npcBubble,
     chestShimmer,
+    ...contactShadowMeshes,
   ]);
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
@@ -674,6 +851,26 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   eastMeadowWing.receiveShadow = true;
   marginGroup.add(eastMeadowWing);
   group.add(marginGroup);
+
+  // Subtle sunlit pixel sparkle overlay floating +0.015 above the west brook plane
+  const brookGlintTex = clonePixelTexture(meadowTex.waterGlint, 1.2, 3.8);
+  trackedTextures.push(brookGlintTex);
+  const brookGlintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: brookGlintTex,
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const brookGlintPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.8, 16.0)), brookGlintMat);
+  brookGlintPlane.rotation.x = -Math.PI / 2;
+  brookGlintPlane.position.set(-13.4, -0.335, 0);
+  brookGlintPlane.renderOrder = 2;
+  brookGlintPlane.castShadow = false;
+  brookGlintPlane.receiveShadow = false;
+  group.add(brookGlintPlane);
 
   const backdrop = createMeadowBackdrop();
   group.add(backdrop.group);
@@ -750,6 +947,8 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     update(elapsed: number, camera?: THREE.Camera, dt?: number) {
       brookTex.offset.y = (elapsed * 0.045) % 1;
+      brookGlintTex.offset.y = (elapsed * 0.064) % 1;
+      brookGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.2 + 0.6) * 0.14;
       sailHub.rotation.z -= (dt ?? 0.016) * 0.62;
       backdrop.update(elapsed, camera);
 

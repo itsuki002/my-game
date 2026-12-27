@@ -1,13 +1,25 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
+import {
+  createContactShadowTexture,
+  createCrispPixelTexture,
+  createPixelPbrBuilder,
+  createWaterGlintTexture,
+  type PixelPbrMaps,
+} from '../../render/PixelTextureGen';
 
 export interface MeadowTextures {
-  meadowGrass: THREE.CanvasTexture;
-  meadowPath: THREE.CanvasTexture;
-  stoneWall: THREE.CanvasTexture;
-  windmillPlaster: THREE.CanvasTexture;
-  windmillRoof: THREE.CanvasTexture;
-  sailCanvas: THREE.CanvasTexture;
+  meadowGrass: PixelPbrMaps;
+  meadowPath: PixelPbrMaps;
+  stoneWall: PixelPbrMaps;
+  stoneStep: PixelPbrMaps;
+  windmillPlaster: PixelPbrMaps;
+  windmillPlinth: PixelPbrMaps;
+  windmillRoof: PixelPbrMaps;
+  woodTimber: PixelPbrMaps;
+  sailCanvas: PixelPbrMaps;
   streamWater: THREE.CanvasTexture;
+  waterGlint: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
   signpostToTown: THREE.CanvasTexture;
   interactBubbleTex: THREE.CanvasTexture;
   npcChenSprite: THREE.CanvasTexture;
@@ -94,21 +106,6 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string):
   ctx.fillRect(x, y, 1, 1);
 }
 
-function createCrispPixelTexture(
-  canvas: HTMLCanvasElement,
-  repeat: boolean,
-): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function renderGridSprite(
   rows: readonly string[],
   palette: Record<string, string>,
@@ -129,176 +126,456 @@ function renderGridSprite(
   return createCrispPixelTexture(canvas, false);
 }
 
-/** Sunlit spring meadow grass with warm clover specks (32x32, tileable). */
-function buildMeadowGrass(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+/** Sunlit meadow turf with multi-tone grass blades, moss shadows & wildflowers (64x64 PBR, tileable). */
+function buildMeadowGrass(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
   const rand = createRng(913001);
 
-  ctx.fillStyle = '#7bb05c';
-  ctx.fillRect(0, 0, size, size);
+  b.fillRect(0, 0, size, size, '#78ad58', 132, 232);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const r = rand();
-      if (r < 0.16) px(ctx, x, y, '#629648');
-      else if (r > 0.8) px(ctx, x, y, '#96c970');
-      else if (r > 0.965) px(ctx, x, y, '#fff4cc');
+      const patch = Math.sin(x * 0.19 + 0.3) + Math.cos(y * 0.22 + 0.9);
+      if (patch < -0.9 && r < 0.45) {
+        b.set(x, y, '#527d42', 94, 244); // cool olive-moss shadow pocket
+      } else if (r < 0.18) {
+        b.set(x, y, '#5e8c48', 108, 240);
+      } else if (r > 0.8) {
+        b.set(x, y, '#86ba62', 154, 228);
+      } else if (r > 0.93) {
+        b.set(x, y, '#a5d46e', 178, 222);
+      }
     }
   }
 
-  for (let i = 0; i < 16; i++) {
+  // Sunlit grass blade tufts
+  for (let i = 0; i < 60; i++) {
     const gx = Math.floor(rand() * size);
-    const gy = 1 + Math.floor(rand() * (size - 2));
-    px(ctx, gx, gy, '#a9db7e');
-    px(ctx, gx, gy - 1, '#588c3f');
+    const gy = Math.floor(rand() * size);
+    b.set(gx, gy, rand() < 0.4 ? '#b6e07d' : '#a5d46e', 194, 220);
+    b.set((gx + 1) % size, gy, '#86ba62', 160, 228);
+    b.set(gx, (gy + 1) % size, '#527d42', 94, 246);
   }
 
-  return createCrispPixelTexture(canvas, true);
+  // Subtle scattered wildflowers anchored on dark stems
+  for (let i = 0; i < 18; i++) {
+    const fx = Math.floor(rand() * size);
+    const fy = Math.floor(rand() * size);
+    const roll = rand();
+    const col = roll < 0.48 ? '#fff4cc' : roll < 0.78 ? '#ffd6de' : '#e8f4ff';
+    b.set(fx, fy, col, 198, 220);
+    b.set(fx, (fy + 1) % size, '#527d42', 98, 244);
+  }
+
+  return b.build(true, true);
 }
 
-/** Warm sandy hillside path (32x32, tileable). */
-function buildMeadowPath(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+/** Warm sandy hillside path with pebbles, worn ruts & scattered grass edge fringe (64x64 PBR, tileable). */
+function buildMeadowPath(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
   const rand = createRng(913019);
 
-  ctx.fillStyle = '#cfb482';
-  ctx.fillRect(0, 0, size, size);
+  b.fillRect(0, 0, size, size, '#cfb280', 136, 232);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const r = rand();
-      if (r < 0.15) px(ctx, x, y, '#b39562');
-      else if (r > 0.82) px(ctx, x, y, '#e3cca0');
+      const rut = Math.sin(x * 0.14 + 0.7) * 0.5 + Math.cos(y * 0.21) * 0.5;
+      if (rut < -0.5 && r < 0.36) {
+        b.set(x, y, '#94774c', 90, 244);
+      } else if (r < 0.16) {
+        b.set(x, y, '#a88b5b', 108, 240);
+      } else if (r > 0.82) {
+        b.set(x, y, '#dec699', 162, 226);
+      }
     }
   }
-  for (let i = 0; i < 10; i++) {
-    const pxX = Math.floor(rand() * (size - 1));
-    const pxY = Math.floor(rand() * (size - 1));
-    px(ctx, pxX, pxY, '#9e8b6b');
-    px(ctx, pxX + 1, pxY, '#e3cca0');
+
+  // Sunlit rounded pebbles with lower contact shadow
+  for (let i = 0; i < 56; i++) {
+    const sx = Math.floor(rand() * size);
+    const sy = Math.floor(rand() * size);
+    b.set(sx, sy, '#e8d6b0', 220, 218);
+    b.set((sx + 1) % size, sy, rand() < 0.5 ? '#dec699' : '#a88b5b', 178, 226);
+    b.set(sx, (sy + 1) % size, '#7f6747', 86, 245);
   }
 
-  return createCrispPixelTexture(canvas, true);
+  // Grass fringe specks along top & bottom rows (y=0..5, 58..63) softening path straight edges
+  for (let x = 0; x < size; x++) {
+    for (let dy = 0; dy < 6; dy++) {
+      const chance = (6 - dy) * 0.14;
+      if (rand() < chance) {
+        b.set(x, dy, dy < 2 ? '#74a652' : '#588740', 170, 238);
+      }
+      if (rand() < chance) {
+        b.set(x, size - 1 - dy, dy < 2 ? '#74a652' : '#588740', 170, 238);
+      }
+    }
+  }
+
+  return b.build(true, true);
 }
 
-/** Sunlit warm limestone masonry for terrace walls, steps & stone bridge (32x32, tileable). */
-function buildStoneWall(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+/** Heavy limestone masonry terrace wall with moss seams & grounded damp base rows (64x32 PBR, clamped V). */
+function buildStoneWall(): PixelPbrMaps {
+  const W = 64;
+  const H = 32;
+  const b = createPixelPbrBuilder(W, H);
   const rand = createRng(913037);
 
-  ctx.fillStyle = '#aba79c';
-  ctx.fillRect(0, 0, size, size);
-
+  const palette = ['#b5b0a2', '#ccc7ba', '#9f9b90', '#aba698'];
   const rowH = 8;
-  for (let row = 0; row < 4; row++) {
+  const brickW = 12;
+
+  for (let row = 0; row < H / rowH; row++) {
     const y0 = row * rowH;
     const offset = row % 2 === 0 ? 0 : 6;
-    for (let y = y0; y < y0 + rowH; y++) {
-      for (let x = 0; x < size; x++) {
-        const vJoint = (x + offset) % 12 === 0;
-        if (y === y0 || vJoint) {
-          px(ctx, x, y, '#737067');
+    for (let x = 0; x < W; x++) {
+      const bx = Math.floor((x + offset) / brickW);
+      const bRand = createRng(913500 + row * 79 + (bx % 6) * 23);
+      const tone = palette[Math.floor(bRand() * palette.length)];
+      const isChipped = bRand() < 0.11;
+      const chipRight = bRand() < 0.5;
+      const localX = (x + offset) % brickW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
+        const seam = dy === 0 || localX === 0;
+        const isBaseRoot = y >= 25;
+
+        if (seam) {
+          const moss = rand() < (y >= 20 ? 0.36 : 0.14);
+          if (moss) {
+            b.set(x, y, rand() < 0.55 ? '#527844' : '#416337', 40, 244);
+          } else {
+            b.set(x, y, isBaseRoot ? '#3b4039' : '#5e5c55', 28 + Math.floor(rand() * 14), isBaseRoot ? 168 : 242);
+          }
+          continue;
+        }
+
+        const r = rand();
+        if (isBaseRoot) {
+          const moss = r < (y >= 29 ? 0.32 : 0.18);
+          const col = moss ? '#416337' : y >= 29 ? '#40473f' : '#5a5b52';
+          b.set(x, y, col, 162 + Math.floor(r * 28), moss ? 238 : 134 + Math.floor(r * 32));
+          continue;
+        }
+
+        const inChip = isChipped && dy === 1 && (chipRight ? localX >= brickW - 2 : localX <= 2);
+        if (inChip) {
+          b.set(x, y, r < 0.3 ? '#416337' : '#6c6a62', 88, 244);
+          continue;
+        }
+
+        let col = tone;
+        let bump = 176 + Math.floor(r * 34);
+        let rough = 200 + Math.floor(r * 30);
+        if (dy === 1) {
+          col = '#dad5c8';
+          bump = 216;
+          rough = 198;
+        } else if (dy === rowH - 1) {
+          col = '#828078';
+          bump = 158;
+          rough = 224;
+        } else if (r < 0.14) {
+          col = '#918e85';
+          bump = 160;
+          rough = 226;
+        }
+        b.set(x, y, col, bump, rough);
+      }
+    }
+  }
+
+  return b.build(true, false);
+}
+
+/** Broad worn limestone flagstones for wide staircases & west stone bridge deck (64x64 PBR, tileable). */
+function buildStoneStep(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(913043);
+
+  const palette = ['#b8b3a6', '#ccc8bc', '#aaa59a', '#c2beb2'];
+  const rowH = 16;
+  const slabW = 16;
+
+  for (let row = 0; row < size / rowH; row++) {
+    const y0 = row * rowH;
+    const offset = row % 2 === 0 ? 0 : 8;
+    for (let x = 0; x < size; x++) {
+      const sx = Math.floor((x + offset) / slabW);
+      const sRand = createRng(913600 + row * 59 + (sx % 4) * 37);
+      const tone = palette[Math.floor(sRand() * palette.length)];
+      const localX = (x + offset) % slabW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
+        const seam = dy === 0 || localX === 0;
+        if (seam) {
+          const moss = rand() < 0.14;
+          b.set(x, y, moss ? '#5a7d48' : '#646159', 36 + Math.floor(rand() * 10), moss ? 242 : 234);
+          continue;
+        }
+        const r = rand();
+        let col = tone;
+        let bump = 178 + Math.floor(r * 24);
+        let rough = 196 + Math.floor(r * 28);
+        if (dy === 1) {
+          col = '#dad6ca';
+          bump = 208;
+          rough = 194;
+        } else if (dy === rowH - 1) {
+          col = '#8c887e';
+          bump = 165;
+          rough = 222;
+        } else if (r < 0.12) {
+          col = '#9c988d';
+          bump = 168;
+          rough = 226;
+        }
+        b.set(x, y, col, bump, rough);
+      }
+    }
+  }
+
+  return b.build(true, true);
+}
+
+/** Warm cream stucco plaster with weathered ochre patches, oak half-timber & bottom root darkening (64x64 PBR, clamped V). */
+function buildWindmillPlaster(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(913053);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rand();
+      let col = '#f0e5ce';
+      let bump = 128 + Math.floor(r * 28);
+      let rough = 212 + Math.floor(r * 28);
+
+      const patch = Math.sin(x * 0.18 + 0.4) * Math.cos(y * 0.15 + 0.8);
+      if (patch < -0.45 && r < 0.55) {
+        col = '#d1c1a3'; // weathered ochre stucco stain
+        bump = 100;
+        rough = 234;
+      } else if (r < 0.12) {
+        col = '#e3d5b8';
+        bump = 118;
+      } else if (r > 0.9) {
+        col = '#faf4e6';
+        bump = 156;
+        rough = 208;
+      }
+
+      // Honey-oak half-timber beams with grain & knots
+      const isBeamH = y < 4 || (y >= 30 && y < 34);
+      const isBeamV = x < 4 || (x >= 30 && x < 34);
+      if (isBeamH || isBeamV) {
+        const edge = y === 0 || y === 3 || y === 30 || y === 33 || x === 0 || x === 3 || x === 30 || x === 33;
+        const knot = (x === 17 && y === 31) || (x === 31 && y === 15);
+        if (knot) {
+          col = '#4a2f1a';
+          bump = 114;
+          rough = 238;
         } else {
-          const r = rand();
-          if (y === y0 + 1 && r < 0.65) px(ctx, x, y, '#cfcbc0');
-          else if (r < 0.14) px(ctx, x, y, '#918d82');
-          else if (r > 0.86) px(ctx, x, y, '#d9d5ca');
+          col = edge ? '#5e3d22' : r < 0.28 ? '#6b472b' : '#7a512e';
+          bump = 202 + Math.floor(r * 18);
+          rough = 208 + Math.floor(r * 24);
+        }
+      }
+
+      // Bottom 8 rows (y=56..63): weathered darkening & moss grounding into stone plinth
+      if (y >= 56) {
+        const moss = r < (y >= 61 ? 0.26 : 0.1);
+        if (y >= 61) {
+          col = moss ? '#486b3c' : '#8a7d68';
+          bump = 110 + Math.floor(r * 26);
+          rough = moss ? 242 : 234;
+        } else {
+          col = moss ? '#527844' : '#b8a88d';
+          bump = 118 + Math.floor(r * 24);
+          rough = 232;
+        }
+      }
+
+      b.set(x, y, col, bump, rough);
+    }
+  }
+
+  return b.build(true, false);
+}
+
+/** Chunky weathered foundation stones for hero windmill base with mossy contact-darkened foot (64x32 PBR, clamped V). */
+function buildWindmillPlinth(): PixelPbrMaps {
+  const W = 64;
+  const H = 32;
+  const b = createPixelPbrBuilder(W, H);
+  const rand = createRng(913061);
+
+  const palette = ['#9e9a8f', '#b5b0a4', '#8f8b81', '#a8a397'];
+  const rowH = 8;
+  const brickW = 14;
+
+  for (let row = 0; row < H / rowH; row++) {
+    const y0 = row * rowH;
+    const offset = row % 2 === 0 ? 0 : 7;
+    for (let x = 0; x < W; x++) {
+      const bx = Math.floor((x + offset) / brickW);
+      const bRand = createRng(913700 + row * 89 + (bx % 5) * 41);
+      const tone = palette[Math.floor(bRand() * palette.length)];
+      const localX = (x + offset) % brickW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
+        const seam = dy === 0 || localX === 0;
+        const isRoot = y >= 24;
+
+        if (seam) {
+          const moss = rand() < (y >= 18 ? 0.42 : 0.16);
+          b.set(x, y, moss ? '#486b3c' : '#4a4842', 26 + Math.floor(rand() * 14), 240);
+          continue;
+        }
+
+        const r = rand();
+        if (isRoot) {
+          const moss = r < (y >= 28 ? 0.36 : 0.2);
+          b.set(
+            x,
+            y,
+            moss ? '#486b3c' : y >= 28 ? '#4c4b44' : '#6b6961',
+            168 + Math.floor(r * 34),
+            moss ? 240 : 218 + Math.floor(r * 22),
+          );
+        } else {
+          const col = dy === 1 ? '#cbc6ba' : dy === rowH - 1 ? '#7d7a72' : tone;
+          b.set(x, y, col, dy === 1 ? 222 : 172 + Math.floor(r * 34), 202 + Math.floor(r * 28));
         }
       }
     }
   }
 
-  return createCrispPixelTexture(canvas, true);
+  return b.build(true, false);
 }
 
-/** Warm cream stucco plaster with honey-oak timber beams for windmill tower (32x32, tileable). */
-function buildWindmillPlaster(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
-  const rand = createRng(913053);
-
-  ctx.fillStyle = '#f2e8d3';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const r = rand();
-      if (r < 0.1) px(ctx, x, y, '#dfd2b6');
-      else if (r > 0.9) px(ctx, x, y, '#faf5e8');
-    }
-  }
-  ctx.fillStyle = '#855a34';
-  ctx.fillRect(0, 0, size, 2);
-  ctx.fillRect(0, 15, size, 2);
-  ctx.fillRect(0, 0, 2, size);
-  ctx.fillRect(15, 0, 2, size);
-
-  return createCrispPixelTexture(canvas, true);
-}
-
-/** Sunlit terracotta shingles matching Sunny Town roofs (32x32, tileable). */
-function buildWindmillRoof(): THREE.CanvasTexture {
-  const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
+/** Sunlit terracotta roof shingles matching Sunny River Town (64x64 PBR, tileable). */
+function buildWindmillRoof(): PixelPbrMaps {
+  const size = 64;
+  const b = createPixelPbrBuilder(size);
   const rand = createRng(913071);
 
-  ctx.fillStyle = '#b85c42';
-  ctx.fillRect(0, 0, size, size);
-
   const rowH = 4;
+  const tileW = 8;
   for (let row = 0; row < size / rowH; row++) {
     const y0 = row * rowH;
     const offset = row % 2 === 0 ? 0 : 4;
-    for (let y = y0; y < y0 + rowH; y++) {
-      for (let x = 0; x < size; x++) {
+    for (let x = 0; x < size; x++) {
+      const tx = Math.floor((x + offset) / tileW);
+      const tRand = createRng(913800 + row * 113 + (tx % 8) * 19);
+      const roll = tRand();
+      const aged = roll < 0.12;
+      const baseCol = aged ? (roll < 0.06 ? '#7d3b2f' : '#8c4132') : '#ba5d42';
+      const localX = (x + offset) % tileW;
+
+      for (let dy = 0; dy < rowH; dy++) {
+        const y = y0 + dy;
         const r = rand();
-        if (y === y0 + rowH - 1 || (x + offset) % 8 === 0) {
-          px(ctx, x, y, '#733223');
-        } else if (y === y0 && r < 0.7) {
-          px(ctx, x, y, '#d67c5c');
-        } else if (r < 0.12) {
-          px(ctx, x, y, '#964430');
-        } else if (r > 0.88) {
-          px(ctx, x, y, '#e09270');
+        if (dy === rowH - 1) {
+          const moss = r < 0.07;
+          b.set(x, y, moss ? '#577341' : '#6b2f24', 35, moss ? 238 : 236);
+        } else if (localX === 0) {
+          b.set(x, y, '#6b2f24', 45, 234);
+        } else if (dy === 0) {
+          b.set(x, y, aged ? '#a85a47' : r < 0.45 ? '#e39472' : '#db805e', 215, 202 + Math.floor(r * 14));
+        } else if (dy === 1) {
+          b.set(x, y, aged ? baseCol : r > 0.85 ? '#db805e' : baseCol, 175 + Math.floor(r * 10), 208 + Math.floor(r * 16));
+        } else {
+          b.set(x, y, r < 0.2 ? '#964430' : baseCol, 135 + Math.floor(r * 12), 218 + Math.floor(r * 16));
         }
       }
     }
   }
 
-  return createCrispPixelTexture(canvas, true);
+  return b.build(true, true);
 }
 
-/** Cream linen windmill sail cloth with oak lattice ribs (32x32, clamped). */
-function buildSailCanvas(): THREE.CanvasTexture {
+/** Oak plank grain with longitudinal streaks, seams & knots (32x32 PBR, tileable). */
+function buildWoodTimber(): PixelPbrMaps {
   const size = 32;
-  const { canvas, ctx } = makeCanvas(size);
-  const rand = createRng(913097);
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(913083);
 
-  ctx.fillStyle = '#f7efdc';
-  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y++) {
+    const seamH = y % 8 === 0;
+    for (let x = 0; x < size; x++) {
+      if (seamH) {
+        b.set(x, y, '#4f331e', 40, 234);
+        continue;
+      }
+      const r = rand();
+      const grain = Math.sin(x * 0.28 + y * 0.72) * 0.5 + 0.5;
+      let col = '#9c6e44';
+      let bump = 166 + Math.floor(r * 22);
+      let rough = 198 + Math.floor(r * 24);
+      if (y % 8 === 1 && r < 0.68) {
+        col = '#c29364';
+        bump = 192;
+        rough = 194;
+      } else if (grain < 0.3 || r < 0.14) {
+        col = '#6b472b';
+        bump = 144;
+        rough = 222;
+      }
+      b.set(x, y, col, bump, rough);
+    }
+  }
+  b.set(11, 4, '#3f2817', 110, 232);
+  b.set(12, 4, '#5e4028', 124, 226);
+  b.set(22, 19, '#3f2817', 110, 232);
+  return b.build(true, true);
+}
+
+/** Woven cream linen windmill sail cloth with wind-fold shading & raised oak lattice ribs (32x32 PBR, clamped). */
+function buildSailCanvas(): PixelPbrMaps {
+  const size = 32;
+  const b = createPixelPbrBuilder(size);
+  const rand = createRng(913097);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const r = rand();
-      if (r < 0.12) px(ctx, x, y, '#e5d8bc');
-      else if (r > 0.92) px(ctx, x, y, '#fffbf0');
+      const isRib =
+        y < 2 || y >= size - 2 || x < 2 || x >= size - 2 || y % 8 === 0 || (x >= 15 && x < 17);
+      if (isRib) {
+        const edge = x === 0 || y === 0 || x === size - 1 || y === size - 1 || x === 16;
+        b.set(x, y, edge ? '#5c3b20' : '#7a5230', 198 + Math.floor(r * 20), 200 + Math.floor(r * 24));
+      } else {
+        // Woven cross-hatch + subtle diagonal wind-fold shading
+        const weave = (x + y) % 2 === 0;
+        const fold = (x + y * 0.5) % 9;
+        let col = weave ? '#f7efdc' : '#eadec2';
+        let bump = weave ? 148 : 124;
+        let rough = 220 + Math.floor(r * 20);
+        if (fold < 1.8) {
+          col = '#ded0b2';
+          bump = 116;
+          rough = 238;
+        } else if (r > 0.9) {
+          col = '#fffbf0';
+          bump = 156;
+          rough = 214;
+        }
+        b.set(x, y, col, bump, rough);
+      }
     }
   }
 
-  ctx.fillStyle = '#7a5230';
-  ctx.fillRect(0, 0, size, 2);
-  ctx.fillRect(0, size - 2, size, 2);
-  ctx.fillRect(0, 0, 2, size);
-  ctx.fillRect(size - 2, 0, 2, size);
-  for (let y = 8; y < size; y += 8) {
-    ctx.fillRect(0, y, size, 1);
-  }
-  ctx.fillRect(15, 0, 2, size);
-
-  return createCrispPixelTexture(canvas, false);
+  return b.build(false, false);
 }
 
 /** Bright turquoise countryside brook (32x32, tileable). */
@@ -392,10 +669,15 @@ export function generateMeadowTextures(): MeadowTextures {
   const meadowGrass = buildMeadowGrass();
   const meadowPath = buildMeadowPath();
   const stoneWall = buildStoneWall();
+  const stoneStep = buildStoneStep();
   const windmillPlaster = buildWindmillPlaster();
+  const windmillPlinth = buildWindmillPlinth();
   const windmillRoof = buildWindmillRoof();
+  const woodTimber = buildWoodTimber();
   const sailCanvas = buildSailCanvas();
   const streamWater = buildStreamWater();
+  const waterGlint = createWaterGlintTexture(913777);
+  const contactShadow = createContactShadowTexture();
   const signpostToTown = buildSignpostToTown();
   const interactBubbleTex = buildInteractBubbleTex();
   const npcChenSprite = renderGridSprite(NPC_CHEN_SPRITE_ROWS, NPC_CHEN_SPRITE_PALETTE);
@@ -404,10 +686,15 @@ export function generateMeadowTextures(): MeadowTextures {
     meadowGrass,
     meadowPath,
     stoneWall,
+    stoneStep,
     windmillPlaster,
+    windmillPlinth,
     windmillRoof,
+    woodTimber,
     sailCanvas,
     streamWater,
+    waterGlint,
+    contactShadow,
     signpostToTown,
     interactBubbleTex,
     npcChenSprite,
@@ -415,10 +702,15 @@ export function generateMeadowTextures(): MeadowTextures {
       meadowGrass.dispose();
       meadowPath.dispose();
       stoneWall.dispose();
+      stoneStep.dispose();
       windmillPlaster.dispose();
+      windmillPlinth.dispose();
       windmillRoof.dispose();
+      woodTimber.dispose();
       sailCanvas.dispose();
       streamWater.dispose();
+      waterGlint.dispose();
+      contactShadow.dispose();
       signpostToTown.dispose();
       interactBubbleTex.dispose();
       npcChenSprite.dispose();

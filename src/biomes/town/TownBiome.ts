@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { TOWN_PLATEAU_STAGE, TOWN_PLAZA_STAGE } from '../../logic/TacticalEngine';
 import { applyOccluderCutout } from '../../render/OccluderCutout';
-import { clonePixelTexture, type PixelTextures } from '../../render/PixelTextureGen';
+import {
+  clonePixelPbrMaps,
+  clonePixelTexture,
+  type PixelPbrMaps,
+  type PixelTextures,
+} from '../../render/PixelTextureGen';
 import type { GridSpec, ObstacleRect } from '../../render/StationDiorama';
 import type {
   AnomalyAnchor,
@@ -62,28 +67,35 @@ const SLICE_B_PLATEAU: TacticalZone = {
 };
 
 function makeBoxMaterials(
-  baseTex: THREE.CanvasTexture,
+  basePbr: PixelPbrMaps,
   w: number,
   h: number,
   d: number,
   density: number,
-  roughness: number,
+  bumpScale: number,
   metalness: number,
   trackedTextures: THREE.Texture[],
   trackedMaterials: THREE.Material[],
+  clampV = false,
 ): THREE.MeshStandardMaterial[] {
   const specs: Array<[number, number]> = [
-    [d * density, h * density],
-    [d * density, h * density],
+    [d * density, clampV ? 1 : h * density],
+    [d * density, clampV ? 1 : h * density],
     [w * density, d * density],
     [w * density, d * density],
-    [w * density, h * density],
-    [w * density, h * density],
+    [w * density, clampV ? 1 : h * density],
+    [w * density, clampV ? 1 : h * density],
   ];
   return specs.map(([rx, ry]) => {
-    const map = clonePixelTexture(baseTex, rx, ry);
-    trackedTextures.push(map);
-    const mat = new THREE.MeshStandardMaterial({ map, roughness, metalness });
+    const pbr = clonePixelPbrMaps(basePbr, rx, ry, trackedTextures, clampV);
+    const mat = new THREE.MeshStandardMaterial({
+      map: pbr.map,
+      bumpMap: pbr.bumpMap,
+      bumpScale,
+      roughnessMap: pbr.roughnessMap,
+      roughness: 1.0,
+      metalness,
+    });
     trackedMaterials.push(mat);
     return mat;
   });
@@ -96,6 +108,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const trackedMaterials: THREE.Material[] = [];
   const trackedTextures: THREE.Texture[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
+  const contactShadowMeshes: THREE.Object3D[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeometries.add(g);
@@ -106,85 +119,207 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     return m;
   };
 
-  // --- Shared Materials (strictly reused across cottages, props, and instanced foliage) ---
-  const grassTopTex = clonePixelTexture(townTex.grassDusk, 13, 3.5);
-  const cobbleSouthTex = clonePixelTexture(townTex.cobbleWet, 13, 3.5);
-  const cobblePromTex = clonePixelTexture(townTex.cobbleWet, 13, 0.8);
-  const cobbleWallTex = clonePixelTexture(townTex.cobbleWet, 4, 1);
-  const timberMatTex = clonePixelTexture(townTex.timberWall, 1.5, 1.2);
-  const roofMatTex = clonePixelTexture(townTex.roofShingle, 2.2, 1.6);
+  // Shared zero-cost grounding decal material for building/prop bases & wall feet
+  const contactShadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: townTex.contactShadow,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const contactPlaneGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const addContactShadow = (
+    parent: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+  ) => {
+    const decal = new THREE.Mesh(contactPlaneGeo, contactShadowMat);
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.set(x, y, z);
+    decal.scale.set(w, d, 1);
+    decal.userData.noCastShadow = true;
+    parent.add(decal);
+    contactShadowMeshes.push(decal);
+  };
+
+  // --- Shared PBR Materials (64x64 tileable maps halve UV repeat to preserve 16 px/m texel density) ---
+  const grassTopPbr = clonePixelPbrMaps(townTex.grassDusk, 6.5, 1.75, trackedTextures);
+  const cobbleSouthPbr = clonePixelPbrMaps(townTex.cobblePlaza, 6.5, 1.75, trackedTextures);
+  const cobblePromPbr = clonePixelPbrMaps(townTex.cobblePlaza, 6.5, 0.4, trackedTextures);
+  const quayWallPbr = clonePixelPbrMaps(townTex.quayWallWet, 2.0, 1.0, trackedTextures, true);
+  const cottageWallPbr = clonePixelPbrMaps(townTex.cottageWall, 1.0, 1.0, trackedTextures, true);
+  const cottageStonePbr = clonePixelPbrMaps(townTex.quayWallWet, 1.2, 1.0, trackedTextures, true);
+  const roofPbr = clonePixelPbrMaps(townTex.roofShingle, 1.1, 0.8, trackedTextures);
+  const dirtPathPbr = clonePixelPbrMaps(townTex.dirtPath, 3.0, 0.6, trackedTextures);
+  const timberPbr = clonePixelPbrMaps(townTex.timberGrain, 1.5, 1.2, trackedTextures);
+  const woodBoardPbr = clonePixelPbrMaps(townTex.timberGrain, 6.0, 0.5, trackedTextures);
+  const darkBeamPbr = clonePixelPbrMaps(townTex.timberGrain, 1.2, 1.2, trackedTextures);
+  const stoneTrimPbr = clonePixelPbrMaps(townTex.cobblePlaza, 1.5, 0.8, trackedTextures);
   const earthSideX = clonePixelTexture(sharedTextures.earthCrossSection, 10, 1.2);
   const earthSideZ = clonePixelTexture(sharedTextures.earthCrossSection, 14, 1.2);
   const waterAnimTex = clonePixelTexture(townTex.waterTile, 12, 1.8);
-  const dirtPathTex = clonePixelTexture(townTex.dirtPath, 6, 1.2);
-  const woodBoardTex = clonePixelTexture(sharedTextures.woodPlank, 12, 0.5);
-  trackedTextures.push(
-    grassTopTex,
-    cobbleSouthTex,
-    cobblePromTex,
-    cobbleWallTex,
-    timberMatTex,
-    roofMatTex,
-    earthSideX,
-    earthSideZ,
-    waterAnimTex,
-    dirtPathTex,
-    woodBoardTex,
-  );
+  trackedTextures.push(earthSideX, earthSideZ, waterAnimTex);
 
-  const grassMat = trackMat(new THREE.MeshStandardMaterial({ map: grassTopTex, roughness: 0.9, metalness: 0.02 }));
+  const grassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: grassTopPbr.map,
+      bumpMap: grassTopPbr.bumpMap,
+      bumpScale: 0.026,
+      roughnessMap: grassTopPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
+  );
   const cobbleSouthMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobbleSouthTex, roughness: 0.68, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: cobbleSouthPbr.map,
+      bumpMap: cobbleSouthPbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: cobbleSouthPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   const cobblePromMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobblePromTex, roughness: 0.68, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: cobblePromPbr.map,
+      bumpMap: cobblePromPbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: cobblePromPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   const cobbleWallMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.82, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: quayWallPbr.map,
+      bumpMap: quayWallPbr.bumpMap,
+      bumpScale: 0.052,
+      roughnessMap: quayWallPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   const timberWallMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.82, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({
+      map: timberPbr.map,
+      bumpMap: timberPbr.bumpMap,
+      bumpScale: 0.038,
+      roughnessMap: timberPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+    }),
   );
   const roofShingleMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: roofMatTex, roughness: 0.78, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({
+        map: roofPbr.map,
+        bumpMap: roofPbr.bumpMap,
+        bumpScale: 0.052,
+        roughnessMap: roofPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
     ),
   );
   const darkBeamMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#5c3e28', roughness: 0.82, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      color: '#7a583b',
+      map: darkBeamPbr.map,
+      bumpMap: darkBeamPbr.bumpMap,
+      bumpScale: 0.036,
+      roughnessMap: darkBeamPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+    }),
   );
   const stoneTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#8d96a3', roughness: 0.74, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: stoneTrimPbr.map,
+      bumpMap: stoneTrimPbr.bumpMap,
+      bumpScale: 0.042,
+      roughnessMap: stoneTrimPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   // Dedicated shared cottage structural materials (cutout applies ONLY to cottages & trees)
   const cottageTimberMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: timberMatTex, roughness: 0.82, metalness: 0.03 }),
+      new THREE.MeshStandardMaterial({
+        map: cottageWallPbr.map,
+        bumpMap: cottageWallPbr.bumpMap,
+        bumpScale: 0.038,
+        roughnessMap: cottageWallPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.03,
+      }),
     ),
   );
   const cottageStoneMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ map: cobbleWallTex, roughness: 0.8, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({
+        map: cottageStonePbr.map,
+        bumpMap: cottageStonePbr.bumpMap,
+        bumpScale: 0.05,
+        roughnessMap: cottageStonePbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
     ),
   );
   const cottageBeamMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#5c3e28', roughness: 0.82, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({
+        color: '#7a583b',
+        map: darkBeamPbr.map,
+        bumpMap: darkBeamPbr.bumpMap,
+        bumpScale: 0.036,
+        roughnessMap: darkBeamPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.03,
+      }),
     ),
   );
   const cottagePlinthMat = applyOccluderCutout(
     trackMat(
-      new THREE.MeshStandardMaterial({ color: '#8d96a3', roughness: 0.74, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({
+        map: stoneTrimPbr.map,
+        bumpMap: stoneTrimPbr.bumpMap,
+        bumpScale: 0.042,
+        roughnessMap: stoneTrimPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
     ),
   );
   const ironMat = trackMat(
     new THREE.MeshStandardMaterial({ color: '#39404d', roughness: 0.45, metalness: 0.65 }),
   );
   const dirtPathMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: dirtPathTex, roughness: 0.92, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({
+      map: dirtPathPbr.map,
+      bumpMap: dirtPathPbr.bumpMap,
+      bumpScale: 0.032,
+      roughnessMap: dirtPathPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+    }),
   );
   const woodBoardMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: woodBoardTex, roughness: 0.74, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: woodBoardPbr.map,
+      bumpMap: woodBoardPbr.bumpMap,
+      bumpScale: 0.038,
+      roughnessMap: woodBoardPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   const baseSideXMat = trackMat(
     new THREE.MeshStandardMaterial({ map: earthSideX, roughness: 0.94, metalness: 0.0 }),
@@ -326,7 +461,18 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   addPathStrip(6.8, -5.6, 1.5, 4.0);
 
   // Retaining stone embankment split around West (x=-6.2..-3.8) and East (x=3.8..6.2) stairs
-  const wallMats = makeBoxMaterials(townTex.cobbleWet, 1, 0.8, 2, 1, 0.8, 0.06, trackedTextures, trackedMaterials);
+  const wallMats = makeBoxMaterials(
+    townTex.quayWallWet,
+    1,
+    0.8,
+    2,
+    0.5,
+    0.052,
+    0.04,
+    trackedTextures,
+    trackedMaterials,
+    true,
+  );
   const embSegs: Array<[number, number, number]> = [
     [-9.65, -2.0, 6.7],
     [0.0, -2.0, 7.4],
@@ -337,7 +483,10 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     emb.position.set(cx, 0.4, cz);
     group.add(emb);
     walkableMeshes.push(emb);
+    addContactShadow(group, cx, 0.012, -0.95, width, 0.42);
   }
+  addContactShadow(group, -5.0, 0.012, -0.95, 2.6, 0.36);
+  addContactShadow(group, 5.0, 0.012, -0.95, 2.6, 0.36);
 
   // Two Stone Staircases (6 stepped treads each from y=0.8 to y=0.0)
   const stairTreadGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.14, 0.36));
@@ -462,6 +611,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     const door = new THREE.Mesh(doorPlaneGeo, cottageBeamMat);
     door.position.set(0, 0.44, d * 0.5 + 0.012);
     house.add(winL, winR, winSide, door);
+    addContactShadow(house, 0, 0.012, 0, w + 0.55, d + 0.55);
 
     group.add(house);
   };
@@ -507,6 +657,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   shedRoof.position.set(-9.0, 1.7, -8.5);
   shedRoof.rotation.x = 0.22;
   group.add(shedRoof);
+  addContactShadow(group, -9.0, 0.812, -8.5, 2.05, 1.05);
   // [6..7, 0] -> (-3.5, -8.5) & (-2.5, -8.5): northeast wood fence corner
   addSolidBox(-3.0, 0.8, -8.5, 1.85, 0.55, 0.16, darkBeamMat);
   // [5, 2] -> (-4.5, -6.5): village stone well
@@ -516,6 +667,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   wellRoof.position.set(-4.5, 2.02, -6.5);
   wellRoof.rotation.y = Math.PI * 0.25;
   group.add(wellBase, wellRoof);
+  addContactShadow(group, -4.5, 0.812, -6.5, 1.25, 1.25);
   addSolidBox(-4.84, 0.8, -6.5, 0.08, 1.05, 0.08, darkBeamMat);
   addSolidBox(-4.16, 0.8, -6.5, 0.08, 1.05, 0.08, darkBeamMat);
   // [5, 3] -> (-4.5, -5.5): rustic fence divider
@@ -705,10 +857,16 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const exitZ = 4.05;
 
   // Cobble apron & eastward arched stone bridge extending past x=13.0 into countryside trail
-  const bridgeDeckTex = clonePixelTexture(townTex.cobbleWet, 4.5, 1.4);
-  trackedTextures.push(bridgeDeckTex);
+  const bridgeDeckPbr = clonePixelPbrMaps(townTex.cobblePlaza, 2.25, 0.7, trackedTextures);
   const bridgeDeckMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: bridgeDeckTex, roughness: 0.7, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      map: bridgeDeckPbr.map,
+      bumpMap: bridgeDeckPbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: bridgeDeckPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
   );
   const eastRoadApron = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(2.2, 0.24, 2.0)),
@@ -982,6 +1140,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   shopAwningB.rotation.z = 0.28;
   shopGroup.add(shopCounter, shopTop, shopPostA, shopPostB, shopAwningA, shopAwningB);
   group.add(shopGroup);
+  addContactShadow(group, 8.62, 0.012, 5.5, 1.05, 1.55);
 
   // 2) Riverside Old Fisherman
   const npcFisherman = createNpcStandee(townTex.npcFishermanSprite, -2.6, 0.0, 3.65, 1.6);
@@ -1059,6 +1218,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   benchMote.userData.noCastShadow = true;
   restBenchGroup.add(benchSeat, benchBack, benchLegL, benchLegR, benchMote);
   group.add(restBenchGroup);
+  addContactShadow(group, -4.6, 0.012, 4.1, 1.35, 0.72);
 
   let chestOpenedState = false;
   let parcelVisibleState = false;
@@ -1199,6 +1359,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     chestShimmer,
     parcelShimmer,
     benchMote,
+    ...contactShadowMeshes,
   ]);
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
@@ -1274,6 +1435,53 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     }
   });
   group.add(marginGroup);
+
+  // Subtle sunlit pixel sparkle overlays floating +0.015 above water planes (no Z-fighting, depthWrite: false)
+  const mainGlintTex = clonePixelTexture(townTex.waterGlint, 6.5, 1.0);
+  const eastBrookGlintTex = clonePixelTexture(townTex.waterGlint, 1.2, 2.4);
+  trackedTextures.push(mainGlintTex, eastBrookGlintTex);
+
+  const waterGlintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: mainGlintTex,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const eastBrookGlintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: eastBrookGlintTex,
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+
+  const mainRiverGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(26.0, 2.8)), waterGlintMat);
+  mainRiverGlint.rotation.x = -Math.PI / 2;
+  mainRiverGlint.position.set(0, -0.335, 1.6);
+  mainRiverGlint.renderOrder = 2;
+  mainRiverGlint.castShadow = false;
+  mainRiverGlint.receiveShadow = false;
+
+  const westRiverGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13.0, 2.8)), waterGlintMat);
+  westRiverGlint.rotation.x = -Math.PI / 2;
+  westRiverGlint.position.set(-19.5, -0.335, 1.6);
+  westRiverGlint.renderOrder = 2;
+  westRiverGlint.castShadow = false;
+  westRiverGlint.receiveShadow = false;
+
+  const eastBrookGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.6, 9.8)), eastBrookGlintMat);
+  eastBrookGlint.rotation.x = -Math.PI / 2;
+  eastBrookGlint.position.set(15.3, -0.335, 5.1);
+  eastBrookGlint.renderOrder = 2;
+  eastBrookGlint.castShadow = false;
+  eastBrookGlint.receiveShadow = false;
+
+  group.add(mainRiverGlint, westRiverGlint, eastBrookGlint);
 
   const backdrop = createTownBackdrop();
   group.add(backdrop.group);
@@ -1370,6 +1578,11 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
       eastBrookTex.offset.y = (elapsed * 0.05) % 1;
+      mainGlintTex.offset.x = (elapsed * 0.058) % 1;
+      mainGlintTex.offset.y = Math.sin(elapsed * 0.45) * 0.03;
+      eastBrookGlintTex.offset.y = (elapsed * 0.068) % 1;
+      waterGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.1) * 0.14;
+      eastBrookGlintMat.opacity = 0.46 + Math.sin(elapsed * 2.4 + 1.1) * 0.14;
       backdrop.update(elapsed, camera);
 
       for (let i = 0; i < animatedAnomalies.length; i++) {

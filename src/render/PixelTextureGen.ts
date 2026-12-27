@@ -89,6 +89,179 @@ export function clonePixelTexture(
   return cloned;
 }
 
+export interface PixelPbrMaps {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+/** Enforce razor-sharp nearest-neighbor filtering with linear NoColorSpace for data maps (bump/roughness). */
+export function createLinearDataTexture(
+  canvas: HTMLCanvasElement,
+  repeatS = false,
+  repeatT = repeatS,
+): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.wrapS = repeatS ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  texture.wrapT = repeatT ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function grayCss(byte: number): string {
+  const v = Math.max(0, Math.min(255, Math.round(byte)));
+  return `rgb(${v},${v},${v})`;
+}
+
+/** Synchronized offscreen builder producing pixel-aligned color (sRGB), bump (linear), and roughness (linear) maps. */
+export function createPixelPbrBuilder(width: number, height = width) {
+  const color = makeCanvas(width, height);
+  const bump = makeCanvas(width, height);
+  const rough = makeCanvas(width, height);
+
+  return {
+    width,
+    height,
+    colorCtx: color.ctx,
+    bumpCtx: bump.ctx,
+    roughCtx: rough.ctx,
+    set(x: number, y: number, col: string, bumpByte: number, roughByte: number): void {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      if (ix < 0 || ix >= width || iy < 0 || iy >= height) return;
+      color.ctx.fillStyle = col;
+      color.ctx.fillRect(ix, iy, 1, 1);
+      bump.ctx.fillStyle = grayCss(bumpByte);
+      bump.ctx.fillRect(ix, iy, 1, 1);
+      rough.ctx.fillStyle = grayCss(roughByte);
+      rough.ctx.fillRect(ix, iy, 1, 1);
+    },
+    fillRect(
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      col: string,
+      bumpByte: number,
+      roughByte: number,
+    ): void {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const iw = Math.floor(w);
+      const ih = Math.floor(h);
+      color.ctx.fillStyle = col;
+      color.ctx.fillRect(ix, iy, iw, ih);
+      bump.ctx.fillStyle = grayCss(bumpByte);
+      bump.ctx.fillRect(ix, iy, iw, ih);
+      rough.ctx.fillStyle = grayCss(roughByte);
+      rough.ctx.fillRect(ix, iy, iw, ih);
+    },
+    build(repeatS = true, repeatT = repeatS): PixelPbrMaps {
+      const map = createCrispPixelTexture(color.canvas, repeatS);
+      map.wrapS = repeatS ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      map.wrapT = repeatT ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      const bumpMap = createLinearDataTexture(bump.canvas, repeatS, repeatT);
+      const roughnessMap = createLinearDataTexture(rough.canvas, repeatS, repeatT);
+      return {
+        map,
+        bumpMap,
+        roughnessMap,
+        dispose() {
+          map.dispose();
+          bumpMap.dispose();
+          roughnessMap.dispose();
+        },
+      };
+    },
+  };
+}
+
+/** Clone a PixelPbrMaps bundle with identical UV repeats/wrapping while preserving SRGB vs NoColorSpace. */
+export function clonePixelPbrMaps(
+  base: PixelPbrMaps,
+  repeatX: number,
+  repeatY: number,
+  trackedTextures: THREE.Texture[],
+  clampV = false,
+): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const wrapT = clampV ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+
+  const cloneOne = (src: THREE.CanvasTexture, isData: boolean): THREE.CanvasTexture => {
+    const tex = src.clone();
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = isData ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = wrapT;
+    tex.repeat.set(repeatX, repeatY);
+    tex.needsUpdate = true;
+    trackedTextures.push(tex);
+    return tex;
+  };
+
+  return {
+    map: cloneOne(base.map, false),
+    bumpMap: cloneOne(base.bumpMap, true),
+    roughnessMap: cloneOne(base.roughnessMap, true),
+  };
+}
+
+/** Procedural 64x64 transparent sunlit pixel sparkle overlay for daytime rivers & brooks. */
+export function createWaterGlintTexture(seed: number): THREE.CanvasTexture {
+  const size = 64;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const rand = createRng(seed);
+  ctx.clearRect(0, 0, size, size);
+
+  // Subtle scattered warm-cream/pale-gold 1px dots & 2-5px horizontal shimmer bars
+  for (let i = 0; i < 42; i++) {
+    const gx = Math.floor(rand() * size);
+    const gy = Math.floor(rand() * size);
+    const len = rand() < 0.45 ? 1 : 2 + Math.floor(rand() * 4);
+    const bright = rand() < 0.45 ? '#fffae6' : '#fff7d4';
+    for (let dx = 0; dx < len; dx++) {
+      const wx = (gx + dx) % size;
+      px(ctx, wx, gy, dx === 0 || dx === len - 1 ? '#fff7d4' : bright);
+    }
+  }
+  return createCrispPixelTexture(canvas, true);
+}
+
+/** Procedural 16x16 pixel-dithered warm-earth contact grounding pad (zero shadow-map cost). */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 16;
+  const { canvas, ctx } = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const edgeDist = Math.min(x, y, size - 1 - x, size - 1 - y);
+      if (edgeDist >= 3) {
+        px(ctx, x, y, '#241d15');
+      } else if (edgeDist === 2) {
+        if ((x + y) % 2 === 0 || (x > 2 && x < size - 3 && y > 2 && y < size - 3)) {
+          px(ctx, x, y, '#241d15');
+        }
+      } else if (edgeDist === 1) {
+        if ((x + y) % 2 === 0) px(ctx, x, y, '#241d15');
+      } else if ((x + y) % 4 === 0 && x > 1 && x < size - 2 && y > 1 && y < size - 2) {
+        px(ctx, x, y, '#241d15');
+      }
+    }
+  }
+  return createCrispPixelTexture(canvas, false);
+}
+
 /** 1. Weathered damp stone brick tile (32x32, seamlessly tileable). */
 function buildStoneTile(): THREE.CanvasTexture {
   const size = 32;
