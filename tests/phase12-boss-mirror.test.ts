@@ -7,7 +7,7 @@ import {
   TacticalEngine,
   isBossMirrorShieldActive,
 } from '../src/logic/TacticalEngine.ts';
-import { ROGUELIKE_NODES, RoguelikeRun } from '../src/logic/RoguelikeRun.ts';
+import { BOSS_MIRROR_STAGE, RoguelikeRun } from '../src/logic/RoguelikeRun.ts';
 import type { StageConfig } from '../src/logic/types.ts';
 
 function getBoss(engine: TacticalEngine) {
@@ -31,21 +31,18 @@ function makeCustomBossStage(overrides?: Partial<StageConfig>): StageConfig {
   };
 }
 
-// 1. Node 3 stage integrity, Boss initial state & cross-ray incoming damage prediction
+// 1. Boss stage integrity, Boss initial state & cross-ray incoming damage prediction
 {
-  const node3 = ROGUELIKE_NODES[2];
-  assert.equal(node3.id, 'node-3-town');
-  assert.equal(node3.title, '终局节点 · 三面穿衣镜');
-  assert.equal(node3.shortTitle, '三面穿衣镜');
-  assert.equal(node3.stage.obstacles.length, 2);
-  assert.equal(node3.stage.fakeRifts.length, 1);
+  const bossStage = BOSS_MIRROR_STAGE;
+  assert.equal(bossStage.obstacles.length, 2);
+  assert.equal(bossStage.fakeRifts.length, 1);
 
-  const enemies = node3.stage.units.filter((u) => u.team === 'ENEMY');
+  const enemies = bossStage.units.filter((u) => u.team === 'ENEMY');
   assert.equal(enemies.filter((u) => u.role === 'BOSS_MIRROR').length, 1);
   assert.equal(enemies.filter((u) => u.role === 'REAL_ENEMY').length, 1);
   assert.equal(enemies.filter((u) => u.role === 'PHANTOM_ENEMY').length, 1);
 
-  const engine = new TacticalEngine(node3.stage);
+  const engine = new TacticalEngine(bossStage);
   const st = engine.getState();
   const boss = st.units.find((u) => u.role === 'BOSS_MIRROR')!;
   assert.equal(boss.name, '三面穿衣镜');
@@ -179,18 +176,25 @@ function makeCustomBossStage(overrides?: Partial<StageConfig>): StageConfig {
       { id: 'enemy-real-1', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 6, y: 4, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
     ],
   };
-  const engine = new TacticalEngine(stage, { shards: ['FRIENDLY_FIRE_AMP'], depths: [], seed: 11 });
+  const engine = new TacticalEngine(stage, { law: 'DEFOCUS_REFRACTION', isBossNode: true, seed: 11 });
   const initSt = engine.getState();
+  assert.equal(
+    initSt.units.filter((u) => u.role === 'SNIPER_ENEMY').length,
+    0,
+    'Boss room special case: DEFOCUS_REFRACTION must not spawn extra sniper',
+  );
   const cross = initSt.intents.find((it) => it.kind === 'BOSS_CROSS_RAY')!;
   const west = cross.crossRays!.find((b) => b.rayDx === -1)!;
   assert.equal(west.targetX, 4, 'west ray stops before obstacle at (3,2)');
   assert.equal(west.hitUnitId, undefined);
   assert.equal(engine.getIncomingDamageMap()['ally-observer'] ?? 0, 0);
-  assert.equal(engine.getIncomingDamageMap()['enemy-real-1'], 4, 'friendly fire 2 + 2 amp');
+  assert.equal(engine.getIncomingDamageMap()['enemy-real-1'], 2, 'base cross-ray friendly fire 2');
 
   const endEvt = engine.endTurn();
   const stAfter = engine.getState();
-  assert.equal(stAfter.units.find((u) => u.id === 'enemy-real-1')!.hp, 1);
+  const hitEnemy = stAfter.units.find((u) => u.id === 'enemy-real-1')!;
+  assert.equal(hitEnemy.hp, 3);
+  assert.equal(hitEnemy.skipNextTurn, true, 'DEFOCUS_REFRACTION stuns enemy hit by Boss cross ray');
   // 0 illusions existed -> Boss replenished 1 FAKE_RIFT (odd turn 1)
   let rifts = 0;
   for (let y = 0; y < stAfter.height; y++) {
@@ -325,21 +329,20 @@ function makeCustomBossStage(overrides?: Partial<StageConfig>): StageConfig {
     );
   }
 
-  const run = new RoguelikeRun();
+  const run = new RoguelikeRun(null);
   run.openPrep();
-  run.toggleDepth('FLICKER_LAMPS');
-  run.toggleDepth('EDGE_UNFOCUS');
-  run.startRun();
-  // Win Node 1 -> pick shard -> Win Node 2 -> pick shard -> Win Node 3 (Boss)
-  const e1 = new TacticalEngine(run.buildCurrentStageConfig(), run.getCurrentBattleRules());
-  run.recordNodeVictory(e1.getState().units, 2, 0);
-  run.chooseShard(run.getSnapshot().rewardChoices[0]);
-  const e2 = new TacticalEngine(run.buildCurrentStageConfig(), run.getCurrentBattleRules());
-  run.recordNodeVictory(e2.getState().units, 3, 0);
-  run.chooseShard(run.getSnapshot().rewardChoices[0]);
-  assert.equal(run.getCurrentNode()?.id, 'node-3-town');
+  run.setDifficulty(6);
+  run.startRun(777);
+  assert.equal(run.getSnapshot().totalNodes, 4);
+  for (let i = 0; i < 3; i++) {
+    const ei = new TacticalEngine(run.buildCurrentStageConfig(), run.getCurrentBattleRules());
+    run.recordNodeVictory(ei.getState().units, 2, 0);
+    assert.equal(run.advanceToNextNode(), true);
+  }
+  assert.equal(run.getCurrentNode()?.isBoss, true);
+  assert.ok(run.getCurrentNode()?.law, 'N6 Boss must receive a Dream Law');
 
-  const e3 = new TacticalEngine(
+  const e4 = new TacticalEngine(
     {
       width: 8,
       height: 6,
@@ -354,9 +357,9 @@ function makeCustomBossStage(overrides?: Partial<StageConfig>): StageConfig {
     },
     run.getCurrentBattleRules(),
   );
-  e3.executePush('ally-pusher', 6, 2);
-  assert.equal(e3.getState().status, 'VICTORY');
-  run.recordNodeVictory(e3.getState().units, 1, 0);
+  e4.executePush('ally-pusher', 6, 2);
+  assert.equal(e4.getState().status, 'VICTORY');
+  run.recordNodeVictory(e4.getState().units, 1, 0);
   assert.equal(run.getSnapshot().phase, 'ENDING');
   assert.equal(run.getSnapshot().ending?.id, 'LUCID_OBSERVER');
 }

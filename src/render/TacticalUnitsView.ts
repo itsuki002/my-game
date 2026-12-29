@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { EnemyIntentKind, PusherPersonaId, UnitRole } from '../logic/types';
+import type {
+  EnemyIntentKind,
+  ObserverPersonaId,
+  PusherPersonaId,
+  UnitRole,
+} from '../logic/types';
 import type { PixelTextures } from './PixelTextureGen';
 import type { GridSpec } from './StationDiorama';
 
@@ -8,6 +13,8 @@ export interface UnitVisualDesc {
   team: 'ALLY' | 'ENEMY';
   role: UnitRole;
   persona?: PusherPersonaId;
+  observerPersona?: ObserverPersonaId;
+  isEcho?: boolean;
   col: number;
   row: number;
   hp: number;
@@ -57,7 +64,7 @@ export interface IntentVisualDesc {
 export interface TileOverlayDesc {
   col: number;
   row: number;
-  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING';
+  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING' | 'COVER';
 }
 
 export type BurstKind =
@@ -134,6 +141,8 @@ interface StandeeNode {
   team: 'ALLY' | 'ENEMY';
   role: UnitRole;
   persona: PusherPersonaId;
+  observerPersona: ObserverPersonaId;
+  isEcho: boolean;
   bossPhase?: 1 | 2;
   isPhantom: boolean;
   hidePhantomTell: boolean;
@@ -146,6 +155,8 @@ interface StandeeNode {
   fakeShadow: THREE.Mesh | null;
   contactDisc: THREE.Mesh | null;
   selectRing: THREE.Mesh;
+  echoRing: THREE.Mesh | null;
+  echoBadge: THREE.Mesh | null;
   anchorRing: THREE.Group;
   bossHalo: THREE.Mesh | null;
   bossShieldRing: THREE.Mesh | null;
@@ -176,7 +187,7 @@ interface BurstState {
 
 interface TileNode {
   key: string;
-  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING';
+  kind: 'FAKE_RIFT' | 'LUCID_BRIDGE' | 'SMOKE' | 'SPRING' | 'COVER';
   group: THREE.Group;
   glitchLayer?: THREE.Mesh;
   glitchMat?: THREE.MeshBasicMaterial;
@@ -612,6 +623,63 @@ export function createTacticalUnitsView(
     side: THREE.DoubleSide,
   });
 
+  // Stage 14 Echo Borrowing spectral ring & overhead badge
+  const echoRingGeo = new THREE.RingGeometry(0.32, 0.42, 16);
+  echoRingGeo.rotateX(-Math.PI / 2);
+  const echoRingMat = new THREE.MeshBasicMaterial({
+    color: '#78e8ff',
+    transparent: true,
+    opacity: 0.76,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const echoBadgeCanvas = document.createElement('canvas');
+  echoBadgeCanvas.width = 76;
+  echoBadgeCanvas.height = 30;
+  const echoBadgeCtx = echoBadgeCanvas.getContext('2d');
+  if (echoBadgeCtx) {
+    echoBadgeCtx.imageSmoothingEnabled = false;
+    echoBadgeCtx.clearRect(0, 0, echoBadgeCanvas.width, echoBadgeCanvas.height);
+    echoBadgeCtx.fillStyle = 'rgba(12, 34, 48, 0.92)';
+    echoBadgeCtx.strokeStyle = '#78e8ff';
+    echoBadgeCtx.lineWidth = 2;
+    echoBadgeCtx.fillRect(2, 2, echoBadgeCanvas.width - 4, echoBadgeCanvas.height - 4);
+    echoBadgeCtx.strokeRect(2, 2, echoBadgeCanvas.width - 4, echoBadgeCanvas.height - 4);
+    echoBadgeCtx.fillStyle = '#c8f8ff';
+    echoBadgeCtx.font = '700 16px system-ui, -apple-system, sans-serif';
+    echoBadgeCtx.textAlign = 'center';
+    echoBadgeCtx.textBaseline = 'middle';
+    echoBadgeCtx.fillText('残响', echoBadgeCanvas.width * 0.5, echoBadgeCanvas.height * 0.5 + 1);
+  }
+  const echoBadgeTex = new THREE.CanvasTexture(echoBadgeCanvas);
+  echoBadgeTex.magFilter = THREE.NearestFilter;
+  echoBadgeTex.minFilter = THREE.NearestFilter;
+  echoBadgeTex.generateMipmaps = false;
+  echoBadgeTex.colorSpace = THREE.SRGBColorSpace;
+  echoBadgeTex.needsUpdate = true;
+  const echoBadgeGeo = new THREE.PlaneGeometry(0.56, 0.22);
+  const echoBadgeMat = new THREE.MeshBasicMaterial({
+    map: echoBadgeTex,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  // Stage 14 dynamic layout COVER obstacle (slate-obsidian plinth + antique brass cap)
+  const coverBodyGeo = new THREE.BoxGeometry(0.78, 0.52, 0.78);
+  const coverCapGeo = new THREE.BoxGeometry(0.84, 0.06, 0.84);
+  const coverBodyMat = new THREE.MeshStandardMaterial({
+    color: '#2c3140',
+    roughness: 0.84,
+    metalness: 0.14,
+  });
+  const coverCapMat = new THREE.MeshStandardMaterial({
+    color: '#b08b53',
+    roughness: 0.48,
+    metalness: 0.42,
+  });
+
   // Sub-groups
   const tileGroup = new THREE.Group();
   const intentGroup = new THREE.Group();
@@ -749,8 +817,14 @@ export function createTacticalUnitsView(
   const getSpriteForRole = (
     role: UnitRole,
     persona?: PusherPersonaId,
+    observerPersona?: ObserverPersonaId,
     bossPhase?: 1 | 2,
   ): THREE.CanvasTexture => {
+    if (role === 'OBSERVER') {
+      return observerPersona === 'ASTRAL_LIBRARIAN'
+        ? textures.astralLibrarianSprite
+        : textures.observerSprite;
+    }
     if (role === 'PUSHER') {
       return persona === 'CONDUCTOR' ? textures.conductorSprite : textures.pusherSprite;
     }
@@ -765,9 +839,11 @@ export function createTacticalUnitsView(
 
   const createStandeeNode = (desc: UnitVisualDesc): StandeeNode => {
     const persona: PusherPersonaId = desc.persona ?? 'DEFAULT';
+    const observerPersona: ObserverPersonaId = desc.observerPersona ?? 'DEFAULT';
+    const isEcho = Boolean(desc.isEcho);
     const isBoss = desc.role === 'BOSS_MIRROR';
     const bossPhase: 1 | 2 | undefined = isBoss ? (desc.bossPhase ?? 1) : undefined;
-    const baseTex = getSpriteForRole(desc.role, persona, bossPhase);
+    const baseTex = getSpriteForRole(desc.role, persona, observerPersona, bossPhase);
     const spriteTex = baseTex.clone();
     spriteTex.magFilter = THREE.NearestFilter;
     spriteTex.minFilter = THREE.NearestFilter;
@@ -777,18 +853,33 @@ export function createTacticalUnitsView(
     spriteTex.wrapT = THREE.ClampToEdgeWrapping;
     spriteTex.needsUpdate = true;
 
-    const baseEmissive = desc.dimmed ? 0.1 : isBoss ? 0.3 : 0.24;
-    const mat = new THREE.MeshStandardMaterial({
-      map: spriteTex,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveMap: spriteTex,
-      emissiveIntensity: baseEmissive,
-      alphaTest: 0.5,
-      transparent: false,
-      side: THREE.DoubleSide,
-      roughness: 0.85,
-      metalness: 0.04,
-    });
+    const baseEmissive = isEcho ? 0.42 : desc.dimmed ? 0.1 : isBoss ? 0.3 : 0.24;
+    const mat = isEcho
+      ? new THREE.MeshStandardMaterial({
+          map: spriteTex,
+          color: new THREE.Color('#9ce8ff'),
+          emissive: new THREE.Color('#7ee8ff'),
+          emissiveMap: spriteTex,
+          emissiveIntensity: baseEmissive,
+          alphaTest: 0.25,
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          roughness: 0.65,
+          metalness: 0.08,
+        })
+      : new THREE.MeshStandardMaterial({
+          map: spriteTex,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveMap: spriteTex,
+          emissiveIntensity: baseEmissive,
+          alphaTest: 0.5,
+          transparent: false,
+          side: THREE.DoubleSide,
+          roughness: 0.85,
+          metalness: 0.04,
+        });
 
     const hideTell = Boolean(desc.isPhantom && desc.hidePhantomTell);
     const mesh = new THREE.Mesh(standeeGeo, mat);
@@ -798,8 +889,8 @@ export function createTacticalUnitsView(
     } else {
       mesh.position.y = CHAR_HEIGHT * 0.5;
     }
-    mesh.castShadow = !desc.isPhantom || hideTell;
-    mesh.receiveShadow = true;
+    mesh.castShadow = !isEcho && (!desc.isPhantom || hideTell);
+    mesh.receiveShadow = !isEcho;
     mesh.userData.unitId = desc.id;
 
     const root = new THREE.Group();
@@ -810,9 +901,21 @@ export function createTacticalUnitsView(
     let fakeShadow: THREE.Mesh | null = null;
     const contactDisc = new THREE.Mesh(contactGeo, contactMat);
     contactDisc.position.y = 0.004;
-    contactDisc.visible = !desc.isPhantom || hideTell;
+    contactDisc.visible = !isEcho && (!desc.isPhantom || hideTell);
     if (isBoss) contactDisc.scale.setScalar(1.32);
     root.add(contactDisc);
+
+    let echoRing: THREE.Mesh | null = null;
+    let echoBadge: THREE.Mesh | null = null;
+    if (isEcho) {
+      echoRing = new THREE.Mesh(echoRingGeo, echoRingMat);
+      echoRing.position.y = 0.026;
+      root.add(echoRing);
+
+      echoBadge = new THREE.Mesh(echoBadgeGeo, echoBadgeMat);
+      echoBadge.position.y = 1.32;
+      root.add(echoBadge);
+    }
 
     let ghostMesh: THREE.Mesh | null = null;
     let ghostMat: THREE.MeshBasicMaterial | null = null;
@@ -928,6 +1031,8 @@ export function createTacticalUnitsView(
       team: desc.team,
       role: desc.role,
       persona,
+      observerPersona,
+      isEcho,
       bossPhase,
       isPhantom: desc.isPhantom,
       hidePhantomTell: hideTell,
@@ -940,6 +1045,8 @@ export function createTacticalUnitsView(
       fakeShadow,
       contactDisc,
       selectRing,
+      echoRing,
+      echoBadge,
       anchorRing,
       bossHalo,
       bossShieldRing,
@@ -1406,6 +1513,18 @@ export function createTacticalUnitsView(
         }
         tileGroup.add(tg);
         tileNodes.set(key, { key, kind: td.kind, group: tg, smokePuffs, popAge: 0 });
+      } else if (td.kind === 'COVER') {
+        const body = new THREE.Mesh(coverBodyGeo, coverBodyMat);
+        body.position.y = 0.26;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        const cap = new THREE.Mesh(coverCapGeo, coverCapMat);
+        cap.position.y = 0.51;
+        cap.castShadow = true;
+        cap.receiveShadow = true;
+        tg.add(body, cap);
+        tileGroup.add(tg);
+        tileNodes.set(key, { key, kind: td.kind, group: tg, popAge: 1 });
       } else {
         const base = new THREE.Mesh(springBaseGeo, springBaseMat);
         base.position.y = 0.03;
@@ -1461,7 +1580,7 @@ export function createTacticalUnitsView(
       let observerFound = false;
 
       for (const desc of units) {
-        if (desc.role === 'OBSERVER') {
+        if (desc.role === 'OBSERVER' && !desc.isEcho) {
           observerFound = true;
           observerRing.visible = desc.selected;
           updateHpGroup(
@@ -1492,12 +1611,16 @@ export function createTacticalUnitsView(
 
         aliveIds.add(desc.id);
         const desiredPersona: PusherPersonaId = desc.persona ?? 'DEFAULT';
+        const desiredObserverPersona: ObserverPersonaId = desc.observerPersona ?? 'DEFAULT';
+        const desiredIsEcho = Boolean(desc.isEcho);
         const desiredBossPhase: 1 | 2 | undefined =
           desc.role === 'BOSS_MIRROR' ? (desc.bossPhase ?? 1) : undefined;
         let node = standees.get(desc.id);
         if (
           node &&
           (node.persona !== desiredPersona ||
+            node.observerPersona !== desiredObserverPersona ||
+            node.isEcho !== desiredIsEcho ||
             (desc.role === 'BOSS_MIRROR' && node.bossPhase !== desiredBossPhase))
         ) {
           const prevPos = node.root.position.clone();
@@ -1523,7 +1646,15 @@ export function createTacticalUnitsView(
           node.bossShieldRing.visible = Boolean(desc.mirrorShieldActive);
         }
         node.unfocusedMark.visible = desc.unfocused;
-        node.baseEmissive = desc.dimmed ? 0.1 : desc.role === 'BOSS_MIRROR' ? 0.3 : 0.24;
+        node.baseEmissive = node.isEcho
+          ? desc.dimmed
+            ? 0.26
+            : 0.42
+          : desc.dimmed
+            ? 0.1
+            : desc.role === 'BOSS_MIRROR'
+              ? 0.3
+              : 0.24;
         if (node.castGlowAge <= 0) {
           node.mat.emissiveIntensity = node.baseEmissive;
         }
@@ -1893,12 +2024,23 @@ export function createTacticalUnitsView(
             node.spriteTex.repeat.x = node.facingLeft ? -1 : 1;
             node.spriteTex.offset.x = node.facingLeft ? 1 : 0;
           }
+        } else if (node.isEcho) {
+          const hover = 0.055 + Math.sin(elapsed * 3.0 + node.root.position.x) * 0.032;
+          node.mesh.position.y = baseYCenter + hover;
         } else if (node.role === 'WEAVER_ENEMY') {
           const hover = 0.065 + Math.sin(elapsed * 2.1 + node.root.position.x) * 0.045;
           node.mesh.position.y = baseYCenter + hover;
         } else {
           const breath = Math.sin(elapsed * 2.4 + node.root.position.x);
           node.mesh.position.y = baseYCenter + breath * 0.012;
+        }
+
+        if (node.echoRing) {
+          node.echoRing.rotation.z = elapsed * 0.4;
+          node.echoRing.scale.setScalar(0.95 + Math.sin(elapsed * 3.4) * 0.05);
+        }
+        if (node.echoBadge) {
+          node.echoBadge.position.y = 1.32 + Math.sin(elapsed * 3.2) * 0.025;
         }
 
         if (node.bossHalo) {
@@ -2062,6 +2204,15 @@ export function createTacticalUnitsView(
       bossRayGroundMat.dispose();
       bossSwapLineMat.dispose();
       bossSwapFrameMat.dispose();
+      echoRingGeo.dispose();
+      echoRingMat.dispose();
+      echoBadgeTex.dispose();
+      echoBadgeGeo.dispose();
+      echoBadgeMat.dispose();
+      coverBodyGeo.dispose();
+      coverCapGeo.dispose();
+      coverBodyMat.dispose();
+      coverCapMat.dispose();
       standeeGeo.dispose();
       contactGeo.dispose();
       contactMat.dispose();

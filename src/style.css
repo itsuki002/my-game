@@ -734,6 +734,11 @@ canvas {
   color: #f6c7c2;
 }
 
+.rogue-chip.is-law {
+  border-color: rgba(120, 224, 245, 0.5);
+  color: #d0f6ff;
+}
+
 .rogue-chip.is-open,
 .rogue-chip:hover {
   border-color: rgba(255, 210, 138, 0.72);
@@ -747,16 +752,27 @@ canvas {
 }
 
 .rogue-tooltip {
-  max-width: min(92vw, 420px);
-  padding: 7px 12px;
-  background: rgba(16, 19, 31, 0.94);
+  max-width: min(92vw, 390px);
+  padding: 8px 12px;
+  background: rgba(16, 19, 31, 0.95);
   border: 1px solid rgba(255, 206, 120, 0.42);
   border-radius: 7px;
   color: rgba(244, 236, 222, 0.94);
   font-size: 11px;
-  line-height: 1.5;
-  letter-spacing: 0.04em;
+  line-height: 1.48;
+  letter-spacing: 0.03em;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   pointer-events: auto;
+}
+
+.rogue-tooltip-line.is-plus {
+  color: #9be8d0;
+}
+
+.rogue-tooltip-line.is-minus {
+  color: #f4b2aa;
 }
 
 .rogue-overlay {
@@ -944,6 +960,187 @@ canvas {
 .rogue-actions .tactical-btn {
   padding: 8px 18px;
   font-size: 13px;
+}
+
+/* --- Stage 14 Deep Simulation Stepper, Double-Edged Law Card & Echo Borrowing --- */
+.rogue-stepper-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.rogue-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 138, 0.36);
+  background: rgba(24, 28, 46, 0.92);
+}
+
+.rogue-step-btn {
+  width: 34px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 138, 0.28);
+  background: rgba(40, 44, 68, 0.9);
+  color: #ffefd0;
+  font-size: 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rogue-step-btn:hover:not(:disabled) {
+  border-color: rgba(255, 206, 120, 0.72);
+  background: rgba(58, 60, 88, 0.95);
+}
+
+.rogue-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.rogue-step-label {
+  min-width: 128px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #ffefd0;
+  padding: 0 6px;
+}
+
+.rogue-diff-added {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 224, 245, 0.28);
+  background: rgba(18, 30, 44, 0.86);
+}
+
+.rogue-diff-added-kicker {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #8be6fa;
+}
+
+.rogue-diff-added-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(242, 236, 224, 0.94);
+}
+
+.rogue-diff-details {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 210, 138, 0.2);
+  background: rgba(22, 26, 42, 0.82);
+  padding: 6px 10px;
+}
+
+.rogue-diff-summary {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(240, 226, 198, 0.86);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rogue-diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 210, 138, 0.14);
+}
+
+.rogue-diff-item {
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(224, 216, 200, 0.88);
+}
+
+.rogue-meta-badge.is-heal {
+  border-color: rgba(111, 212, 176, 0.56);
+  background: rgba(46, 128, 102, 0.24);
+  color: #c8f7e4;
+}
+
+.rogue-law-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(120, 224, 245, 0.34);
+  background: rgba(20, 26, 42, 0.92);
+}
+
+.rogue-law-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #c8f4ff;
+}
+
+.rogue-law-plus {
+  font-size: 12px;
+  line-height: 1.48;
+  color: #9be8d0;
+}
+
+.rogue-law-minus {
+  font-size: 12px;
+  line-height: 1.48;
+  color: #f4b2aa;
+}
+
+.rogue-law-note {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #ffe3a8;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 210, 138, 0.22);
+}
+
+.tactical-tab.is-echo {
+  border-color: rgba(120, 232, 255, 0.62);
+  background: rgba(18, 46, 62, 0.88);
+  color: #c8f6ff;
+}
+
+.tactical-tab.is-echo.is-selected {
+  border-color: #78e8ff;
+  background: rgba(34, 96, 122, 0.92);
+  color: #ecfdff;
+}
+
+.tactical-echo-btn {
+  border-color: rgba(120, 232, 255, 0.56);
+  background: rgba(18, 44, 60, 0.9);
+  color: #ccf7ff;
+}
+
+.tactical-echo-btn:hover:not(:disabled) {
+  border-color: #78e8ff;
+  background: rgba(28, 72, 96, 0.94);
+}
+
+.tactical-echo-btn.is-active {
+  border-color: #92eeff;
+  background: rgba(44, 124, 152, 0.95);
+  color: #f0feff;
+}
+
+.tactical-echo-btn:disabled {
+  border-color: rgba(150, 168, 180, 0.28);
+  background: rgba(26, 30, 42, 0.72);
+  color: rgba(200, 210, 220, 0.55);
 }
 
 @media (max-width: 640px) {
@@ -1178,11 +1375,12 @@ canvas {
   .tactical-skill-row {
     width: 100%;
     gap: 5px;
+    flex-wrap: wrap;
   }
 
   .tactical-unit-tabs .tactical-tab,
   .tactical-skill-row .tactical-skill-btn {
-    flex: 1;
+    flex: 1 1 auto;
     text-align: center;
     padding: 5px 6px;
     font-size: 11px;

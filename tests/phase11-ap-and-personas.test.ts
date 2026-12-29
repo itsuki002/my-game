@@ -159,8 +159,6 @@ function makeBaseStage(): StageConfig {
     ],
   };
   const engine = new TacticalEngine(st, {
-    shards: [],
-    depths: [],
     pusherPersona: 'CONDUCTOR',
     observerPersona: 'DEFAULT',
   });
@@ -215,8 +213,6 @@ function makeBaseStage(): StageConfig {
     ],
   };
   const blockedMidEng = new TacticalEngine(blockedMidSt, {
-    shards: [],
-    depths: [],
     pusherPersona: 'CONDUCTOR',
   });
   assert.equal(blockedMidEng.previewAction('ally-pusher', 'PULL', 4, 3), null);
@@ -235,8 +231,6 @@ function makeBaseStage(): StageConfig {
     ],
   };
   const recEng = new TacticalEngine(recoilSt, {
-    shards: [],
-    depths: [],
     pusherPersona: 'CONDUCTOR',
   });
   const prePush = JSON.stringify(recEng.getState());
@@ -286,8 +280,6 @@ function makeBaseStage(): StageConfig {
     ],
   };
   const engine = new TacticalEngine(st, {
-    shards: [],
-    depths: [],
     pusherPersona: 'DEFAULT',
     observerPersona: 'ASTRAL_LIBRARIAN',
   });
@@ -360,8 +352,6 @@ function makeBaseStage(): StageConfig {
     ],
   };
   const phEng = new TacticalEngine(phSt, {
-    shards: [],
-    depths: [],
     observerPersona: 'ASTRAL_LIBRARIAN',
   });
   const ph1 = phEng.executeInsight('ally-observer', 3, 2);

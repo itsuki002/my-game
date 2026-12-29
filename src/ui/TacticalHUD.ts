@@ -20,6 +20,15 @@ export interface HUDUnitItem {
   skillUsesLeft?: number;
   maxSkillUses?: number;
   freeMoveReady?: boolean;
+  isEcho?: boolean;
+}
+
+export interface EchoSummonHUDState {
+  visible: boolean;
+  canSummon: boolean;
+  active: boolean;
+  reason?: 'NO_AP' | 'NO_SPACE';
+  fallenName?: string;
 }
 
 export interface ApGainVisualEvent {
@@ -72,12 +81,15 @@ export interface TacticalHUDState {
   activeConsumableId?: ConsumableId | null;
   victoryGoldGained?: number;
   bossBar?: BossBarState | null;
+  displacementApCost?: number;
+  echoSummon?: EchoSummonHUDState | null;
 }
 
 export interface TacticalHUDCallbacks {
   onSelectUnit: (unitId: string) => void;
   onSelectSkill: (skill: SkillType) => void;
   onSelectConsumable?: (id: ConsumableId | null) => void;
+  onToggleEchoSummon?: () => void;
   onUndo: () => void;
   onReset: () => void;
   onEndTurn: () => void;
@@ -422,14 +434,16 @@ export function mountTacticalHUD(
         const mLeft = ally.movesLeft ?? (ally.hasMoved ? 0 : 1);
         const sLeft = ally.skillUsesLeft ?? (ally.hasActed ? 0 : 2);
         const exhausted = mLeft <= 0 && sLeft <= 0;
-        tab.className = `tactical-tab${isSelected ? ' is-selected' : ''}${exhausted ? ' is-dim' : ''}`;
-        tab.textContent = `${ally.name} ${ally.hp}/${ally.maxHp}`;
+        tab.className = `tactical-tab${ally.isEcho ? ' is-echo' : ''}${isSelected ? ' is-selected' : ''}${exhausted ? ' is-dim' : ''}`;
+        tab.textContent = ally.isEcho
+          ? `${ally.name} · 1次`
+          : `${ally.name} ${ally.hp}/${ally.maxHp}`;
         tab.disabled = locked;
         tab.addEventListener('click', () => callbacks.onSelectUnit(ally.id));
         unitTabs.appendChild(tab);
       }
 
-      // Skill buttons with remaining uses & AP cost (+ optional RPG-only bag toggle)
+      // Skill buttons with remaining uses & AP cost (+ optional RPG-only bag toggle & Echo Borrowing)
       const selectedAlly = state.allies.find((a) => a.id === state.selectedUnitId);
       const selMovesLeft = selectedAlly
         ? (selectedAlly.movesLeft ?? (selectedAlly.hasMoved ? 0 : 1))
@@ -439,11 +453,14 @@ export function mountTacticalHUD(
         ? (selectedAlly.skillUsesLeft ?? (selectedAlly.hasActed ? 0 : 2))
         : 0;
       const selMaxSkills = selectedAlly?.maxSkillUses ?? 2;
+      const dispApCost = state.displacementApCost ?? 1;
+      const dispCostLabel = dispApCost === 0 ? '0 AP (借势)' : `${dispApCost} AP`;
+      const echoActive = Boolean(state.echoSummon?.active);
       skillRow.innerHTML = '';
       for (const skill of state.availableSkills) {
         const sBtn = document.createElement('button');
         sBtn.type = 'button';
-        const isActive = !state.activeConsumableId && skill === state.selectedSkill;
+        const isActive = !state.activeConsumableId && !echoActive && skill === state.selectedSkill;
         const disabled = locked || !state.usableSkills.includes(skill);
         sBtn.className = `tactical-btn tactical-skill-btn${isActive && !disabled ? ' is-active' : ''}`;
         if (skill === 'MOVE') {
@@ -454,10 +471,10 @@ export function mountTacticalHUD(
           }
         } else if (skill === 'PUSH') {
           sBtn.textContent =
-            selSkillsLeft <= 0 ? '已用尽' : `推撞 (${selSkillsLeft}/${selMaxSkills}) · 1 AP`;
+            selSkillsLeft <= 0 ? '已用尽' : `推撞 (${selSkillsLeft}/${selMaxSkills}) · ${dispCostLabel}`;
         } else if (skill === 'PULL') {
           sBtn.textContent =
-            selSkillsLeft <= 0 ? '已用尽' : `牵引 (${selSkillsLeft}/${selMaxSkills}) · 1 AP`;
+            selSkillsLeft <= 0 ? '已用尽' : `牵引 (${selSkillsLeft}/${selMaxSkills}) · ${dispCostLabel}`;
         } else {
           sBtn.textContent =
             selSkillsLeft <= 0 ? '已用尽' : `识破 (${selSkillsLeft}/${selMaxSkills})`;
@@ -468,6 +485,26 @@ export function mountTacticalHUD(
           callbacks.onSelectSkill(skill);
         });
         skillRow.appendChild(sBtn);
+      }
+
+      if (state.echoSummon?.visible) {
+        const echoBtn = document.createElement('button');
+        echoBtn.type = 'button';
+        const canEcho = state.echoSummon.canSummon && !locked && state.status === 'PLAYING';
+        echoBtn.className = `tactical-btn tactical-skill-btn tactical-echo-btn${echoActive ? ' is-active' : ''}`;
+        if (state.echoSummon.canSummon) {
+          echoBtn.textContent = echoActive ? '取消残响借形' : '✦ 残响借形 (1 AP)';
+        } else if (state.echoSummon.reason === 'NO_AP') {
+          echoBtn.textContent = '残响借形 (AP 不足)';
+        } else {
+          echoBtn.textContent = '残响借形 (无空地)';
+        }
+        echoBtn.disabled = !canEcho;
+        echoBtn.addEventListener('click', () => {
+          bagTrayOpen = false;
+          callbacks.onToggleEchoSummon?.();
+        });
+        skillRow.appendChild(echoBtn);
       }
 
       if (state.showBagButton) {

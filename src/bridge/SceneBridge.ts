@@ -22,7 +22,9 @@ import {
   type RpgProfileState,
 } from '../logic/RpgInventory';
 import {
+  LIBRARY_LAYOUTS,
   RoguelikeRun,
+  STATION_LAYOUTS,
   type RoguelikeRunSnapshot,
 } from '../logic/RoguelikeRun';
 import { TacticalEngine, isBossMirrorShieldActive } from '../logic/TacticalEngine';
@@ -31,10 +33,9 @@ import type {
   ActionPreview,
   AllyUnitId,
   ConsumableId,
-  DepthModifierId,
+  DifficultyLevel,
   EquipmentId,
   EquipmentSlot,
-  MemoryShardId,
   ObserverPersonaId,
   PusherPersonaId,
   RpgBattleOptions,
@@ -80,13 +81,15 @@ export interface SceneBridgeHandle {
   activatePortal: () => void;
   activateExplorePrompt: () => void;
   openRoguelikePrep: () => void;
-  toggleRoguelikeDepth: (id: DepthModifierId) => void;
+  setRoguelikeDifficulty: (level: DifficultyLevel) => void;
+  stepRoguelikeDifficulty: (delta: -1 | 1) => void;
   setRoguelikePusherPersona: (id: PusherPersonaId) => void;
   setRoguelikeObserverPersona: (id: ObserverPersonaId) => void;
   startRoguelikeRun: () => void;
-  chooseRoguelikeShard: (id: MemoryShardId) => void;
+  advanceRoguelikeNode: () => void;
   restartRoguelikeRun: () => void;
   exitRoguelikeToRpg: () => void;
+  toggleEchoSummon: () => void;
   buyConsumable: (id: ConsumableId) => RpgActionResult;
   buyEquipment: (id: EquipmentId) => RpgActionResult;
   equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
@@ -259,6 +262,7 @@ export function createSceneBridge(
   let rpgProfileDirty = false;
   let isOverlayModalOpen = false;
   let activeConsumableId: ConsumableId | null = null;
+  let isEchoSummonMode = false;
   let rpgVictoryRewarded = false;
   let victoryGoldGained = 0;
 
@@ -427,6 +431,13 @@ export function createSceneBridge(
         desc: '下次受到任意伤害额外 +1。',
       });
     }
+    if (unit.skipNextTurn) {
+      traits.push({
+        label: '错焦眩晕',
+        tone: 'unfocus',
+        desc: '受《错焦折射》友军误伤影响，失去稳固且下回合跳过行动。',
+      });
+    }
 
     const intent = state.intents.find((it) => it.enemyId === unit.id);
     // Keep PHANTOM_ENEMY strictly disguised as REAL_ENEMY (never spoil真伪)
@@ -435,8 +446,10 @@ export function createSceneBridge(
       displayName = '徘徊空风衣';
     }
 
-    let intentTitle = '待机观察';
-    let intentSummary = '本回合无直接攻击动作';
+    let intentTitle = unit.skipNextTurn ? '跳过行动' : '待机观察';
+    let intentSummary = unit.skipNextTurn
+      ? '受《错焦折射》影响，本回合跳过全部行动'
+      : '本回合无直接攻击动作';
     let intentTone: EnemyInspectData['intentTone'] = 'idle';
 
     if (intent) {
@@ -785,7 +798,7 @@ export function createSceneBridge(
     if (!unit) return false;
     if (skill === 'MOVE') return engine.getMovesLeft(unit.id) > 0;
     if (skill === 'PUSH' || skill === 'PULL') {
-      return state.ap > 0 && engine.getSkillUsesLeft(unit.id) > 0;
+      return state.ap >= engine.getDisplacementApCost() && engine.getSkillUsesLeft(unit.id) > 0;
     }
     return (
       engine.getSkillUsesLeft(unit.id) > 0 &&
@@ -820,6 +833,12 @@ export function createSceneBridge(
 
   const buildPreviewVisual = (preview: ActionPreview | null): PreviewVisual | null => {
     if (!preview) return null;
+    if (preview.echoSummon) {
+      return {
+        kind: 'ECHO',
+        targetCell: { col: preview.targetX, row: preview.targetY },
+      };
+    }
     if (preview.consumableId) {
       return {
         kind: 'ITEM',
@@ -930,7 +949,8 @@ export function createSceneBridge(
     const hidePhantomTell = engine.arePhantomTellsHidden();
     ensureValidSelection();
 
-    const observer = state.units.find((u) => u.role === 'OBSERVER');
+    const observer = state.units.find((u) => u.role === 'OBSERVER' && !u.isEcho);
+    character.group.visible = mode !== 'TACTICAL' || Boolean(observer);
     if (observer && mode === 'TACTICAL') {
       const obsWorld = tacticalGrid.cellToWorld(observer.x, observer.y);
       if (snapObserver) {
@@ -945,6 +965,16 @@ export function createSceneBridge(
 
     const activePusherPersona: PusherPersonaId =
       appMode === 'ROGUELIKE' ? rogueRun.getSnapshot().pusherPersona : 'DEFAULT';
+    const activeObserverPersona: ObserverPersonaId =
+      appMode === 'ROGUELIKE' ? rogueRun.getSnapshot().observerPersona : 'DEFAULT';
+    const echoStatus =
+      state.status === 'PLAYING'
+        ? engine.getEchoSummonStatus()
+        : { visible: false, canSummon: false, targets: [] as Array<{ x: number; y: number }> };
+    if (isEchoSummonMode && !echoStatus.canSummon) {
+      isEchoSummonMode = false;
+    }
+
     const incomingDmg = state.status === 'PLAYING' ? engine.getIncomingDamageMap() : {};
     const unitDescs: UnitVisualDesc[] = state.units.map((u) => {
       const mLeft = u.team === 'ALLY' ? engine.getMovesLeft(u.id) : 0;
@@ -954,6 +984,8 @@ export function createSceneBridge(
         team: u.team,
         role: u.role,
         persona: u.role === 'PUSHER' ? activePusherPersona : 'DEFAULT',
+        observerPersona: u.role === 'OBSERVER' ? activeObserverPersona : 'DEFAULT',
+        isEcho: Boolean(u.isEcho),
         col: u.x,
         row: u.y,
         hp: u.hp,
@@ -963,7 +995,11 @@ export function createSceneBridge(
         anchored: Boolean(u.anchored),
         unfocused: Boolean(u.unfocused),
         dimmed: u.team === 'ALLY' && mLeft <= 0 && sLeft <= 0,
-        selected: u.id === selectedUnitId && state.status === 'PLAYING' && !activeConsumableId,
+        selected:
+          u.id === selectedUnitId &&
+          state.status === 'PLAYING' &&
+          !activeConsumableId &&
+          !isEchoSummonMode,
         hasMoved: u.hasMoved,
         hasActed: u.hasActed,
         movesLeft: mLeft,
@@ -1075,6 +1111,21 @@ export function createSceneBridge(
         }
       }
     }
+    if (appMode === 'ROGUELIKE') {
+      const curNode = rogueRun.getCurrentNode();
+      if (curNode?.layoutId) {
+        const layout = [...STATION_LAYOUTS, ...LIBRARY_LAYOUTS].find(
+          (l) => l.id === curNode.layoutId,
+        );
+        if (layout) {
+          for (const [cx, cy] of layout.extraCover) {
+            if (state.grid[cy]?.[cx] === 'OBSTACLE') {
+              tileDescs.push({ col: cx, row: cy, kind: 'COVER' });
+            }
+          }
+        }
+      }
+    }
     for (const s of state.smokeTiles) {
       tileDescs.push({ col: s.x, row: s.y, kind: 'SMOKE' });
     }
@@ -1090,7 +1141,12 @@ export function createSceneBridge(
     }
 
     if (mode === 'TACTICAL' && state.status === 'PLAYING') {
-      if (appMode === 'RPG' && activeConsumableId) {
+      if (isEchoSummonMode) {
+        tacticalGrid.setValidTargets(
+          echoStatus.targets.map((p) => ({ col: p.x, row: p.y })),
+          'ECHO',
+        );
+      } else if (appMode === 'RPG' && activeConsumableId) {
         const valid = rpgEngine.getValidConsumableTargets(activeConsumableId);
         tacticalGrid.setValidTargets(
           valid.map((p) => ({ col: p.x, row: p.y })),
@@ -1111,7 +1167,9 @@ export function createSceneBridge(
 
     let previewObj: ActionPreview | null = null;
     if (mode === 'TACTICAL' && pendingTarget && state.status === 'PLAYING') {
-      if (appMode === 'RPG' && activeConsumableId) {
+      if (isEchoSummonMode) {
+        previewObj = engine.previewEchoSummon(pendingTarget.col, pendingTarget.row);
+      } else if (appMode === 'RPG' && activeConsumableId) {
         previewObj = rpgEngine.previewConsumable(
           activeConsumableId,
           pendingTarget.col,
@@ -1156,6 +1214,7 @@ export function createSceneBridge(
         skillUsesLeft: engine.getSkillUsesLeft(u.id),
         maxSkillUses: engine.getMaxSkillUses(u.id),
         freeMoveReady: true,
+        isEcho: Boolean(u.isEcho),
       }));
 
     const availableSkills = selectedUnitId ? engine.getSkillsForUnit(selectedUnitId) : [];
@@ -1200,6 +1259,14 @@ export function createSceneBridge(
       activeConsumableId: appMode === 'RPG' ? activeConsumableId : null,
       victoryGoldGained: appMode === 'RPG' ? victoryGoldGained : 0,
       bossBar,
+      displacementApCost: engine.getDisplacementApCost(),
+      echoSummon: {
+        visible: echoStatus.visible,
+        canSummon: echoStatus.canSummon,
+        active: isEchoSummonMode,
+        reason: echoStatus.reason,
+        fallenName: echoStatus.fallenName,
+      },
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
@@ -1242,12 +1309,10 @@ export function createSceneBridge(
     } else if (evt.kind === 'INSIGHT_REAL' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, evt.brokeAnchor ? 'ANCHOR_BREAK' : 'UNFOCUS_MARK');
       ctx.triggerJuice(0.06, 0.09);
-    } else if (evt.kind === 'INSIGHT_SWAP' && evt.x !== undefined && evt.y !== undefined) {
-      tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
-      if (evt.secondaryX !== undefined && evt.secondaryY !== undefined) {
-        tacticalUnits.spawnBurst(evt.secondaryX, evt.secondaryY, 'UNFOCUS_MARK');
-      }
-      ctx.triggerJuice(0.06, 0.09);
+    } else if (evt.kind === 'ECHO_SUMMON' && evt.x !== undefined && evt.y !== undefined) {
+      tacticalUnits.spawnBurst(evt.x, evt.y, 'BOSS_SWAP');
+      emitWorldFloat('残响借形!', evt.x, evt.y, 'shield', -18);
+      ctx.triggerJuice(0.06, 0.1);
     } else if (evt.kind === 'GRAPPLE_LEAP' && evt.x !== undefined && evt.y !== undefined) {
       tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
       ctx.triggerJuice(0.05, 0.08);
@@ -1273,6 +1338,27 @@ export function createSceneBridge(
         tacticalUnits.spawnBurst(hit.x, hit.y, 'SNIPER_SHOT');
       }
       ctx.triggerJuice(0.07, 0.12);
+    }
+
+    if (evt.cascadedPhantoms) {
+      for (const cp of evt.cascadedPhantoms) {
+        tacticalUnits.spawnBurst(cp.x, cp.y, 'PHANTOM_DISSOLVE');
+      }
+    }
+
+    if (evt.echoDissolved && evt.echoDissolvedPos) {
+      tacticalUnits.spawnBurst(
+        evt.echoDissolvedPos.x,
+        evt.echoDissolvedPos.y,
+        'PHANTOM_DISSOLVE',
+      );
+      emitWorldFloat(
+        '残响消散',
+        evt.echoDissolvedPos.x,
+        evt.echoDissolvedPos.y,
+        'shield',
+        -14,
+      );
     }
 
     if (!skipEndTurnBursts && evt.spawnedRifts) {
@@ -1317,8 +1403,7 @@ export function createSceneBridge(
       snapObserver ||
         evt.kind === 'MOVE' ||
         evt.kind === 'UNDO' ||
-        evt.kind === 'RESET' ||
-        evt.kind === 'INSIGHT_SWAP',
+        evt.kind === 'RESET',
     );
     if (evt.apGained && evt.apGained > 0) {
       emitApGain(evt.apGained, evt.x, evt.y);
@@ -1351,6 +1436,20 @@ export function createSceneBridge(
   };
 
   const executeOnCell = (col: number, row: number) => {
+    const engine = getEngine();
+    if (isEchoSummonMode) {
+      const evt = engine.executeEchoSummon(col, row);
+      isEchoSummonMode = false;
+      if (evt.echoSummonedUnitId) {
+        selectedUnitId = evt.echoSummonedUnitId;
+        const echoUnit = engine
+          .getState()
+          .units.find((u) => u.id === evt.echoSummonedUnitId);
+        selectedSkill = echoUnit?.role === 'OBSERVER' ? 'INSIGHT' : 'PUSH';
+      }
+      handleFeedback(evt, false);
+      return;
+    }
     if (appMode === 'RPG' && activeConsumableId) {
       const itemId = activeConsumableId;
       activeConsumableId = null;
@@ -1359,7 +1458,6 @@ export function createSceneBridge(
       return;
     }
     if (!selectedUnitId) return;
-    const engine = getEngine();
     let evt: ActionFeedbackEvent;
     if (selectedSkill === 'MOVE') {
       evt = engine.executeMove(selectedUnitId, col, row);
@@ -1692,6 +1790,7 @@ export function createSceneBridge(
       mode = 'TACTICAL';
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
+      isEchoSummonMode = false;
       pendingTarget = null;
       hoveredCell = null;
 
@@ -1746,8 +1845,13 @@ export function createSceneBridge(
     emitRoguelike();
   };
 
-  const toggleRoguelikeDepth = (id: DepthModifierId) => {
-    rogueRun.toggleDepth(id);
+  const setRoguelikeDifficulty = (level: DifficultyLevel) => {
+    rogueRun.setDifficulty(level);
+    emitRoguelike();
+  };
+
+  const stepRoguelikeDifficulty = (delta: -1 | 1) => {
+    rogueRun.stepDifficulty(delta);
     emitRoguelike();
   };
 
@@ -1767,9 +1871,9 @@ export function createSceneBridge(
     loadRoguelikeNodeScene();
   };
 
-  const chooseRoguelikeShard = (id: MemoryShardId) => {
+  const advanceRoguelikeNode = () => {
     if (isSwitchingBiome) return;
-    if (rogueRun.chooseShard(id)) {
+    if (rogueRun.advanceToNextNode()) {
       loadRoguelikeNodeScene();
     }
   };
@@ -1778,6 +1882,26 @@ export function createSceneBridge(
     if (isSwitchingBiome) return;
     rogueRun.restartRun();
     loadRoguelikeNodeScene();
+  };
+
+  const toggleEchoSummon = () => {
+    if (isPlayingEnemyTurn || mode !== 'TACTICAL') return;
+    const engine = getEngine();
+    const status = engine.getEchoSummonStatus();
+    if (!status.visible) {
+      isEchoSummonMode = false;
+      syncTacticalVisuals(false);
+      return;
+    }
+    if (!isEchoSummonMode && !status.canSummon) {
+      emitToast(status.reason === 'NO_AP' ? 'AP 不足，无法召唤残响' : '周围无空地可投影残响');
+      return;
+    }
+    activeConsumableId = null;
+    pendingTarget = null;
+    setInspectedEnemy(null);
+    isEchoSummonMode = !isEchoSummonMode;
+    syncTacticalVisuals(false);
   };
 
   function exitRoguelikeToRpg() {
@@ -1821,10 +1945,12 @@ export function createSceneBridge(
       if (restore) {
         character.snapTo(restore.heroX, restore.heroZ, 0);
       }
+      character.group.visible = true;
 
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       activeConsumableId = null;
+      isEchoSummonMode = false;
       pendingTarget = null;
       hoveredCell = null;
 
@@ -1944,6 +2070,9 @@ export function createSceneBridge(
 
   const isCellValidActionTarget = (col: number, row: number): boolean => {
     const engine = getEngine();
+    if (isEchoSummonMode) {
+      return engine.previewEchoSummon(col, row) !== null;
+    }
     if (appMode === 'RPG' && activeConsumableId) {
       return rpgEngine.previewConsumable(activeConsumableId, col, row) !== null;
     }
@@ -2117,7 +2246,7 @@ export function createSceneBridge(
     }
 
     const hoveredEnemy = pickEnemyAtPointer(e.clientX, e.clientY);
-    if (!inspectPinned && !activeConsumableId) {
+    if (!inspectPinned && !activeConsumableId && !isEchoSummonMode) {
       setInspectedEnemy(hoveredEnemy ? hoveredEnemy.id : null, false);
     }
 
@@ -2128,7 +2257,14 @@ export function createSceneBridge(
     hoveredCell = cell;
     hoveredSince = performance.now();
 
-    if (appMode === 'RPG' && activeConsumableId) {
+    if (isEchoSummonMode) {
+      const preview = engine.previewEchoSummon(cell.col, cell.row);
+      if (preview) {
+        pendingTarget = cell;
+        syncTacticalVisuals(false);
+        return;
+      }
+    } else if (appMode === 'RPG' && activeConsumableId) {
       const preview = rpgEngine.previewConsumable(activeConsumableId, cell.col, cell.row);
       if (preview) {
         pendingTarget = cell;
@@ -2272,7 +2408,11 @@ export function createSceneBridge(
                 (u) => u.team === 'ALLY' && u.x === cell.col && u.y === cell.row,
               );
               setInspectedEnemy(null);
-              if (activeConsumableId) {
+              if (isEchoSummonMode) {
+                isEchoSummonMode = false;
+                pendingTarget = null;
+                syncTacticalVisuals(false);
+              } else if (activeConsumableId) {
                 activeConsumableId = null;
                 pendingTarget = null;
                 syncTacticalVisuals(false);
@@ -2645,13 +2785,15 @@ export function createSceneBridge(
       }
     },
     openRoguelikePrep,
-    toggleRoguelikeDepth,
+    setRoguelikeDifficulty,
+    stepRoguelikeDifficulty,
     setRoguelikePusherPersona,
     setRoguelikeObserverPersona,
     startRoguelikeRun,
-    chooseRoguelikeShard,
+    advanceRoguelikeNode,
     restartRoguelikeRun,
     exitRoguelikeToRpg,
+    toggleEchoSummon,
     buyConsumable(id: ConsumableId) {
       const res = rpgProfile.buyConsumable(id);
       if (res.ok) {
@@ -2729,6 +2871,7 @@ export function createSceneBridge(
     selectUnit(unitId: string) {
       if (isPlayingEnemyTurn) return;
       activeConsumableId = null;
+      isEchoSummonMode = false;
       selectedUnitId = unitId;
       pendingTarget = null;
       setInspectedEnemy(null);
@@ -2737,6 +2880,7 @@ export function createSceneBridge(
     selectSkill(skill: SkillType) {
       if (isPlayingEnemyTurn) return;
       activeConsumableId = null;
+      isEchoSummonMode = false;
       selectedSkill = skill;
       pendingTarget = null;
       setInspectedEnemy(null);
@@ -2744,6 +2888,7 @@ export function createSceneBridge(
     },
     selectConsumable(id: ConsumableId | null) {
       if (isPlayingEnemyTurn || appMode !== 'RPG' || mode !== 'TACTICAL') return;
+      isEchoSummonMode = false;
       pendingTarget = null;
       setInspectedEnemy(null);
       if (!id) {
@@ -2771,6 +2916,7 @@ export function createSceneBridge(
     undo() {
       if (isPlayingEnemyTurn) return;
       activeConsumableId = null;
+      isEchoSummonMode = false;
       setInspectedEnemy(null);
       const evt = getEngine().undo();
       handleFeedback(evt, true);
@@ -2778,6 +2924,7 @@ export function createSceneBridge(
     reset() {
       if (isPlayingEnemyTurn) return;
       activeConsumableId = null;
+      isEchoSummonMode = false;
       setInspectedEnemy(null);
       let evt: ActionFeedbackEvent;
       if (appMode === 'RPG') {
@@ -2797,6 +2944,7 @@ export function createSceneBridge(
       if (isPlayingEnemyTurn) return;
       cancelLongPress(true);
       activeConsumableId = null;
+      isEchoSummonMode = false;
       setInspectedEnemy(null);
       pendingTarget = null;
       const evt = getEngine().endTurn();
@@ -2847,6 +2995,9 @@ export function createSceneBridge(
                 if (branch.isFriendlyFire) {
                   emitWorldFloat('友军误伤!', branch.hitX, branch.hitY, 'friendly', -24);
                 }
+                if (branch.refractionStunned) {
+                  emitWorldFloat('折射失稳 · 下回合跳过!', branch.hitX, branch.hitY, 'friendly', -42);
+                }
               }
             }
             ctx.triggerJuice(0.08, 0.14);
@@ -2889,6 +3040,9 @@ export function createSceneBridge(
               if (step.isFriendlyFire) {
                 emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
               }
+              if (step.refractionStunned) {
+                emitWorldFloat('折射失稳 · 下回合跳过!', step.hitX, step.hitY, 'friendly', -42);
+              }
             }
             if (
               step.spawnedKind === 'REAL_ENEMY' &&
@@ -2913,6 +3067,9 @@ export function createSceneBridge(
               emitWorldFloat(`-${step.damageDealt} HP`, step.hitX, step.hitY, 'damage');
               if (step.isFriendlyFire) {
                 emitWorldFloat('友军误伤!', step.hitX, step.hitY, 'friendly', -24);
+              }
+              if (step.refractionStunned) {
+                emitWorldFloat('折射失稳 · 下回合跳过!', step.hitX, step.hitY, 'friendly', -42);
               }
             }
             if (step.bossPhaseChangedTo === 2 && step.hitX !== undefined && step.hitY !== undefined) {

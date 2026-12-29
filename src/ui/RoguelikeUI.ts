@@ -1,19 +1,13 @@
 import {
-  DEPTH_MODIFIERS,
-  DEPTH_MODIFIER_MAP,
-  MEMORY_SHARD_MAP,
+  DREAM_LAW_MAP,
   OBSERVER_PERSONAS,
   OBSERVER_PERSONA_MAP,
   PUSHER_PERSONAS,
   PUSHER_PERSONA_MAP,
+  getDifficultyCumulativeSummary,
   type RoguelikeRunSnapshot,
 } from '../logic/RoguelikeRun';
-import type {
-  DepthModifierId,
-  MemoryShardId,
-  ObserverPersonaId,
-  PusherPersonaId,
-} from '../logic/types';
+import type { ObserverPersonaId, PusherPersonaId } from '../logic/types';
 
 export interface PersonaAvatarMap {
   DEFAULT_PUSHER: string;
@@ -24,11 +18,11 @@ export interface PersonaAvatarMap {
 
 export interface RoguelikeUICallbacks {
   onOpenPrep: () => void;
-  onToggleDepth: (id: DepthModifierId) => void;
+  onStepDifficulty: (delta: -1 | 1) => void;
   onSelectPusherPersona: (id: PusherPersonaId) => void;
   onSelectObserverPersona: (id: ObserverPersonaId) => void;
   onStartRun: () => void;
-  onChooseShard: (id: MemoryShardId) => void;
+  onAdvanceNode: () => void;
   onRestartRun: () => void;
   onExitToRpg: () => void;
 }
@@ -53,7 +47,7 @@ export function mountRoguelikeUI(
   entryBtn.addEventListener('click', callbacks.onOpenPrep);
   (entryMount ?? container).appendChild(entryBtn);
 
-  // 2. Compact in-battle active badges strip (equipped shards, persona & depth count)
+  // 2. Compact in-battle active badges strip (difficulty progress, Double-Edged Law capsule & persona)
   const activeBar = document.createElement('div');
   activeBar.className = 'rogue-active-bar';
   activeBar.style.display = 'none';
@@ -65,7 +59,7 @@ export function mountRoguelikeUI(
   activeBar.append(chipRow, tooltipEl);
   container.appendChild(activeBar);
 
-  // 3. Modal overlay for PREP / REWARD / ENDING
+  // 3. Modal overlay for PREP / TRANSITION / ENDING
   const overlay = document.createElement('div');
   overlay.className = 'rogue-overlay';
   overlay.style.display = 'none';
@@ -75,18 +69,35 @@ export function mountRoguelikeUI(
   container.appendChild(overlay);
 
   let openTooltipKey: string | null = null;
-  let lastSnapshot: RoguelikeRunSnapshot | null = null;
+  let cumulativeOpen = false;
 
-  const setTooltip = (key: string | null, title?: string, text?: string) => {
+  const setTooltip = (key: string | null, lines?: string[]) => {
     if (!key || openTooltipKey === key) {
       openTooltipKey = null;
       tooltipEl.style.display = 'none';
+      tooltipEl.innerHTML = '';
+      if (lastSnapshot && lastSnapshot.phase === 'BATTLE') {
+        renderActiveBar(lastSnapshot);
+      }
       return;
     }
     openTooltipKey = key;
-    tooltipEl.textContent = title && text ? `${title}：${text}` : (text ?? '');
-    tooltipEl.style.display = 'block';
+    tooltipEl.innerHTML = '';
+    for (const line of lines ?? []) {
+      const div = document.createElement('div');
+      div.className = 'rogue-tooltip-line';
+      if (line.startsWith('+ ')) div.classList.add('is-plus');
+      else if (line.startsWith('- ')) div.classList.add('is-minus');
+      div.textContent = line;
+      tooltipEl.appendChild(div);
+    }
+    tooltipEl.style.display = 'flex';
+    if (lastSnapshot && lastSnapshot.phase === 'BATTLE') {
+      renderActiveBar(lastSnapshot);
+    }
   };
+
+  let lastSnapshot: RoguelikeRunSnapshot | null = null;
 
   const renderActiveBar = (snapshot: RoguelikeRunSnapshot) => {
     if (snapshot.phase !== 'BATTLE') {
@@ -99,21 +110,43 @@ export function mountRoguelikeUI(
     activeBar.style.display = 'flex';
     chipRow.innerHTML = '';
 
-    const depthChip = document.createElement('button');
-    depthChip.type = 'button';
-    depthChip.className = 'rogue-chip is-depth';
-    depthChip.textContent = `深度 ${snapshot.selectedDepths.length}`;
-    depthChip.addEventListener('click', () => {
-      if (snapshot.selectedDepths.length === 0) {
-        setTooltip('depth', '失焦深度 0', '未勾选额外词条（常规结局《站台微光》）');
-      } else {
-        const names = snapshot.selectedDepths
-          .map((id) => DEPTH_MODIFIER_MAP[id].name)
-          .join(' / ');
-        setTooltip('depth', `失焦深度 ${snapshot.selectedDepths.length}`, names);
-      }
+    const diffChip = document.createElement('button');
+    diffChip.type = 'button';
+    diffChip.className = `rogue-chip is-depth${openTooltipKey === 'diff' ? ' is-open' : ''}`;
+    diffChip.textContent = `N${snapshot.difficulty} · ${snapshot.nodeIndex + 1}/${snapshot.totalNodes}`;
+    diffChip.addEventListener('click', () => {
+      setTooltip('diff', [
+        `N${snapshot.difficulty} · ${snapshot.difficultyMeta.name}`,
+        ...getDifficultyCumulativeSummary(snapshot.difficulty),
+      ]);
     });
-    chipRow.appendChild(depthChip);
+    chipRow.appendChild(diffChip);
+
+    const curNode = snapshot.currentNode;
+    if (curNode?.law) {
+      const law = DREAM_LAW_MAP[curNode.law];
+      const lawChip = document.createElement('button');
+      lawChip.type = 'button';
+      lawChip.className = `rogue-chip is-law${openTooltipKey === 'law' ? ' is-open' : ''}`;
+      lawChip.textContent = `律则：${law.name}`;
+      lawChip.addEventListener('click', () => {
+        const lines = [
+          `《${law.name}》`,
+          `+ 利：${law.benefit}`,
+          `- 弊：${law.drawback}`,
+        ];
+        if (curNode.isBoss && law.bossNote) {
+          lines.push(law.bossNote);
+        }
+        setTooltip('law', lines);
+      });
+      chipRow.appendChild(lawChip);
+    } else {
+      const noneTag = document.createElement('span');
+      noneTag.className = 'rogue-chip-muted';
+      noneTag.textContent = '本关无律则';
+      chipRow.appendChild(noneTag);
+    }
 
     if (snapshot.pusherPersona !== 'DEFAULT' || snapshot.observerPersona !== 'DEFAULT') {
       const pMeta = PUSHER_PERSONA_MAP[snapshot.pusherPersona];
@@ -122,37 +155,18 @@ export function mountRoguelikeUI(
       const details: string[] = [];
       if (snapshot.pusherPersona !== 'DEFAULT') {
         parts.push(pMeta.name);
-        details.push(`${pMeta.name}（+ ${pMeta.gain} / - ${pMeta.debuff}）`);
+        details.push(`${pMeta.name}：+ ${pMeta.gain} / - ${pMeta.debuff}`);
       }
       if (snapshot.observerPersona !== 'DEFAULT') {
         parts.push(oMeta.name);
-        details.push(`${oMeta.name}（+ ${oMeta.gain} / - ${oMeta.debuff}）`);
+        details.push(`${oMeta.name}：+ ${oMeta.gain} / - ${oMeta.debuff}`);
       }
       const personaChip = document.createElement('button');
       personaChip.type = 'button';
       personaChip.className = `rogue-chip is-persona${openTooltipKey === 'persona' ? ' is-open' : ''}`;
       personaChip.textContent = `扮演：${parts.join(' · ')}`;
-      personaChip.addEventListener('click', () =>
-        setTooltip('persona', '梦境扮演', details.join('；')),
-      );
+      personaChip.addEventListener('click', () => setTooltip('persona', details));
       chipRow.appendChild(personaChip);
-    }
-
-    if (snapshot.ownedShards.length === 0) {
-      const emptyTag = document.createElement('span');
-      emptyTag.className = 'rogue-chip-muted';
-      emptyTag.textContent = '尚无记忆切片';
-      chipRow.appendChild(emptyTag);
-    } else {
-      for (const id of snapshot.ownedShards) {
-        const meta = MEMORY_SHARD_MAP[id];
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = `rogue-chip${openTooltipKey === id ? ' is-open' : ''}`;
-        chip.textContent = meta.name;
-        chip.addEventListener('click', () => setTooltip(id, meta.name, meta.description));
-        chipRow.appendChild(chip);
-      }
     }
   };
 
@@ -217,14 +231,80 @@ export function mountRoguelikeUI(
 
   const renderPrep = (snapshot: RoguelikeRunSnapshot) => {
     panel.innerHTML = '';
+    const diff = snapshot.difficultyMeta;
+
     const header = document.createElement('div');
     header.className = 'rogue-title';
     header.textContent = '深层推演 · 整备';
-    const sub = document.createElement('div');
-    sub.className = 'rogue-subtitle';
-    sub.textContent = '3 节点连战（失焦站台 → 静默书库 → 水岸深层），选择扮演者与机制词条';
 
-    // Dream Persona selector (above depth modifiers)
+    // Single-thumb N0~N10 difficulty stepper
+    const stepperWrap = document.createElement('div');
+    stepperWrap.className = 'rogue-stepper-wrap';
+
+    const stepper = document.createElement('div');
+    stepper.className = 'rogue-stepper';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'rogue-step-btn';
+    prevBtn.textContent = '◀';
+    prevBtn.setAttribute('aria-label', '降低难度');
+    prevBtn.disabled = snapshot.difficulty <= 0;
+    prevBtn.addEventListener('click', () => callbacks.onStepDifficulty(-1));
+
+    const stepLabel = document.createElement('div');
+    stepLabel.className = 'rogue-step-label';
+    stepLabel.textContent = `N${snapshot.difficulty} · ${diff.name}`;
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'rogue-step-btn';
+    nextBtn.textContent = '▶';
+    nextBtn.setAttribute('aria-label', '提升难度');
+    nextBtn.disabled = snapshot.difficulty >= 10;
+    nextBtn.addEventListener('click', () => callbacks.onStepDifficulty(1));
+
+    stepper.append(prevBtn, stepLabel, nextBtn);
+    stepperWrap.appendChild(stepper);
+
+    if (snapshot.highestClearedDifficulty !== null) {
+      const recBadge = document.createElement('span');
+      recBadge.className = 'rogue-meta-badge is-highlight';
+      recBadge.textContent = `最高通关：N${snapshot.highestClearedDifficulty}`;
+      stepperWrap.appendChild(recBadge);
+    }
+
+    // 2-line "本档新增" box + collapsible cumulative summary
+    const addedBox = document.createElement('div');
+    addedBox.className = 'rogue-diff-added';
+    const addedTitle = document.createElement('span');
+    addedTitle.className = 'rogue-diff-added-kicker';
+    addedTitle.textContent = '本档新增';
+    const addedText = document.createElement('div');
+    addedText.className = 'rogue-diff-added-text';
+    addedText.textContent = diff.addedSummary;
+    addedBox.append(addedTitle, addedText);
+
+    const details = document.createElement('details');
+    details.className = 'rogue-diff-details';
+    details.open = cumulativeOpen;
+    details.addEventListener('toggle', () => {
+      cumulativeOpen = details.open;
+    });
+    const summary = document.createElement('summary');
+    summary.className = 'rogue-diff-summary';
+    summary.textContent = `查看累计规则（${diff.totalNodes} 关 · 零数值膨胀 · 过关全队回满 HP）`;
+    const list = document.createElement('div');
+    list.className = 'rogue-diff-list';
+    for (const line of getDifficultyCumulativeSummary(snapshot.difficulty)) {
+      const item = document.createElement('div');
+      item.className = 'rogue-diff-item';
+      item.textContent = line;
+      list.appendChild(item);
+    }
+    details.append(summary, list);
+
+    // Dream Persona selector
     const personaSection = document.createElement('div');
     personaSection.className = 'rogue-persona-section';
     const personaHead = document.createElement('div');
@@ -234,7 +314,7 @@ export function mountRoguelikeUI(
     personaTitle.textContent = '梦境扮演';
     const personaHint = document.createElement('span');
     personaHint.className = 'rogue-persona-hint';
-    personaHint.textContent = '仅肉鸽模式生效 · 改变角色技能与代价';
+    personaHint.textContent = '与表世界完全隔离 · N0~N10 全开放';
     personaHead.append(personaTitle, personaHint);
 
     const personaGrid = document.createElement('div');
@@ -261,40 +341,6 @@ export function mountRoguelikeUI(
     );
     personaSection.append(personaHead, personaGrid);
 
-    const statusBar = document.createElement('div');
-    statusBar.className = 'rogue-meta-row';
-    const depthBadge = document.createElement('span');
-    depthBadge.className = 'rogue-meta-badge';
-    depthBadge.textContent = `失焦深度：${snapshot.selectedDepths.length}`;
-    const endingHint = document.createElement('span');
-    endingHint.className = `rogue-meta-badge${snapshot.selectedDepths.length >= 2 ? ' is-highlight' : ''}`;
-    endingHint.textContent = `预计结局：${snapshot.previewEnding.title}`;
-    statusBar.append(depthBadge, endingHint);
-
-    const grid = document.createElement('div');
-    grid.className = 'rogue-grid';
-    for (const mod of DEPTH_MODIFIERS) {
-      const active = snapshot.selectedDepths.includes(mod.id);
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `rogue-card${active ? ' is-selected' : ''}`;
-      const top = document.createElement('div');
-      top.className = 'rogue-card-head';
-      const name = document.createElement('span');
-      name.className = 'rogue-card-name';
-      name.textContent = `${active ? '◆ ' : '◇ '}${mod.name}`;
-      const tag = document.createElement('span');
-      tag.className = 'rogue-card-tag';
-      tag.textContent = mod.shortTag;
-      top.append(name, tag);
-      const desc = document.createElement('div');
-      desc.className = 'rogue-card-desc';
-      desc.textContent = mod.description;
-      card.append(top, desc);
-      card.addEventListener('click', () => callbacks.onToggleDepth(mod.id));
-      grid.appendChild(card);
-    }
-
     const actions = document.createElement('div');
     actions.className = 'rogue-actions';
     const backBtn = document.createElement('button');
@@ -309,44 +355,81 @@ export function mountRoguelikeUI(
     startBtn.addEventListener('click', callbacks.onStartRun);
     actions.append(backBtn, startBtn);
 
-    panel.append(header, sub, personaSection, statusBar, grid, actions);
+    panel.append(header, stepperWrap, addedBox, details, personaSection, actions);
   };
 
-  const renderReward = (snapshot: RoguelikeRunSnapshot) => {
+  const renderTransition = (snapshot: RoguelikeRunSnapshot) => {
     panel.innerHTML = '';
-    const clearedNode = snapshot.currentNode?.shortTitle ?? `节点 ${snapshot.nodeIndex + 1}`;
+    const clearedNode = snapshot.currentNode?.shortTitle ?? `第 ${snapshot.nodeIndex + 1} 关`;
+    const nextNode = snapshot.nextNode;
+
     const header = document.createElement('div');
     header.className = 'rogue-title';
     header.textContent = `节点收束 · ${clearedNode}`;
-    const sub = document.createElement('div');
-    sub.className = 'rogue-subtitle';
-    sub.textContent = `全队已恢复 +1 HP · 请从 3 枚「记忆切片」中选择 1 枚进入下一层（${snapshot.nodeIndex + 2}/${snapshot.totalNodes}）`;
 
-    const grid = document.createElement('div');
-    grid.className = 'rogue-grid is-reward';
-    for (const id of snapshot.rewardChoices) {
-      const meta = MEMORY_SHARD_MAP[id];
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'rogue-card is-shard';
-      const top = document.createElement('div');
-      top.className = 'rogue-card-head';
-      const name = document.createElement('span');
-      name.className = 'rogue-card-name';
-      name.textContent = `✦ ${meta.name}`;
-      const tag = document.createElement('span');
-      tag.className = 'rogue-card-tag';
-      tag.textContent = meta.shortTag;
-      top.append(name, tag);
-      const desc = document.createElement('div');
-      desc.className = 'rogue-card-desc';
-      desc.textContent = meta.description;
-      card.append(top, desc);
-      card.addEventListener('click', () => callbacks.onChooseShard(id));
-      grid.appendChild(card);
+    const healRow = document.createElement('div');
+    healRow.className = 'rogue-meta-row';
+    const healBadge = document.createElement('span');
+    healBadge.className = 'rogue-meta-badge is-heal';
+    healBadge.textContent = '全队 HP 已回满';
+    const progBadge = document.createElement('span');
+    progBadge.className = 'rogue-meta-badge';
+    progBadge.textContent = `N${snapshot.difficulty} · 进度 ${snapshot.nodeIndex + 1}/${snapshot.totalNodes}`;
+    healRow.append(healBadge, progBadge);
+
+    const nextWrap = document.createElement('div');
+    nextWrap.className = 'rogue-law-card';
+    if (nextNode) {
+      const nextHead = document.createElement('div');
+      nextHead.className = 'rogue-card-head';
+      const nextTitle = document.createElement('span');
+      nextTitle.className = 'rogue-card-name';
+      nextTitle.textContent = `下一关 (${snapshot.nodeIndex + 2}/${snapshot.totalNodes})：${nextNode.title}`;
+      nextHead.appendChild(nextTitle);
+      if (nextNode.formationName) {
+        const fTag = document.createElement('span');
+        fTag.className = 'rogue-card-tag';
+        fTag.textContent = nextNode.formationName;
+        nextHead.appendChild(fTag);
+      }
+      nextWrap.appendChild(nextHead);
+
+      if (nextNode.law) {
+        const law = DREAM_LAW_MAP[nextNode.law];
+        const lawName = document.createElement('div');
+        lawName.className = 'rogue-law-title';
+        lawName.textContent = `双刃律则 · 《${law.name}》`;
+        const plus = document.createElement('div');
+        plus.className = 'rogue-law-plus';
+        plus.textContent = `+ 利：${law.benefit}`;
+        const minus = document.createElement('div');
+        minus.className = 'rogue-law-minus';
+        minus.textContent = `- 弊：${law.drawback}`;
+        nextWrap.append(lawName, plus, minus);
+        if (nextNode.isBoss && law.bossNote) {
+          const note = document.createElement('div');
+          note.className = 'rogue-law-note';
+          note.textContent = law.bossNote;
+          nextWrap.appendChild(note);
+        }
+      } else {
+        const noLaw = document.createElement('div');
+        noLaw.className = 'rogue-card-desc';
+        noLaw.textContent = '本关无额外双刃律则。';
+        nextWrap.appendChild(noLaw);
+      }
     }
 
-    panel.append(header, sub, grid);
+    const actions = document.createElement('div');
+    actions.className = 'rogue-actions';
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'tactical-btn tactical-btn-primary';
+    nextBtn.textContent = '进入下一关';
+    nextBtn.addEventListener('click', callbacks.onAdvanceNode);
+    actions.appendChild(nextBtn);
+
+    panel.append(header, healRow, nextWrap, actions);
   };
 
   const renderEnding = (snapshot: RoguelikeRunSnapshot) => {
@@ -364,16 +447,16 @@ export function mountRoguelikeUI(
 
     const stats = document.createElement('div');
     stats.className = 'rogue-meta-row';
+    const statDiff = document.createElement('span');
+    statDiff.className = 'rogue-meta-badge is-highlight';
+    statDiff.textContent = `N${snapshot.difficulty} · ${snapshot.difficultyMeta.name}`;
     const statTurn = document.createElement('span');
     statTurn.className = 'rogue-meta-badge';
     statTurn.textContent = `总回合 ${snapshot.totalTurns}`;
     const statUndo = document.createElement('span');
     statUndo.className = 'rogue-meta-badge';
     statUndo.textContent = `清醒回溯 ${snapshot.totalUndos}`;
-    const statDepth = document.createElement('span');
-    statDepth.className = 'rogue-meta-badge is-highlight';
-    statDepth.textContent = `深度 ${snapshot.selectedDepths.length}`;
-    stats.append(statTurn, statUndo, statDepth);
+    stats.append(statDiff, statTurn, statUndo);
 
     const recap = document.createElement('div');
     recap.className = 'rogue-recap';
@@ -382,20 +465,14 @@ export function mountRoguelikeUI(
     personaLine.className = 'rogue-recap-line';
     personaLine.textContent = `扮演：${PUSHER_PERSONA_MAP[snapshot.pusherPersona].name} / ${OBSERVER_PERSONA_MAP[snapshot.observerPersona].name}`;
 
-    const depthLine = document.createElement('div');
-    depthLine.className = 'rogue-recap-line';
-    depthLine.textContent =
-      snapshot.selectedDepths.length > 0
-        ? `词条：${snapshot.selectedDepths.map((id) => DEPTH_MODIFIER_MAP[id].name).join(' · ')}`
-        : '词条：无';
-
-    const shardLine = document.createElement('div');
-    shardLine.className = 'rogue-recap-line';
-    shardLine.textContent =
-      snapshot.ownedShards.length > 0
-        ? `切片：${snapshot.ownedShards.map((id) => MEMORY_SHARD_MAP[id].name).join(' · ')}`
-        : '切片：无';
-    recap.append(personaLine, depthLine, shardLine);
+    const encounteredLaws = snapshot.route
+      .map((n) => (n.law ? DREAM_LAW_MAP[n.law].name : null))
+      .filter((n): n is string => n !== null);
+    const lawLine = document.createElement('div');
+    lawLine.className = 'rogue-recap-line';
+    lawLine.textContent =
+      encounteredLaws.length > 0 ? `历经律则：${encounteredLaws.join(' · ')}` : '历经律则：无';
+    recap.append(personaLine, lawLine);
 
     const actions = document.createElement('div');
     actions.className = 'rogue-actions';
@@ -426,16 +503,15 @@ export function mountRoguelikeUI(
       if (snapshot.phase === 'PREP') {
         overlay.style.display = 'flex';
         renderPrep(snapshot);
-      } else if (snapshot.phase === 'REWARD') {
+      } else if (snapshot.phase === 'TRANSITION') {
         overlay.style.display = 'flex';
-        renderReward(snapshot);
+        renderTransition(snapshot);
       } else if (snapshot.phase === 'ENDING') {
         overlay.style.display = 'flex';
         renderEnding(snapshot);
       } else {
         overlay.style.display = 'none';
       }
-      void lastSnapshot;
     },
 
     dispose() {

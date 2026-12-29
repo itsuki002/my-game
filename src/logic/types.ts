@@ -62,6 +62,9 @@ export interface Unit {
   unfocused?: boolean;
   bossPhase?: 1 | 2;
   mirrorShieldBrokenThisTurn?: boolean;
+  isEcho?: boolean;
+  skipNextTurn?: boolean;
+  anchorSuppressedTurns?: number;
 }
 
 export interface EnemyIntent {
@@ -94,24 +97,26 @@ export interface FriendlyFirePreview {
   rayFromY?: number;
 }
 
-export type MemoryShardId =
-  | 'INERTIA_RESIDUE'
-  | 'REFRACT_INSIGHT'
-  | 'SHATTER_AFTERSHOCK'
-  | 'FRIENDLY_FIRE_AMP'
-  | 'FIRST_MOVER'
-  | 'LUCID_ANCHOR';
+export type DifficultyLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
-export type DepthModifierId =
-  | 'FLICKER_LAMPS'
-  | 'EDGE_UNFOCUS'
-  | 'OBSESSION_SYMBIOSIS'
-  | 'PHANTOM_PROLIFERATION'
-  | 'OVERLOAD_UNDO';
+export type FormationTier = 'BASIC' | 'ADVANCED' | 'ELITE';
+
+export type DreamLawId =
+  | 'OVERLOAD_INERTIA'
+  | 'FRAGILE_RESONANCE'
+  | 'AFTERGLOW_SPREAD'
+  | 'RIFT_MOMENTUM'
+  | 'DEFOCUS_REFRACTION';
 
 export interface BattleRules {
-  shards: MemoryShardId[];
-  depths: DepthModifierId[];
+  law?: DreamLawId | null;
+  difficulty?: DifficultyLevel;
+  turn1ApDelta?: number;
+  turn1MoveRangeBonus?: number;
+  n5MidlineRift?: boolean;
+  bossExtraPhantom?: boolean;
+  turn5EdgeRift?: boolean;
+  isBossNode?: boolean;
   pusherPersona?: PusherPersonaId;
   observerPersona?: ObserverPersonaId;
   seed?: number;
@@ -153,18 +158,27 @@ export interface SmokeTile {
   turnsLeft: number;
 }
 
+export interface InitialAllySpec {
+  id: string;
+  name: string;
+  role: 'OBSERVER' | 'PUSHER';
+  maxHp: number;
+}
+
 export interface GameState {
   width: number;
   height: number;
   grid: TileType[][];
   units: Unit[];
+  initialAllies: InitialAllySpec[];
   turn: number;
   ap: number;
   maxAp: number;
   intents: EnemyIntent[];
   status: GameStatus;
-  lucidAnchorUsed: boolean;
   insightApRefundedThisTurn: number;
+  riftMomentumPrimed: boolean;
+  riftMomentumConsumedThisTurn: boolean;
   rngState: number;
   smokeTiles: SmokeTile[];
   springTiles: GridPos[];
@@ -200,8 +214,7 @@ export interface PushPreviewResult {
   breaksAnchor: boolean;
   shieldReduced?: boolean;
   breaksMirrorShield?: boolean;
-  symbiosisReduced?: boolean;
-  aftershockDamage?: number;
+  fragileResonance?: boolean;
   springTriggered?: boolean;
   grappleLeap?: boolean;
   actorMoveToX?: number;
@@ -230,6 +243,7 @@ export interface ActionPreview {
   label: string;
   previewTone?: PreviewTone;
   consumableId?: ConsumableId;
+  echoSummon?: boolean;
   movePath?: GridPos[];
   pushResult?: PushPreviewResult;
   astralPullFrom?: GridPos;
@@ -248,6 +262,7 @@ export interface BossCrossRayStepResult {
   damageDealt: number;
   isFriendlyFire: boolean;
   targetKilled?: boolean;
+  refractionStunned?: boolean;
 }
 
 export interface EnemyTurnStep {
@@ -267,6 +282,7 @@ export interface EnemyTurnStep {
   damageDealt: number;
   isFriendlyFire: boolean;
   targetKilled?: boolean;
+  refractionStunned?: boolean;
   spawnedKind?: 'FAKE_RIFT' | 'PHANTOM_ENEMY' | 'REAL_ENEMY';
   spawnedX?: number;
   spawnedY?: number;
@@ -284,10 +300,10 @@ export type ActionFeedbackKind =
   | 'INSIGHT_RIFT'
   | 'INSIGHT_PHANTOM'
   | 'INSIGHT_REAL'
-  | 'INSIGHT_SWAP'
   | 'PUSH_HIT'
   | 'PUSH_COLLISION'
   | 'GRAPPLE_LEAP'
+  | 'ECHO_SUMMON'
   | 'CONSUMABLE_USE'
   | 'END_TURN'
   | 'UNDO'
@@ -310,10 +326,15 @@ export interface ActionFeedbackEvent {
   appliedUnfocused?: boolean;
   apGained?: number;
   splashHits?: GridPos[];
+  cascadedPhantoms?: GridPos[];
+  moveRefreshed?: boolean;
   unfocusedSplashHits?: GridPos[];
   pulledUnitTo?: GridPos;
   recoilTo?: GridPos;
   spawnedRifts?: GridPos[];
   friendlyFireHits?: GridPos[];
   turnSteps?: EnemyTurnStep[];
+  echoSummonedUnitId?: string;
+  echoDissolved?: boolean;
+  echoDissolvedPos?: GridPos;
 }

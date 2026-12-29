@@ -7,14 +7,14 @@ import type {
   BossCrossRayBranch,
   BossCrossRayStepResult,
   ConsumableId,
-  DepthModifierId,
+  DreamLawId,
   EnemyIntent,
   EnemyTurnStep,
   EquipmentId,
   FriendlyFirePreview,
   GameState,
   GridPos,
-  MemoryShardId,
+  InitialAllySpec,
   RpgBattleOptions,
   SkillType,
   StageConfig,
@@ -481,8 +481,7 @@ export const TOWN_PLATEAU_STAGE: StageConfig = {
 };
 
 const DEFAULT_RULES: BattleRules = {
-  shards: [],
-  depths: [],
+  law: null,
   seed: 104729,
 };
 
@@ -518,6 +517,62 @@ function anyAllyEquipped(
   );
 }
 
+function pickEmptySpawnCell(
+  state: GameState,
+  minX: number,
+  requireStone: boolean,
+): GridPos | null {
+  const preferred: GridPos[] = [];
+  const fallback: GridPos[] = [];
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      const tile = state.grid[y][x];
+      if (requireStone ? tile !== 'STONE' : !isTilePassable(tile)) continue;
+      if (getUnitAt(state, x, y)) continue;
+      if (x >= minX) preferred.push({ x, y });
+      else fallback.push({ x, y });
+    }
+  }
+  const pool = preferred.length > 0 ? preferred : fallback;
+  if (pool.length === 0) return null;
+  const idx = Math.floor(nextRng(state) * pool.length);
+  return pool[idx];
+}
+
+function pickMidlineRiftCells(state: GameState, count: number): GridPos[] {
+  const placed: GridPos[] = [];
+  const chosenKeys = new Set<string>();
+  const tryOrder: Array<[number, number]> = [
+    [3, 2], [4, 1], [3, 4], [4, 4], [3, 1], [4, 2],
+    [3, 3], [4, 3], [3, 5], [4, 5], [3, 0], [4, 0],
+  ];
+  for (const [x, y] of tryOrder) {
+    if (placed.length >= count) break;
+    if (!isInBounds(state, x, y)) continue;
+    if (state.grid[y][x] !== 'STONE' || getUnitAt(state, x, y)) continue;
+    const k = posKey(x, y);
+    if (chosenKeys.has(k)) continue;
+    chosenKeys.add(k);
+    placed.push({ x, y });
+  }
+  if (placed.length < count) {
+    const outerOrder: number[] = [2, 5, 1, 6, 0, 7];
+    for (const x of outerOrder) {
+      for (let y = 0; y < state.height; y++) {
+        if (placed.length >= count) break;
+        if (x < 0 || x >= state.width) continue;
+        if (state.grid[y][x] !== 'STONE' || getUnitAt(state, x, y)) continue;
+        const k = posKey(x, y);
+        if (chosenKeys.has(k)) continue;
+        chosenKeys.add(k);
+        placed.push({ x, y });
+      }
+      if (placed.length >= count) break;
+    }
+  }
+  return placed;
+}
+
 function createInitialState(
   config: StageConfig,
   rules: BattleRules = DEFAULT_RULES,
@@ -539,16 +594,20 @@ function createInitialState(
     }
   }
 
-  const firstMoverBonus = rules.shards.includes('FIRST_MOVER') ? 2 : 0;
+  const effectiveMaxAp =
+    rules.law === 'FRAGILE_RESONANCE' ? Math.max(1, config.maxAp - 1) : config.maxAp;
+  const maxSkillUses = rules.law === 'OVERLOAD_INERTIA' ? 1 : MAX_SKILL_USES;
   const watchBonus = anyAllyEquipped(rpgOptions, 'KEEP_WATCH') ? 1 : 0;
+  const initialAllies: InitialAllySpec[] = [];
+
   const initialUnits = cloneValue(config.units).map((u) => {
     if (u.team === 'ALLY') {
       const initMoves = hasUnitEquipped(rpgOptions, u.id, 'BOOT_LIGHT') ? 2 : 1;
       u.movesLeft = initMoves;
       u.maxMoves = initMoves;
       u.hasMoved = false;
-      u.skillUsesLeft = MAX_SKILL_USES;
-      u.maxSkillUses = MAX_SKILL_USES;
+      u.skillUsesLeft = maxSkillUses;
+      u.maxSkillUses = maxSkillUses;
       u.hasActed = false;
       if (u.role === 'PUSHER' && rules.pusherPersona === 'CONDUCTOR') {
         u.name = '末班列车员';
@@ -556,6 +615,14 @@ function createInitialState(
         u.hp = Math.min(u.hp, 2);
       } else if (u.role === 'OBSERVER' && rules.observerPersona === 'ASTRAL_LIBRARIAN') {
         u.name = '星象司书';
+      }
+      if (!u.isEcho && (u.role === 'OBSERVER' || u.role === 'PUSHER')) {
+        initialAllies.push({
+          id: u.id,
+          name: u.name,
+          role: u.role,
+          maxHp: u.maxHp,
+        });
       }
     } else if (u.role === 'BOSS_MIRROR') {
       u.bossPhase = u.bossPhase ?? (u.hp <= 3 ? 2 : 1);
@@ -566,18 +633,22 @@ function createInitialState(
     }
     return u;
   });
+
   const state: GameState = {
     width: config.width,
     height: config.height,
     grid,
     units: initialUnits,
+    initialAllies,
     turn: 1,
-    ap: config.maxAp + firstMoverBonus + watchBonus,
-    maxAp: config.maxAp,
+    // Floor at 1 AP so N8 (-1 AP) + FRAGILE_RESONANCE (base 2 AP) never creates a dead 0-AP turn
+    ap: Math.max(1, effectiveMaxAp + (rules.turn1ApDelta ?? 0) + watchBonus),
+    maxAp: effectiveMaxAp,
     intents: [],
     status: 'PLAYING',
-    lucidAnchorUsed: false,
     insightApRefundedThisTurn: 0,
+    riftMomentumPrimed: false,
+    riftMomentumConsumedThisTurn: false,
     rngState: (rules.seed ?? 104729) >>> 0,
     smokeTiles: [],
     springTiles: [],
@@ -586,39 +657,31 @@ function createInitialState(
     whistleUsedIds: [],
   };
 
-  if (rules.depths.includes('PHANTOM_PROLIFERATION')) {
-    const emptyStone: GridPos[] = [];
-    for (let y = 0; y < state.height; y++) {
-      for (let x = 0; x < state.width; x++) {
-        if (state.grid[y][x] === 'STONE' && !getUnitAt(state, x, y)) {
-          emptyStone.push({ x, y });
-        }
-      }
+  // Preset midline rifts: N5 (+1 normal stages) & RIFT_MOMENTUM (+3, capped at <= 4 total with N5)
+  const existingRifts = countFakeRifts(state);
+  const extraMidRifts = (rules.n5MidlineRift ? 1 : 0) + (rules.law === 'RIFT_MOMENTUM' ? 3 : 0);
+  if (extraMidRifts > 0) {
+    const maxTotal =
+      rules.law === 'RIFT_MOMENTUM' ? 4 : existingRifts + extraMidRifts;
+    const toPlace = Math.max(0, Math.min(extraMidRifts, maxTotal - existingRifts));
+    const riftCells = pickMidlineRiftCells(state, toPlace);
+    for (const rc of riftCells) {
+      state.grid[rc.y][rc.x] = 'FAKE_RIFT';
     }
-    if (emptyStone.length > 0) {
-      const idx = Math.floor(nextRng(state) * emptyStone.length);
-      const riftCell = emptyStone[idx];
-      state.grid[riftCell.y][riftCell.x] = 'FAKE_RIFT';
-    }
+  }
 
-    const emptyPassable: GridPos[] = [];
-    for (let y = 0; y < state.height; y++) {
-      for (let x = 0; x < state.width; x++) {
-        if (isTilePassable(state.grid[y][x]) && !getUnitAt(state, x, y)) {
-          emptyPassable.push({ x, y });
-        }
-      }
-    }
-    if (emptyPassable.length > 0) {
-      const idx = Math.floor(nextRng(state) * emptyPassable.length);
-      const spawnCell = emptyPassable[idx];
+  // AFTERGLOW_SPREAD drawback: +2 opening phantoms
+  if (rules.law === 'AFTERGLOW_SPREAD') {
+    for (let i = 1; i <= 2; i++) {
+      const spot = pickEmptySpawnCell(state, 2, false);
+      if (!spot) break;
       state.units.push({
-        id: 'enemy-phantom-depth-1',
+        id: `enemy-phantom-law-${i}`,
         name: '徘徊空风衣',
         team: 'ENEMY',
         role: 'PHANTOM_ENEMY',
-        x: spawnCell.x,
-        y: spawnCell.y,
+        x: spot.x,
+        y: spot.y,
         hp: 2,
         maxHp: 2,
         isPhantom: true,
@@ -626,6 +689,55 @@ function createInitialState(
         hasActed: false,
       });
     }
+  }
+
+  const hasBoss = state.units.some((u) => u.role === 'BOSS_MIRROR') || Boolean(rules.isBossNode);
+
+  // N10 Boss extra phantom
+  if (rules.bossExtraPhantom && hasBoss) {
+    const spot = pickEmptySpawnCell(state, 4, false);
+    if (spot) {
+      state.units.push({
+        id: 'enemy-phantom-n10-1',
+        name: '徘徊空风衣',
+        team: 'ENEMY',
+        role: 'PHANTOM_ENEMY',
+        x: spot.x,
+        y: spot.y,
+        hp: 2,
+        maxHp: 2,
+        isPhantom: true,
+        hasMoved: false,
+        hasActed: false,
+      });
+    }
+  }
+
+  // DEFOCUS_REFRACTION drawback: +1 sniper on normal stages ONLY (Boss房特例：不额外编入放映机)
+  if (rules.law === 'DEFOCUS_REFRACTION' && !hasBoss) {
+    const spot = pickEmptySpawnCell(state, 5, false);
+    if (spot) {
+      state.units.push({
+        id: 'enemy-sniper-law-1',
+        name: '错焦放映机',
+        team: 'ENEMY',
+        role: 'SNIPER_ENEMY',
+        x: spot.x,
+        y: spot.y,
+        hp: 2,
+        maxHp: 2,
+        isPhantom: false,
+        hasMoved: false,
+        hasActed: false,
+      });
+    }
+  }
+
+  if (
+    rules.law === 'RIFT_MOMENTUM' &&
+    state.units.some((u) => u.team === 'ALLY' && state.grid[u.y][u.x] === 'FAKE_RIFT')
+  ) {
+    state.riftMomentumPrimed = true;
   }
 
   state.intents = computeEnemyIntents(state);
@@ -795,13 +907,12 @@ function triggerSpringChain(
   dx: number,
   dy: number,
   rpgOptions: RpgBattleOptions | undefined,
-  hasAftershock: boolean,
-): { bounced: boolean; collided: boolean; brokeAnchor: boolean; aftershockAp: number } {
+  hasFragile: boolean,
+): { bounced: boolean; collided: boolean; brokeAnchor: boolean } {
   let bounced = false;
   let collided = false;
   let brokeAnchor = false;
-  let aftershockAp = 0;
-  if (dx === 0 && dy === 0) return { bounced, collided, brokeAnchor, aftershockAp };
+  if (dx === 0 && dy === 0) return { bounced, collided, brokeAnchor };
 
   let safety = 0;
   while (safety++ < 6 && hasSpringAt(state, unit.x, unit.y)) {
@@ -830,10 +941,10 @@ function triggerSpringChain(
       if (blocker.anchored) {
         blocker.anchored = false;
         brokeAnchor = true;
-        if (hasAftershock) {
-          blocker.hp -= 1;
-          aftershockAp += 1;
-        }
+      }
+      if (hasFragile && blocker.hp > 0) {
+        blocker.anchorSuppressedTurns = 1;
+        blocker.unfocused = true;
       }
       checkBossPhaseTransition(unit);
       checkBossPhaseTransition(blocker);
@@ -845,7 +956,7 @@ function triggerSpringChain(
       shiftEnemyIntent(state, unit.id, bx, by);
     }
   }
-  return { bounced, collided, brokeAnchor, aftershockAp };
+  return { bounced, collided, brokeAnchor };
 }
 
 interface ReachableNode {
@@ -898,9 +1009,11 @@ function computeMovePath(
   targetY: number,
   maxRange: number,
   allowCrossOne = false,
+  allowAllyRift = false,
 ): GridPos[] | null {
   if (!isInBounds(state, targetX, targetY)) return null;
-  if (!isTilePassable(state.grid[targetY][targetX])) return null;
+  const targetTile = state.grid[targetY][targetX];
+  if (!isTilePassable(targetTile) && !(allowAllyRift && targetTile === 'FAKE_RIFT')) return null;
   if (getUnitAt(state, targetX, targetY)) return null;
   if (unit.x === targetX && unit.y === targetY) return null;
 
@@ -922,7 +1035,7 @@ function computeMovePath(
 
       const tile = state.grid[ny][nx];
       let nextCrossed: 0 | 1 = curr.crossed;
-      if (!isTilePassable(tile)) {
+      if (!isTilePassable(tile) && !(allowAllyRift && tile === 'FAKE_RIFT')) {
         if (!allowCrossOne || curr.crossed === 1) continue;
         nextCrossed = 1;
       }
@@ -1408,6 +1521,7 @@ function computeEnemyIntents(state: GameState): EnemyIntent[] {
 
   const enemies = state.units.filter((u) => u.team === 'ENEMY');
   for (const enemy of enemies) {
+    if (enemy.skipNextTurn) continue;
     if (enemy.role === 'BOSS_MIRROR') {
       reservedDest.add(posKey(enemy.x, enemy.y));
       if ((enemy.bossPhase ?? 1) === 1) {
@@ -1761,7 +1875,7 @@ function computeEnemyIntents(state: GameState): EnemyIntent[] {
 
 function evaluateStatus(state: GameState): void {
   const hasRealEnemy = state.units.some((u) => u.team === 'ENEMY' && !u.isPhantom);
-  const hasAlly = state.units.some((u) => u.team === 'ALLY');
+  const hasAlly = state.units.some((u) => u.team === 'ALLY' && !u.isEcho);
   if (!hasRealEnemy) {
     state.status = 'VICTORY';
   } else if (!hasAlly) {
@@ -1778,7 +1892,6 @@ export class TacticalEngine {
   private state: GameState;
   private historyStack: GameState[] = [];
   private battleUndoCount = 0;
-  private overloadRngState = 1337;
 
   constructor(
     config: StageConfig = DEFAULT_STATION_STAGE,
@@ -1788,16 +1901,22 @@ export class TacticalEngine {
     this.stageConfig = cloneValue(config);
     this.rules = cloneValue(rules);
     this.rpgOptions = rpgOptions ? cloneValue(rpgOptions) : undefined;
-    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
     this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
   }
 
-  private hasShard(id: MemoryShardId): boolean {
-    return this.rules.shards.includes(id);
+  private hasLaw(id: DreamLawId): boolean {
+    return this.rules.law === id;
   }
 
-  private hasDepth(id: DepthModifierId): boolean {
-    return this.rules.depths.includes(id);
+  public getDisplacementApCost(): number {
+    if (
+      this.hasLaw('RIFT_MOMENTUM') &&
+      this.state.riftMomentumPrimed &&
+      !this.state.riftMomentumConsumedThisTurn
+    ) {
+      return 0;
+    }
+    return 1;
   }
 
   private hasEquipped(unitId: string, eqId: EquipmentId): boolean {
@@ -1854,13 +1973,26 @@ export class TacticalEngine {
     if (actor.role !== 'PUSHER' || this.rules.pusherPersona !== 'CONDUCTOR') return null;
     if (!isInBounds(this.state, targetX, targetY)) return null;
     if (actor.x !== targetX && actor.y !== targetY) return null;
-    if (manhattan(actor.x, actor.y, targetX, targetY) !== 2) return null;
+    const dist = manhattan(actor.x, actor.y, targetX, targetY);
+    const maxDist = this.hasLaw('OVERLOAD_INERTIA') ? 3 : 2;
+    if (dist < 2 || dist > maxDist) return null;
     const dx = Math.sign(targetX - actor.x);
     const dy = Math.sign(targetY - actor.y);
-    const midX = actor.x + dx;
-    const midY = actor.y + dy;
-    if (!isInBounds(this.state, midX, midY)) return null;
-    if (!isTilePassable(this.state.grid[midY][midX]) || getUnitAt(this.state, midX, midY)) {
+    const allowRift = this.hasLaw('RIFT_MOMENTUM');
+    const isStepPassable = (tile: TileType) =>
+      isTilePassable(tile) || (allowRift && tile === 'FAKE_RIFT');
+    for (let s = 1; s < dist - 1; s++) {
+      const sx = actor.x + dx * s;
+      const sy = actor.y + dy * s;
+      if (!isInBounds(this.state, sx, sy)) return null;
+      if (this.state.grid[sy][sx] === 'OBSTACLE') return null;
+      const midOcc = getUnitAt(this.state, sx, sy);
+      if (midOcc && midOcc.team === 'ENEMY') return null;
+    }
+    const landX = targetX - dx;
+    const landY = targetY - dy;
+    if (!isInBounds(this.state, landX, landY)) return null;
+    if (!isStepPassable(this.state.grid[landY][landX]) || getUnitAt(this.state, landX, landY)) {
       return null;
     }
     const targetTile = this.state.grid[targetY][targetX];
@@ -1869,19 +2001,190 @@ export class TacticalEngine {
       targetTile === 'OBSTACLE' ||
       Boolean(targetUnit && targetUnit.team === 'ENEMY' && targetUnit.anchored);
     if (!isAnchor) return null;
-    return { landX: midX, landY: midY };
+    return { landX, landY };
   }
 
   public getMoveRangeForUnit(unitId: string): number {
     const unit = this.state.units.find((u) => u.id === unitId && u.team === 'ALLY');
+    const turn1Bonus = this.state.turn === 1 ? (this.rules.turn1MoveRangeBonus ?? 0) : 0;
     if (unit?.role === 'PUSHER' && this.rules.pusherPersona === 'CONDUCTOR') {
-      return 2;
+      return 2 + turn1Bonus;
     }
-    return MOVE_RANGE + (this.hasEquipped(unitId, 'BOOT_CLEATS') ? 1 : 0);
+    return MOVE_RANGE + (this.hasEquipped(unitId, 'BOOT_CLEATS') ? 1 : 0) + turn1Bonus;
   }
 
   public canMoveForFree(unitId: string): boolean {
     return this.getMovesLeft(unitId) > 0;
+  }
+
+  private getFallenAllySpec(): InitialAllySpec | null {
+    const livingRealAllies = this.state.units.filter((u) => u.team === 'ALLY' && !u.isEcho);
+    if (livingRealAllies.length !== 1) return null;
+    if (this.state.units.some((u) => u.team === 'ALLY' && u.isEcho)) return null;
+    return (
+      this.state.initialAllies.find(
+        (spec) => !livingRealAllies.some((u) => u.id === spec.id),
+      ) ?? null
+    );
+  }
+
+  public getEchoSummonTargets(): GridPos[] {
+    if (this.state.status !== 'PLAYING') return [];
+    const livingRealAllies = this.state.units.filter((u) => u.team === 'ALLY' && !u.isEcho);
+    if (livingRealAllies.length !== 1) return [];
+    if (this.state.units.some((u) => u.team === 'ALLY' && u.isEcho)) return [];
+    const survivor = livingRealAllies[0];
+    const allowRift = this.hasLaw('RIFT_MOMENTUM');
+    const canOccupy = (x: number, y: number): boolean => {
+      if (!isInBounds(this.state, x, y)) return false;
+      const tile = this.state.grid[y][x];
+      if (!isTilePassable(tile) && !(allowRift && tile === 'FAKE_RIFT')) return false;
+      return !getUnitAt(this.state, x, y);
+    };
+    const ortho: GridPos[] = [];
+    for (const [dx, dy] of ORTHO_DIRS) {
+      const nx = survivor.x + dx;
+      const ny = survivor.y + dy;
+      if (canOccupy(nx, ny)) ortho.push({ x: nx, y: ny });
+    }
+    if (ortho.length > 0) return ortho;
+    const diag: GridPos[] = [];
+    for (const [dx, dy] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ] as const) {
+      const nx = survivor.x + dx;
+      const ny = survivor.y + dy;
+      if (canOccupy(nx, ny)) diag.push({ x: nx, y: ny });
+    }
+    return diag;
+  }
+
+  public getEchoSummonStatus(): {
+    visible: boolean;
+    canSummon: boolean;
+    reason?: 'NO_AP' | 'NO_SPACE';
+    fallenName?: string;
+    targets: GridPos[];
+  } {
+    if (this.state.status !== 'PLAYING') {
+      return { visible: false, canSummon: false, targets: [] };
+    }
+    const fallen = this.getFallenAllySpec();
+    if (!fallen) {
+      return { visible: false, canSummon: false, targets: [] };
+    }
+    const targets = this.getEchoSummonTargets();
+    if (this.state.ap < 1) {
+      return {
+        visible: true,
+        canSummon: false,
+        reason: 'NO_AP',
+        fallenName: fallen.name,
+        targets: [],
+      };
+    }
+    if (targets.length === 0) {
+      return {
+        visible: true,
+        canSummon: false,
+        reason: 'NO_SPACE',
+        fallenName: fallen.name,
+        targets: [],
+      };
+    }
+    return {
+      visible: true,
+      canSummon: true,
+      fallenName: fallen.name,
+      targets,
+    };
+  }
+
+  public previewEchoSummon(targetX: number, targetY: number): ActionPreview | null {
+    const status = this.getEchoSummonStatus();
+    if (!status.canSummon) return null;
+    if (!status.targets.some((p) => p.x === targetX && p.y === targetY)) return null;
+    const fallen = this.getFallenAllySpec();
+    if (!fallen) return null;
+    return {
+      skill: 'INSIGHT',
+      actorId: fallen.id,
+      targetX,
+      targetY,
+      apCost: 1,
+      apRefund: 0,
+      previewTone: 'free',
+      echoSummon: true,
+      label: `消耗 1 AP · 召唤「${fallen.name}·残响」（免费移动 + 1次技能后消散）`,
+    };
+  }
+
+  public executeEchoSummon(targetX: number, targetY: number): ActionFeedbackEvent {
+    const status = this.getEchoSummonStatus();
+    if (!status.visible) {
+      return { kind: 'INVALID', message: '当前无法施放残响借形' };
+    }
+    if (!status.canSummon) {
+      return {
+        kind: 'INVALID',
+        message: status.reason === 'NO_AP' ? 'AP 不足，无法召唤残响' : '周围无空地可投影残响',
+      };
+    }
+    if (!status.targets.some((p) => p.x === targetX && p.y === targetY)) {
+      return { kind: 'INVALID', message: '请选择存活者周围高亮空格投影残响' };
+    }
+    const fallen = this.getFallenAllySpec();
+    if (!fallen) {
+      return { kind: 'INVALID', message: '没有可借形的阵亡队友' };
+    }
+
+    this.historyStack.push(cloneValue(this.state));
+    this.state.ap -= 1;
+
+    const echoId = `${fallen.id}-echo`;
+    const echoUnit: Unit = {
+      id: echoId,
+      name: `${fallen.name}·残响`,
+      team: 'ALLY',
+      role: fallen.role,
+      x: targetX,
+      y: targetY,
+      hp: 1,
+      maxHp: 1,
+      isPhantom: false,
+      hasMoved: false,
+      hasActed: false,
+      movesLeft: 1,
+      maxMoves: 1,
+      skillUsesLeft: 1,
+      maxSkillUses: 1,
+      isEcho: true,
+    };
+    this.state.units.push(echoUnit);
+
+    if (
+      this.hasLaw('RIFT_MOMENTUM') &&
+      this.state.grid[targetY][targetX] === 'FAKE_RIFT' &&
+      !this.state.riftMomentumConsumedThisTurn &&
+      !this.state.riftMomentumPrimed
+    ) {
+      this.state.riftMomentumPrimed = true;
+    }
+
+    refreshSniperRays(this.state);
+    evaluateStatus(this.state);
+
+    return {
+      kind: 'ECHO_SUMMON',
+      x: targetX,
+      y: targetY,
+      echoSummonedUnitId: echoId,
+      message: `残响借形 · 召唤「${echoUnit.name}」（移动免费，出手1次或回合结束消散）`,
+      triggerJuice: true,
+    };
   }
 
   public hasBattleBag(): boolean {
@@ -2088,10 +2391,6 @@ export class TacticalEngine {
     };
   }
 
-  private hasActivePhantom(): boolean {
-    return this.state.units.some((u) => u.team === 'ENEMY' && u.isPhantom);
-  }
-
   private hasUnresolvedIllusion(): boolean {
     return countFakeRifts(this.state) > 0 || countPhantoms(this.state) > 0;
   }
@@ -2099,11 +2398,14 @@ export class TacticalEngine {
   public getIncomingDamageMap(): Record<string, number> {
     if (this.state.status !== 'PLAYING') return {};
     const sim = cloneValue(this.state);
-    const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
+    // Echo units dissolve before enemy turn starts so they never soak predicted damage
+    sim.units = sim.units.filter((u) => !(u.team === 'ALLY' && u.isEcho));
+    refreshSniperRays(sim);
     const dmgMap: Record<string, number> = {};
+    const hasFragile = this.hasLaw('FRAGILE_RESONANCE');
 
     const recordSimHit = (victim: Unit, rawDamage: number) => {
-      let baseDmg = victim.team === 'ENEMY' ? rawDamage + ffBonus : rawDamage;
+      let baseDmg = rawDamage;
       if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(sim, victim)) {
         baseDmg = Math.max(0, baseDmg - 1);
       }
@@ -2140,7 +2442,7 @@ export class TacticalEngine {
         continue;
       }
       const enemy = sim.units.find((u) => u.id === intent.enemyId && u.hp > 0);
-      if (!enemy) continue;
+      if (!enemy || enemy.skipNextTurn) continue;
 
       let lastDx = 0;
       let lastDy = 0;
@@ -2153,7 +2455,7 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
         if (hasSpringAt(sim, enemy.x, enemy.y)) {
-          triggerSpringChain(sim, enemy, lastDx, lastDy, this.rpgOptions, this.hasShard('SHATTER_AFTERSHOCK'));
+          triggerSpringChain(sim, enemy, lastDx, lastDy, this.rpgOptions, hasFragile);
           break;
         }
       }
@@ -2225,7 +2527,6 @@ export class TacticalEngine {
         recordSimHit(victim, intent.damage);
       }
 
-      // Remove defeated enemies so they stop blocking/acting; keep allies alive to sum focus fire
       sim.units = sim.units.filter((u) => u.team === 'ALLY' || u.hp > 0);
     }
 
@@ -2242,7 +2543,6 @@ export class TacticalEngine {
     this.rpgOptions = rpgOptions ? cloneValue(rpgOptions) : undefined;
     this.historyStack = [];
     this.battleUndoCount = 0;
-    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
     this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
   }
 
@@ -2251,7 +2551,7 @@ export class TacticalEngine {
   }
 
   public arePhantomTellsHidden(): boolean {
-    return this.hasDepth('FLICKER_LAMPS') && this.state.turn % 2 === 0;
+    return false;
   }
 
   public getBattleUndoCount(): number {
@@ -2289,10 +2589,11 @@ export class TacticalEngine {
       if (this.getMovesLeft(unit.id) <= 0) return [];
       const range = this.getMoveRangeForUnit(unit.id);
       const allowCrossOne = this.hasEquipped(unit.id, 'BOOT_WADING');
+      const allowAllyRift = this.hasLaw('RIFT_MOMENTUM');
       const results: GridPos[] = [];
       for (let y = 0; y < this.state.height; y++) {
         for (let x = 0; x < this.state.width; x++) {
-          if (computeMovePath(this.state, unit, x, y, range, allowCrossOne)) {
+          if (computeMovePath(this.state, unit, x, y, range, allowCrossOne, allowAllyRift)) {
             results.push({ x, y });
           }
         }
@@ -2305,10 +2606,6 @@ export class TacticalEngine {
       const range = this.getInsightRange();
       const realCost = this.getInsightRealApCost();
       const isAstral = this.rules.observerPersona === 'ASTRAL_LIBRARIAN';
-      const canSwapBridge =
-        this.hasShard('LUCID_ANCHOR') &&
-        !this.state.lucidAnchorUsed &&
-        this.state.units.some((u) => u.team === 'ALLY' && u.role === 'PUSHER');
       const results: GridPos[] = [];
       const seen = new Set<string>();
       const pushUnique = (x: number, y: number) => {
@@ -2317,22 +2614,6 @@ export class TacticalEngine {
         seen.add(k);
         results.push({ x, y });
       };
-
-      if (canSwapBridge) {
-        for (let y = 0; y < this.state.height; y++) {
-          for (let x = 0; x < this.state.width; x++) {
-            const tile = this.state.grid[y][x];
-            const occupant = getUnitAt(this.state, x, y);
-            if (
-              tile === 'LUCID_BRIDGE' &&
-              !(x === unit.x && y === unit.y) &&
-              (!occupant || occupant.team === 'ALLY')
-            ) {
-              pushUnique(x, y);
-            }
-          }
-        }
-      }
 
       if (isAstral) {
         for (const p of collectAstralInsightTargets(this.state, unit, this.state.ap)) {
@@ -2361,25 +2642,37 @@ export class TacticalEngine {
     }
 
     if (skill === 'PUSH' || skill === 'PULL') {
-      if (this.state.ap <= 0 || unit.role !== 'PUSHER' || this.getSkillUsesLeft(unit.id) <= 0) {
+      const apCost = this.getDisplacementApCost();
+      if (
+        this.state.ap < apCost ||
+        unit.role !== 'PUSHER' ||
+        this.getSkillUsesLeft(unit.id) <= 0
+      ) {
         return [];
       }
       if (skill === 'PULL' && this.rules.pusherPersona !== 'CONDUCTOR') {
         return [];
       }
-      const range = this.getPushPullRange(unit.id);
+      const baseRange = this.getPushPullRange(unit.id);
+      const maxGrappleRange =
+        skill === 'PULL' &&
+        this.rules.pusherPersona === 'CONDUCTOR' &&
+        this.hasLaw('OVERLOAD_INERTIA')
+          ? 3
+          : baseRange;
       const results: GridPos[] = [];
       for (const [dx, dy] of ORTHO_DIRS) {
-        for (let step = 1; step <= range; step++) {
+        for (let step = 1; step <= Math.max(baseRange, maxGrappleRange); step++) {
           const nx = unit.x + dx * step;
           const ny = unit.y + dy * step;
           if (!isInBounds(this.state, nx, ny)) break;
           const occupant = getUnitAt(this.state, nx, ny);
-          if (occupant && occupant.team === 'ENEMY') {
+          if (step <= baseRange && occupant && occupant.team === 'ENEMY') {
             results.push({ x: nx, y: ny });
           } else if (
             skill === 'PULL' &&
-            step === 2 &&
+            step >= 2 &&
+            step <= maxGrappleRange &&
             this.canGrappleTarget(unit, nx, ny) !== null
           ) {
             results.push({ x: nx, y: ny });
@@ -2406,13 +2699,23 @@ export class TacticalEngine {
       if (this.getMovesLeft(actor.id) <= 0) return null;
       const moveRange = this.getMoveRangeForUnit(actor.id);
       const allowCrossOne = this.hasEquipped(actor.id, 'BOOT_WADING');
-      const movePath = computeMovePath(this.state, actor, targetX, targetY, moveRange, allowCrossOne);
+      const allowAllyRift = this.hasLaw('RIFT_MOMENTUM');
+      const movePath = computeMovePath(
+        this.state,
+        actor,
+        targetX,
+        targetY,
+        moveRange,
+        allowCrossOne,
+        allowAllyRift,
+      );
       if (!movePath) return null;
 
-      // Dry-run to detect springs and whether stepping out of a sniper ray exposes an enemy
+      // Dry-run to detect springs, rift momentum & whether stepping out of a sniper ray exposes an enemy
       const simState = cloneValue(this.state);
       const simActor = simState.units.find((u) => u.id === actor.id)!;
       let springBounced = false;
+      let touchesRift = false;
       let lastDx = 0;
       let lastDy = 0;
       for (const step of movePath) {
@@ -2420,6 +2723,9 @@ export class TacticalEngine {
         lastDy = step.y - simActor.y;
         simActor.x = step.x;
         simActor.y = step.y;
+        if (simState.grid[simActor.y][simActor.x] === 'FAKE_RIFT') {
+          touchesRift = true;
+        }
         if (hasSpringAt(simState, simActor.x, simActor.y)) {
           const sp = triggerSpringChain(
             simState,
@@ -2427,9 +2733,12 @@ export class TacticalEngine {
             lastDx,
             lastDy,
             this.rpgOptions,
-            this.hasShard('SHATTER_AFTERSHOCK'),
+            this.hasLaw('FRAGILE_RESONANCE'),
           );
           springBounced = sp.bounced;
+          if (simState.grid[simActor.y][simActor.x] === 'FAKE_RIFT') {
+            touchesRift = true;
+          }
           break;
         }
       }
@@ -2442,12 +2751,19 @@ export class TacticalEngine {
       const movesLeft = this.getMovesLeft(actor.id);
       const moveNote = movesLeft > 1 ? `（余 ${movesLeft - 1} 次）` : '';
       let label = `移动至 (${targetX}, ${targetY}) · 免费 (0 AP)${moveNote}`;
+      if (
+        touchesRift &&
+        allowAllyRift &&
+        !this.state.riftMomentumConsumedThisTurn &&
+        !this.state.riftMomentumPrimed
+      ) {
+        label += ' · 触发裂隙借势（下次位移 -1 AP）';
+      }
       if (springBounced) {
         label += ' · 触发弹簧弹飞';
       }
       if (friendlyFire) {
-        const ffTag = this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : '';
-        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}${ffTag}）`;
+        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}）`;
       }
 
       return {
@@ -2472,26 +2788,6 @@ export class TacticalEngine {
       const tile = this.state.grid[targetY][targetX];
       const occupant = getUnitAt(this.state, targetX, targetY);
 
-      if (
-        this.hasShard('LUCID_ANCHOR') &&
-        !this.state.lucidAnchorUsed &&
-        tile === 'LUCID_BRIDGE' &&
-        !(targetX === actor.x && targetY === actor.y) &&
-        (!occupant || occupant.team === 'ALLY') &&
-        this.state.units.some((u) => u.team === 'ALLY' && u.role === 'PUSHER')
-      ) {
-        return {
-          skill: 'INSIGHT',
-          actorId: actor.id,
-          targetX,
-          targetY,
-          apCost: 0,
-          apRefund: 0,
-          previewTone: 'free',
-          label: '清醒锚点 · 不消耗 AP，观测者与行者瞬间互换位置（本场限 1 次）',
-        };
-      }
-
       const range = this.getInsightRange();
       const realCost = this.getInsightRealApCost();
       const isAstral = this.rules.observerPersona === 'ASTRAL_LIBRARIAN';
@@ -2508,6 +2804,7 @@ export class TacticalEngine {
 
       const hitRefundCap = isAstral && this.state.insightApRefundedThisTurn >= 1;
       const canGain = !hitRefundCap && this.state.ap < this.state.maxAp + MAX_BONUS_AP;
+      const echoDissolveSuffix = actor.isEcho ? '（施放后残响消散）' : '';
 
       const buildAstralPullPreview = (isPhantomShatter: boolean): {
         pullFrom?: GridPos;
@@ -2525,52 +2822,60 @@ export class TacticalEngine {
         if (!behind || behind.team !== 'ENEMY' || behind.isPhantom || behind.anchored) {
           return { note: '' };
         }
-        if (isPhantomShatter && this.hasShard('REFRACT_INSIGHT')) {
-          const simDmg = 1 + (behind.unfocused ? 1 : 0);
-          if (behind.hp - simDmg <= 0) return { note: '' };
-        }
         const simState = cloneValue(this.state);
         if (isPhantomShatter && occupant) {
-          simState.units = simState.units.filter((u) => u.id !== occupant.id);
-          simState.intents = simState.intents.filter((it) => it.enemyId !== occupant.id);
-          if (this.hasShard('REFRACT_INSIGHT')) {
-            for (const [sdx, sdy] of ORTHO_DIRS) {
-              const nb = simState.units.find(
-                (u) =>
-                  u.team === 'ENEMY' &&
-                  !u.isPhantom &&
-                  u.hp > 0 &&
-                  u.x === targetX + sdx &&
-                  u.y === targetY + sdy,
-              );
-              if (nb) {
-                const dmg =
-                  nb.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(simState, nb) ? 0 : 1;
-                applyDamage(nb, dmg);
-                checkBossPhaseTransition(nb);
+          const removedIds = new Set<string>([occupant.id]);
+          if (this.hasLaw('AFTERGLOW_SPREAD')) {
+            for (const u of simState.units) {
+              if (
+                u.id !== occupant.id &&
+                u.team === 'ENEMY' &&
+                u.isPhantom &&
+                u.hp > 0 &&
+                manhattan(u.x, u.y, targetX, targetY) === 1
+              ) {
+                removedIds.add(u.id);
               }
             }
-            simState.units = simState.units.filter((u) => u.hp > 0);
           }
+          simState.units = simState.units.filter((u) => !removedIds.has(u.id));
+          simState.intents = simState.intents.filter((it) => !removedIds.has(it.enemyId));
         } else {
           simState.grid[targetY][targetX] = 'LUCID_BRIDGE';
         }
+        if (actor.isEcho) {
+          simState.units = simState.units.filter((u) => u.id !== actor.id);
+        }
         const simBehind = simState.units.find((u) => u.id === behind.id);
         if (!simBehind || simBehind.hp <= 0) return { note: '' };
-        simBehind.x = targetX;
-        simBehind.y = targetY;
-        shiftEnemyIntent(simState, simBehind.id, targetX, targetY);
+        let destX = targetX;
+        let destY = targetY;
+        if (this.hasLaw('OVERLOAD_INERTIA')) {
+          const nextX = targetX - dx;
+          const nextY = targetY - dy;
+          if (
+            (actor.isEcho || !(nextX === actor.x && nextY === actor.y)) &&
+            isInBounds(simState, nextX, nextY) &&
+            isTilePassable(simState.grid[nextY][nextX]) &&
+            !getUnitAt(simState, nextX, nextY)
+          ) {
+            destX = nextX;
+            destY = nextY;
+          }
+        }
+        const pullDist = manhattan(bx, by, destX, destY);
+        simBehind.x = destX;
+        simBehind.y = destY;
+        shiftEnemyIntent(simState, simBehind.id, destX, destY);
         const aliveIds = new Set(simState.units.map((u) => u.id));
         simState.intents = simState.intents.filter((it) => aliveIds.has(it.enemyId));
         refreshSniperRays(simState);
         const ff = detectFriendlyFire(simState);
-        const ffText = ff
-          ? ` · 预计触发敌方误伤（命中${ff.victimName}${this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : ''}）`
-          : '';
+        const ffText = ff ? ` · 预计触发敌方误伤（命中${ff.victimName}）` : '';
         return {
           pullFrom: { x: bx, y: by },
-          pullTo: { x: targetX, y: targetY },
-          note: ` · 顺势拉近 ${behind.name} 1 格${ffText}`,
+          pullTo: { x: destX, y: destY },
+          note: ` · 顺势拉近 ${behind.name} ${pullDist} 格${ffText}`,
           friendlyFire: ff,
         };
       };
@@ -2581,17 +2886,17 @@ export class TacticalEngine {
           ? '免费 · +1 AP · 不消耗次数（可连用）'
           : '免费 · 不消耗次数（可连用，AP 已达上限）';
 
-      const isLastIllusionForBossShield = (removeRift: boolean, removePhantom: boolean): boolean => {
+      const isLastIllusionForBossShield = (removeRift: boolean, removePhantomCount: number): boolean => {
         const boss = this.state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
         if (!boss || !isBossMirrorShieldActive(this.state, boss)) return false;
         const riftsLeft = countFakeRifts(this.state) - (removeRift ? 1 : 0);
-        const phantomsLeft = countPhantoms(this.state) - (removePhantom ? 1 : 0);
+        const phantomsLeft = countPhantoms(this.state) - removePhantomCount;
         return riftsLeft + phantomsLeft <= 0;
       };
 
       if (tile === 'FAKE_RIFT') {
         const pull = buildAstralPullPreview(false);
-        const shieldBreakNote = isLastIllusionForBossShield(true, false) ? ' · 镜盾碎裂！' : '';
+        const shieldBreakNote = isLastIllusionForBossShield(true, 0) ? ' · 镜盾碎裂！' : '';
         return {
           skill: 'INSIGHT',
           actorId: actor.id,
@@ -2603,7 +2908,7 @@ export class TacticalEngine {
           astralPullFrom: pull.pullFrom,
           astralPullTo: pull.pullTo,
           friendlyFire: pull.friendlyFire,
-          label: `${freePrefix}· 化为清醒桥${shieldBreakNote}${pull.note}`,
+          label: `${freePrefix}· 化为清醒桥${shieldBreakNote}${pull.note}${echoDissolveSuffix}`,
         };
       }
       if (occupant && occupant.team === 'ENEMY') {
@@ -2611,62 +2916,12 @@ export class TacticalEngine {
           return null;
         }
         const illusionReminder = this.hasUnresolvedIllusion() ? ' · 建议先拆穿幻觉' : '';
-        const useSuffix =
-          usesLeft <= 1 ? '（将用尽本回合技能）' : `（消耗 1 次技能，余 ${usesLeft - 1} 次）`;
+        const useSuffix = actor.isEcho
+          ? echoDissolveSuffix
+          : usesLeft <= 1
+            ? '（将用尽本回合技能）'
+            : `（消耗 1 次技能，余 ${usesLeft - 1} 次）`;
         if (occupant.anchored) {
-          const bossShieldUp =
-            occupant.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, occupant);
-          const shockNote = this.hasShard('SHATTER_AFTERSHOCK')
-            ? bossShieldUp
-              ? '（镜盾抵消余震/+1 AP）'
-              : '（余震 +1 伤/+1 AP）'
-            : '';
-          return {
-            skill: 'INSIGHT',
-            actorId: actor.id,
-            targetX,
-            targetY,
-            apCost: realCost,
-            apRefund: this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0,
-            previewTone: 'warn',
-            label: `消耗 ${realCost} AP · 破除稳固并施加失焦${shockNote}${useSuffix}${illusionReminder}`,
-          };
-        }
-        if (occupant.role === 'REAL_ENEMY' || occupant.role === 'PHANTOM_ENEMY') {
-          if (this.arePhantomTellsHidden() && this.state.ap >= realCost) {
-            const riftReminder = countFakeRifts(this.state) > 0 ? ' · 建议先拆穿幻觉' : '';
-            const phantomRefundLabel = hitRefundCap
-              ? '幻影：免费且不消耗次数（本回合回 AP 已达上限）'
-              : '幻影：免费 +1 AP 且不消耗次数';
-            return {
-              skill: 'INSIGHT',
-              actorId: actor.id,
-              targetX,
-              targetY,
-              apCost: occupant.isPhantom ? 0 : realCost,
-              apRefund: occupant.isPhantom && canGain ? 1 : 0,
-              previewTone: 'neutral',
-              label: `${phantomRefundLabel}；实体：消耗 ${realCost} AP${useSuffix}${riftReminder}`,
-            };
-          }
-          if (occupant.isPhantom) {
-            const refractNote = this.hasShard('REFRACT_INSIGHT') ? ' · 折光溅射相邻敌 1 伤' : '';
-            const shieldBreakNote = isLastIllusionForBossShield(false, true) ? ' · 镜盾碎裂！' : '';
-            const pull = buildAstralPullPreview(true);
-            return {
-              skill: 'INSIGHT',
-              actorId: actor.id,
-              targetX,
-              targetY,
-              apCost: 0,
-              apRefund: canGain ? 1 : 0,
-              previewTone: 'free',
-              astralPullFrom: pull.pullFrom,
-              astralPullTo: pull.pullTo,
-              friendlyFire: pull.friendlyFire,
-              label: `${freePrefix}${shieldBreakNote}${refractNote}${pull.note}`,
-            };
-          }
           return {
             skill: 'INSIGHT',
             actorId: actor.id,
@@ -2675,7 +2930,44 @@ export class TacticalEngine {
             apCost: realCost,
             apRefund: 0,
             previewTone: 'warn',
-            label: `消耗 ${realCost} AP · 施加失焦易伤${useSuffix}${illusionReminder}`,
+            label: `消耗 ${realCost} AP · 破除稳固并施加失焦${useSuffix}${illusionReminder}`,
+          };
+        }
+        if (occupant.isPhantom) {
+          let cascadeCount = 0;
+          if (this.hasLaw('AFTERGLOW_SPREAD')) {
+            for (const u of this.state.units) {
+              if (
+                u.id !== occupant.id &&
+                u.team === 'ENEMY' &&
+                u.isPhantom &&
+                u.hp > 0 &&
+                manhattan(u.x, u.y, targetX, targetY) === 1
+              ) {
+                cascadeCount++;
+              }
+            }
+          }
+          const cascadeNote =
+            cascadeCount > 0 ? ` · 余光连锁拆穿 ${cascadeCount} 个幻像` : '';
+          const refreshNote =
+            this.hasLaw('AFTERGLOW_SPREAD') && !actor.isEcho ? ' · 刷新免费移动' : '';
+          const shieldBreakNote = isLastIllusionForBossShield(false, 1 + cascadeCount)
+            ? ' · 镜盾碎裂！'
+            : '';
+          const pull = buildAstralPullPreview(true);
+          return {
+            skill: 'INSIGHT',
+            actorId: actor.id,
+            targetX,
+            targetY,
+            apCost: 0,
+            apRefund: canGain ? (isAstral ? 1 : Math.min(this.state.maxAp + MAX_BONUS_AP - this.state.ap, 1 + cascadeCount)) : 0,
+            previewTone: 'free',
+            astralPullFrom: pull.pullFrom,
+            astralPullTo: pull.pullTo,
+            friendlyFire: pull.friendlyFire,
+            label: `${freePrefix}${shieldBreakNote}${cascadeNote}${refreshNote}${pull.note}${echoDissolveSuffix}`,
           };
         }
         return {
@@ -2694,46 +2986,55 @@ export class TacticalEngine {
 
     if (skill === 'PUSH' || skill === 'PULL') {
       const usesLeft = this.getSkillUsesLeft(actor.id);
-      if (this.state.ap <= 0 || actor.role !== 'PUSHER' || usesLeft <= 0) return null;
+      const apCost = this.getDisplacementApCost();
+      if (this.state.ap < apCost || actor.role !== 'PUSHER' || usesLeft <= 0) return null;
       if (skill === 'PULL' && this.rules.pusherPersona !== 'CONDUCTOR') return null;
 
       const isPull = skill === 'PULL';
-      const range = this.getPushPullRange(actor.id);
+      const baseRange = this.getPushPullRange(actor.id);
       const isStraight = actor.x === targetX || actor.y === targetY;
       const dist = manhattan(actor.x, actor.y, targetX, targetY);
-      if (!isStraight || dist < 1 || dist > range) return null;
+      const maxGrappleRange =
+        isPull && this.rules.pusherPersona === 'CONDUCTOR' && this.hasLaw('OVERLOAD_INERTIA')
+          ? 3
+          : baseRange;
+      if (!isStraight || dist < 1 || dist > Math.max(baseRange, maxGrappleRange)) return null;
 
       const lineDx = Math.sign(targetX - actor.x);
       const lineDy = Math.sign(targetY - actor.y);
+      const echoDissolveSuffix = actor.isEcho ? '（施放后残响消散）' : '';
+      const momentumPrefix = apCost === 0 ? '裂隙借势 · 消耗 0 AP' : '消耗 1 AP';
 
       if (isPull) {
         const grapple = this.canGrappleTarget(actor, targetX, targetY);
         if (grapple) {
           const simState = cloneValue(this.state);
-          const simActor = simState.units.find((u) => u.id === actor.id)!;
-          simActor.x = grapple.landX;
-          simActor.y = grapple.landY;
+          if (actor.isEcho) {
+            simState.units = simState.units.filter((u) => u.id !== actor.id);
+          } else {
+            const simActor = simState.units.find((u) => u.id === actor.id)!;
+            simActor.x = grapple.landX;
+            simActor.y = grapple.landY;
+          }
           refreshSniperRays(simState);
           const ff = detectFriendlyFire(simState);
-          const ffText = ff
-            ? ` · 预计触发敌方误伤（命中${ff.victimName}${this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : ''}）`
-            : '';
+          const ffText = ff ? ` · 预计触发敌方误伤（命中${ff.victimName}）` : '';
           return {
             skill: 'PULL',
             actorId: actor.id,
             targetX,
             targetY,
-            apCost: 1,
+            apCost,
             apRefund: 0,
-            previewTone: 'neutral',
+            previewTone: apCost === 0 ? 'free' : 'neutral',
             friendlyFire: ff,
-            label: `消耗 1 AP · 借力跃迁至目标身前${ffText}`,
+            label: `${momentumPrefix} · 借力跃迁至目标身前${ffText}${echoDissolveSuffix}`,
             pushResult: {
               dx: lineDx,
               dy: lineDy,
               knockbackX: grapple.landX,
               knockbackY: grapple.landY,
-              knockbackSteps: 1,
+              knockbackSteps: manhattan(actor.x, actor.y, grapple.landX, grapple.landY),
               immuneToKnockback: false,
               blockedNoDamage: false,
               collided: false,
@@ -2753,16 +3054,16 @@ export class TacticalEngine {
         }
       }
 
+      if (dist > baseRange) return null;
       const target = getUnitAt(this.state, targetX, targetY);
       if (!target || target.team !== 'ENEMY') return null;
 
       const dx = isPull ? -lineDx : lineDx;
       const dy = isPull ? -lineDy : lineDy;
-      const maxSteps = this.hasShard('INERTIA_RESIDUE') ? 2 : 1;
+      const maxSteps = this.hasLaw('OVERLOAD_INERTIA') ? 2 : 1;
       const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
-      const symbiosisReduced =
-        this.hasDepth('OBSESSION_SYMBIOSIS') && this.hasActivePhantom() && !target.isPhantom;
-      const rawDirectBase = symbiosisReduced ? 0 : 1;
+      const hasFragile = this.hasLaw('FRAGILE_RESONANCE');
+      const allowAllyRift = this.hasLaw('RIFT_MOMENTUM');
 
       const immuneToKnockback = Boolean(target.anchored);
       let curX = targetX;
@@ -2774,15 +3075,11 @@ export class TacticalEngine {
       let collisionKind: 'UNIT' | undefined;
       let collidedUnitId: string | undefined;
       let collidedUnitName: string | undefined;
-      let dominoUnitId: string | undefined;
-      let dominoToX: number | undefined;
-      let dominoToY: number | undefined;
       let breaksAnchor = false;
       let breaksMirrorShield = false;
       let springTriggered = false;
       let secondaryUnfocusedBonus = 0;
       let secondaryDamage = 0;
-      let aftershockDamage = 0;
       const consumedSpringKeys = new Set<string>();
 
       if (!immuneToKnockback) {
@@ -2800,7 +3097,6 @@ export class TacticalEngine {
           const behindUnit = getUnitAt(this.state, nx, ny);
           if (behindUnit) {
             if (isPull && behindUnit.id === actor.id) {
-              // Conductor stops pulled targets cleanly in front of himself with no self-damage
               blockedNoDamage = true;
               blockedBySelf = true;
               blockedKind = 'OBSTACLE';
@@ -2817,29 +3113,9 @@ export class TacticalEngine {
             ) {
               breaksMirrorShield = true;
             }
-            aftershockDamage =
-              breaksAnchor && this.hasShard('SHATTER_AFTERSHOCK') ? 1 : 0;
             const knuckleBonus = hasKnuckle ? 1 : 0;
             secondaryUnfocusedBonus = behindUnit.unfocused ? 1 : 0;
-            secondaryDamage = 1 + knuckleBonus + secondaryUnfocusedBonus + aftershockDamage;
-
-            if (
-              this.hasShard('INERTIA_RESIDUE') &&
-              !behindUnit.anchored &&
-              !this.hasEquipped(behindUnit.id, 'BOOT_CLEATS')
-            ) {
-              const dnx = nx + dx;
-              const dny = ny + dy;
-              if (
-                isInBounds(this.state, dnx, dny) &&
-                isTilePassable(this.state.grid[dny][dnx]) &&
-                !getUnitAt(this.state, dnx, dny)
-              ) {
-                dominoUnitId = behindUnit.id;
-                dominoToX = dnx;
-                dominoToY = dny;
-              }
-            }
+            secondaryDamage = 1 + knuckleBonus + secondaryUnfocusedBonus;
             break;
           } else if (behindTile === 'OBSTACLE') {
             blockedNoDamage = true;
@@ -2866,7 +3142,7 @@ export class TacticalEngine {
         !collided &&
         target.role === 'BOSS_MIRROR' &&
         isBossMirrorShieldActive(this.state, target);
-      const directBase = shieldReduced ? Math.max(0, rawDirectBase - 1) : rawDirectBase;
+      const directBase = shieldReduced ? 0 : 1;
 
       const knuckleBonus = collided && hasKnuckle ? 1 : 0;
       const knockbackSteps = Math.abs(curX - targetX) + Math.abs(curY - targetY);
@@ -2899,19 +3175,16 @@ export class TacticalEngine {
             simOther.mirrorShieldBrokenThisTurn = true;
           }
           applyDamageWithRpg(simState, simOther, 1 + knuckleBonus, this.rpgOptions);
-          if (simOther.anchored) {
-            simOther.anchored = false;
-            if (this.hasShard('SHATTER_AFTERSHOCK')) {
-              simOther.hp -= 1;
-            }
+          if (simOther.anchored) simOther.anchored = false;
+          if (hasFragile) {
+            simOther.anchorSuppressedTurns = 1;
+            if (simOther.hp > 0) simOther.unfocused = true;
           }
           checkBossPhaseTransition(simOther);
-          if (dominoUnitId && dominoToX !== undefined && dominoToY !== undefined && simOther.hp > 0) {
-            simOther.x = dominoToX;
-            simOther.y = dominoToY;
-            shiftEnemyIntent(simState, simOther.id, dominoToX, dominoToY);
-          }
         }
+      }
+      if (actor.isEcho) {
+        simState.units = simState.units.filter((u) => u.id !== actor.id);
       }
       const aliveIds = new Set<string>();
       simState.units = simState.units.filter((u) => {
@@ -2926,12 +3199,12 @@ export class TacticalEngine {
       let recoilX: number | undefined;
       let recoilY: number | undefined;
       let recoilBlocked: boolean | undefined;
-      if (!isPull && this.rules.pusherPersona === 'CONDUCTOR') {
+      if (!actor.isEcho && !isPull && this.rules.pusherPersona === 'CONDUCTOR') {
         const rx = actor.x - lineDx;
         const ry = actor.y - lineDy;
         const canRecoil =
           isInBounds(simState, rx, ry) &&
-          isTilePassable(simState.grid[ry][rx]) &&
+          (isTilePassable(simState.grid[ry][rx]) || (allowAllyRift && simState.grid[ry][rx] === 'FAKE_RIFT')) &&
           !simState.units.some((u) => u.hp > 0 && u.id !== actor.id && u.x === rx && u.y === ry);
         if (canRecoil) {
           recoilX = rx;
@@ -2958,21 +3231,17 @@ export class TacticalEngine {
       const bonusTag = unfocusedBonus > 0 ? ' +1 失焦易伤' : '';
       const knuckleTag = knuckleBonus > 0 ? '（铜指虎 +1）' : '';
       const springTag = springTriggered ? ' · 弹簧弹飞' : '';
-      const symTag = symbiosisReduced ? '（执念共生 -1）' : '';
       const shieldTag = shieldReduced ? '（双翼镜盾 -1）' : '';
       const shieldBreakTag = breaksMirrorShield ? '，无视镜盾并震碎镜盾' : '';
+      const costPrefix = apCost === 0 ? '[裂隙借势 0 AP] ' : '';
       let label: string;
       if (immuneToKnockback) {
-        label = `${verb} · 目标稳固，无法位移 · 造成 ${totalDamage} 伤${bonusTag}${symTag}${shieldTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${costPrefix}${verb} · 目标稳固，无法位移 · 造成 ${totalDamage} 伤${bonusTag}${shieldTag}${willKillTarget ? '（击杀）' : ''}`;
       } else if (collided && collidedUnitName) {
         const secBonus = secondaryUnfocusedBonus > 0 ? '（含 +1 易伤）' : '';
-        const anchorTag = breaksAnchor
-          ? aftershockDamage > 0
-            ? '，震碎稳固（余震 +1 伤/+1 AP）'
-            : '，震碎稳固'
-          : '';
-        const dominoTag = dominoUnitId ? `，多米诺${moveVerb}` : '';
-        label = `${verb}互撞 · ${totalDamage} 伤${bonusTag}${knuckleTag}${symTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${shieldBreakTag}${anchorTag}${dominoTag}${springTag}`;
+        const anchorTag = breaksAnchor ? '，震碎稳固' : '';
+        const fragileTag = hasFragile ? '，脆弱共鸣（失稳+失焦）' : '';
+        label = `${costPrefix}${verb}互撞 · ${totalDamage} 伤${bonusTag}${knuckleTag}${willKillTarget ? '（击杀）' : ''}，${collidedUnitName}受 ${secondaryDamage} 伤${secBonus}${shieldBreakTag}${anchorTag}${fragileTag}${springTag}`;
       } else if (blockedNoDamage) {
         const blockText = blockedBySelf
           ? '列车员前'
@@ -2982,9 +3251,9 @@ export class TacticalEngine {
               ? '裂隙'
               : '掩体';
         const stepNote = knockbackSteps > 0 ? `${moveVerb} ${knockbackSteps} 格后` : '';
-        label = `${verb} · ${totalDamage} 伤${bonusTag}${symTag}${shieldTag}（${stepNote}${blockText}阻挡，无额外撞伤）${springTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${costPrefix}${verb} · ${totalDamage} 伤${bonusTag}${shieldTag}（${stepNote}${blockText}阻挡，无额外撞伤）${springTag}${willKillTarget ? '（击杀）' : ''}`;
       } else {
-        label = `${verb} · 造成 ${totalDamage} 点伤害并${moveVerb} ${knockbackSteps} 格${bonusTag}${symTag}${shieldTag}${springTag}${willKillTarget ? '（击杀）' : ''}`;
+        label = `${costPrefix}${verb} · 造成 ${totalDamage} 点伤害并${moveVerb} ${knockbackSteps} 格${bonusTag}${shieldTag}${springTag}${willKillTarget ? '（击杀）' : ''}`;
       }
 
       if (recoilBlocked === false && recoilX !== undefined && recoilY !== undefined) {
@@ -2994,17 +3263,18 @@ export class TacticalEngine {
       }
 
       if (friendlyFire) {
-        const ffAmp = this.hasShard('FRIENDLY_FIRE_AMP') ? ' +2 误伤增幅' : '';
-        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}${ffAmp}）`;
+        label += ` · 预计触发敌方误伤（命中${friendlyFire.victimName}）`;
       }
+      label += echoDissolveSuffix;
 
       return {
         skill,
         actorId: actor.id,
         targetX,
         targetY,
-        apCost: 1,
+        apCost,
         apRefund: 0,
+        previewTone: apCost === 0 ? 'free' : undefined,
         label,
         friendlyFire,
         pushResult: {
@@ -3019,18 +3289,14 @@ export class TacticalEngine {
           collided,
           collisionKind,
           collidedUnitId,
-          dominoUnitId,
-          dominoToX,
-          dominoToY,
           breaksAnchor,
           shieldReduced,
           breaksMirrorShield,
+          fragileResonance: collided && hasFragile ? true : undefined,
           springTriggered,
           recoilX,
           recoilY,
           recoilBlocked,
-          symbiosisReduced,
-          aftershockDamage,
           unfocusedBonus,
           secondaryUnfocusedBonus,
           totalDamage,
@@ -3054,7 +3320,7 @@ export class TacticalEngine {
     const unit = this.state.units.find((u) => u.id === unitId)!;
     let springBounced = false;
     let springCollided = false;
-    let apGained = 0;
+    let touchedRift = false;
     let lastDx = 0;
     let lastDy = 0;
     for (const step of preview.movePath) {
@@ -3062,6 +3328,9 @@ export class TacticalEngine {
       lastDy = step.y - unit.y;
       unit.x = step.x;
       unit.y = step.y;
+      if (this.state.grid[unit.y][unit.x] === 'FAKE_RIFT') {
+        touchedRift = true;
+      }
       if (hasSpringAt(this.state, unit.x, unit.y)) {
         const sp = triggerSpringChain(
           this.state,
@@ -3069,18 +3338,25 @@ export class TacticalEngine {
           lastDx,
           lastDy,
           this.rpgOptions,
-          this.hasShard('SHATTER_AFTERSHOCK'),
+          this.hasLaw('FRAGILE_RESONANCE'),
         );
         springBounced = sp.bounced;
         springCollided = sp.collided;
-        if (sp.aftershockAp > 0) {
-          const cap = this.state.maxAp + MAX_BONUS_AP;
-          const prevAp = this.state.ap;
-          this.state.ap = Math.min(cap, this.state.ap + sp.aftershockAp);
-          apGained = this.state.ap - prevAp;
+        if (this.state.grid[unit.y][unit.x] === 'FAKE_RIFT') {
+          touchedRift = true;
         }
         break;
       }
+    }
+    let momentumNote = '';
+    if (
+      touchedRift &&
+      this.hasLaw('RIFT_MOMENTUM') &&
+      !this.state.riftMomentumConsumedThisTurn &&
+      !this.state.riftMomentumPrimed
+    ) {
+      this.state.riftMomentumPrimed = true;
+      momentumNote = '裂隙借势：下次位移技能 -1 AP';
     }
     const nextMoves = Math.max(0, this.getMovesLeft(unit.id) - 1);
     unit.movesLeft = nextMoves;
@@ -3097,6 +3373,7 @@ export class TacticalEngine {
     refreshSniperRays(this.state);
     evaluateStatus(this.state);
     const notes: string[] = [];
+    if (momentumNote) notes.push(momentumNote);
     if (this.hasEquipped(unit.id, 'BOOT_LIGHT') && this.state.turn === 1 && nextMoves > 0) {
       notes.push('轻便皮靴：可再移动 1 次');
     }
@@ -3105,7 +3382,6 @@ export class TacticalEngine {
       kind: 'MOVE',
       x: unit.x,
       y: unit.y,
-      apGained,
       triggerJuice: springBounced,
       message: notes.length > 0 ? notes.join(' · ') : undefined,
     };
@@ -3143,39 +3419,23 @@ export class TacticalEngine {
     }
     this.historyStack.push(cloneValue(this.state));
     const actor = this.state.units.find((u) => u.id === unitId)!;
+    const isEchoActor = Boolean(actor.isEcho);
+    const echoOrigin = isEchoActor ? { x: actor.x, y: actor.y } : undefined;
     const tile = this.state.grid[targetY][targetX];
     const target = getUnitAt(this.state, targetX, targetY);
     const apCap = this.state.maxAp + MAX_BONUS_AP;
 
-    // LUCID_ANCHOR: once per battle, Insight on any LUCID_BRIDGE swaps Observer & Pusher (0 AP)
-    if (
-      this.hasShard('LUCID_ANCHOR') &&
-      !this.state.lucidAnchorUsed &&
-      tile === 'LUCID_BRIDGE' &&
-      (!target || target.team === 'ALLY')
-    ) {
-      const pusher = this.state.units.find((u) => u.team === 'ALLY' && u.role === 'PUSHER');
-      if (pusher) {
-        const ax = actor.x;
-        const ay = actor.y;
-        actor.x = pusher.x;
-        actor.y = pusher.y;
-        pusher.x = ax;
-        pusher.y = ay;
-        this.state.lucidAnchorUsed = true;
-        refreshSniperRays(this.state);
-        return {
-          kind: 'INSIGHT_SWAP',
-          x: actor.x,
-          y: actor.y,
-          secondaryX: pusher.x,
-          secondaryY: pusher.y,
-          apGained: 0,
-          message: '清醒锚点！观测者与行者瞬间互换位置',
-          triggerJuice: true,
-        };
-      }
-    }
+    const dissolveEchoIfNeeded = (): { echoDissolved?: boolean; echoDissolvedPos?: GridPos; note: string } => {
+      if (!isEchoActor) return { note: '' };
+      this.state.units = this.state.units.filter((u) => u.id !== actor.id);
+      refreshSniperRays(this.state);
+      evaluateStatus(this.state);
+      return {
+        echoDissolved: true,
+        echoDissolvedPos: echoOrigin,
+        note: ' · 残响已消散',
+      };
+    };
 
     const tryAstralPullBehind = (
       tx: number,
@@ -3197,12 +3457,29 @@ export class TacticalEngine {
           u.y === by,
       );
       if (!behind) return { note: '' };
-      behind.x = tx;
-      behind.y = ty;
-      shiftEnemyIntent(this.state, behind.id, tx, ty);
+      const maxPull = this.hasLaw('OVERLOAD_INERTIA') ? 2 : 1;
+      let destX = tx;
+      let destY = ty;
+      if (maxPull >= 2) {
+        const nextX = tx - dx;
+        const nextY = ty - dy;
+        if (
+          !(nextX === actor.x && nextY === actor.y) &&
+          isInBounds(this.state, nextX, nextY) &&
+          isTilePassable(this.state.grid[nextY][nextX]) &&
+          !getUnitAt(this.state, nextX, nextY)
+        ) {
+          destX = nextX;
+          destY = nextY;
+        }
+      }
+      const distPulled = manhattan(bx, by, destX, destY);
+      behind.x = destX;
+      behind.y = destY;
+      shiftEnemyIntent(this.state, behind.id, destX, destY);
       return {
-        pulledUnitTo: { x: tx, y: ty },
-        note: ` · 顺势拉近 ${behind.name} 1 格`,
+        pulledUnitTo: { x: destX, y: destY },
+        note: ` · 顺势拉近 ${behind.name} ${distPulled} 格`,
       };
     };
 
@@ -3231,9 +3508,12 @@ export class TacticalEngine {
         wasShieldActive && boss && !isBossMirrorShieldActive(this.state, boss),
       );
       const pull = tryAstralPullBehind(targetX, targetY);
-      refreshSniperRays(this.state);
-      evaluateStatus(this.state);
       const refund = grantIllusionApRefund();
+      const echoRes = dissolveEchoIfNeeded();
+      if (!isEchoActor) {
+        refreshSniperRays(this.state);
+        evaluateStatus(this.state);
+      }
       return {
         kind: 'INSIGHT_RIFT',
         x: targetX,
@@ -3242,7 +3522,9 @@ export class TacticalEngine {
         shieldBroken: shieldBroken || undefined,
         shieldBrokenPos: shieldBroken && boss ? { x: boss.x, y: boss.y } : undefined,
         pulledUnitTo: pull.pulledUnitTo,
-        message: `识破拟态裂隙！化为清醒桥${refund.suffix}${shieldBroken ? ' · 镜盾碎裂！' : ''}${pull.note}`,
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `识破拟态裂隙！化为清醒桥${refund.suffix}${shieldBroken ? ' · 镜盾碎裂！' : ''}${pull.note}${echoRes.note}`,
         triggerJuice: true,
       };
     }
@@ -3250,65 +3532,72 @@ export class TacticalEngine {
     if (target && target.team === 'ENEMY' && target.isPhantom) {
       const boss = this.state.units.find((u) => u.hp > 0 && u.role === 'BOSS_MIRROR');
       const wasShieldActive = boss ? isBossMirrorShieldActive(this.state, boss) : false;
-      this.state.units = this.state.units.filter((u) => u.id !== target.id);
-      this.state.intents = this.state.intents.filter((it) => it.enemyId !== target.id);
+
+      const removedIds = new Set<string>([target.id]);
+      const cascadedPhantoms: GridPos[] = [];
+      if (this.hasLaw('AFTERGLOW_SPREAD')) {
+        for (const u of this.state.units) {
+          if (
+            u.id !== target.id &&
+            u.team === 'ENEMY' &&
+            u.isPhantom &&
+            u.hp > 0 &&
+            manhattan(u.x, u.y, targetX, targetY) === 1
+          ) {
+            removedIds.add(u.id);
+            cascadedPhantoms.push({ x: u.x, y: u.y });
+          }
+        }
+      }
+
+      this.state.units = this.state.units.filter((u) => !removedIds.has(u.id));
+      this.state.intents = this.state.intents.filter((it) => !removedIds.has(it.enemyId));
+
       const shieldBroken = Boolean(
         wasShieldActive && boss && !isBossMirrorShieldActive(this.state, boss),
       );
 
-      let bossPhaseChangedTo: 2 | undefined;
-      let bossPhasePos: GridPos | undefined;
-      const splashHits: GridPos[] = [];
-      if (this.hasShard('REFRACT_INSIGHT')) {
-        for (const [dx, dy] of ORTHO_DIRS) {
-          const sx = targetX + dx;
-          const sy = targetY + dy;
-          const neighbor = this.state.units.find(
-            (u) => u.team === 'ENEMY' && !u.isPhantom && u.hp > 0 && u.x === sx && u.y === sy,
-          );
-          if (neighbor) {
-            const splashDmg =
-              neighbor.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, neighbor)
-                ? 0
-                : 1;
-            if (splashDmg > 0) {
-              applyDamage(neighbor, splashDmg);
-              if (checkBossPhaseTransition(neighbor)) {
-                bossPhaseChangedTo = 2;
-                bossPhasePos = { x: neighbor.x, y: neighbor.y };
-              }
-            }
-            splashHits.push({ x: sx, y: sy });
-          }
-        }
-        const aliveIds = new Set<string>();
-        this.state.units = this.state.units.filter((u) => {
-          if (u.hp > 0) {
-            aliveIds.add(u.id);
-            return true;
-          }
-          return false;
-        });
-        this.state.intents = this.state.intents.filter((it) => aliveIds.has(it.enemyId));
+      let totalApGained = 0;
+      let lastSuffix = '';
+      for (let i = 0; i < 1 + cascadedPhantoms.length; i++) {
+        const refund = grantIllusionApRefund();
+        totalApGained += refund.apGained;
+        lastSuffix = refund.suffix;
+      }
+      const apNote =
+        totalApGained > 0 ? ` · 回复 +${totalApGained} AP` : lastSuffix;
+
+      let moveRefreshed = false;
+      if (this.hasLaw('AFTERGLOW_SPREAD') && !isEchoActor) {
+        actor.movesLeft = Math.max(actor.movesLeft ?? 0, 1);
+        actor.hasMoved = false;
+        moveRefreshed = true;
       }
 
       const pull = tryAstralPullBehind(targetX, targetY);
-      refreshSniperRays(this.state);
-      evaluateStatus(this.state);
-      const refund = grantIllusionApRefund();
-      const splashText = splashHits.length > 0 ? ` · 折光震伤 ${splashHits.length} 名敌人` : '';
+      const echoRes = dissolveEchoIfNeeded();
+      if (!isEchoActor) {
+        refreshSniperRays(this.state);
+        evaluateStatus(this.state);
+      }
+
+      const cascadeNote =
+        cascadedPhantoms.length > 0 ? ` · 余光连锁拆穿 ${cascadedPhantoms.length} 个幻像` : '';
+      const moveNote = moveRefreshed ? ' · 刷新免费移动' : '';
       return {
         kind: 'INSIGHT_PHANTOM',
         x: targetX,
         y: targetY,
-        apGained: refund.apGained,
+        apGained: totalApGained,
         shieldBroken: shieldBroken || undefined,
         shieldBrokenPos: shieldBroken && boss ? { x: boss.x, y: boss.y } : undefined,
-        bossPhaseChangedTo,
-        bossPhasePos,
-        splashHits: splashHits.length > 0 ? splashHits : undefined,
+        splashHits: cascadedPhantoms.length > 0 ? cascadedPhantoms : undefined,
+        cascadedPhantoms: cascadedPhantoms.length > 0 ? cascadedPhantoms : undefined,
+        moveRefreshed: moveRefreshed || undefined,
         pulledUnitTo: pull.pulledUnitTo,
-        message: `识破幻像空风衣！幻像消散${refund.suffix}${shieldBroken ? ' · 镜盾碎裂！' : ''}${splashText}${bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : ''}${pull.note}`,
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `识破幻像空风衣！幻像消散${apNote}${cascadeNote}${moveNote}${shieldBroken ? ' · 镜盾碎裂！' : ''}${pull.note}${echoRes.note}`,
         triggerJuice: true,
       };
     }
@@ -3320,29 +3609,8 @@ export class TacticalEngine {
     actor.skillUsesLeft = nextUses;
     actor.hasActed = nextUses <= 0;
     const brokeAnchor = Boolean(target?.anchored);
-    let apGained = 0;
-    let aftershockHit = false;
-    let aftershockBlockedByShield = false;
-    let bossPhaseChangedTo: 2 | undefined;
-    let bossPhasePos: GridPos | undefined;
     if (target) {
       target.anchored = false;
-      if (brokeAnchor && this.hasShard('SHATTER_AFTERSHOCK')) {
-        if (target.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, target)) {
-          aftershockBlockedByShield = true;
-        } else {
-          // Apply shock damage before applying fresh unfocused so the mark is preserved
-          target.hp -= 1;
-          aftershockHit = true;
-          if (checkBossPhaseTransition(target)) {
-            bossPhaseChangedTo = 2;
-            bossPhasePos = { x: target.x, y: target.y };
-          }
-        }
-        const prevAp = this.state.ap;
-        this.state.ap = Math.min(apCap, this.state.ap + 1);
-        apGained = this.state.ap - prevAp;
-      }
       if (target.hp > 0) {
         target.unfocused = true;
       } else {
@@ -3352,22 +3620,21 @@ export class TacticalEngine {
         evaluateStatus(this.state);
       }
     }
+    const echoRes = dissolveEchoIfNeeded();
     return {
       kind: 'INSIGHT_REAL',
       x: targetX,
       y: targetY,
       brokeAnchor,
-      bossPhaseChangedTo,
-      bossPhasePos,
       appliedUnfocused: Boolean(target && target.hp > 0),
-      apGained,
-      message: brokeAnchor
-        ? aftershockHit
-          ? `识破实体！解除稳固 · 余震 1 伤${apGained > 0 ? `并回复 +${apGained} AP` : ''}${bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : ''}`
-          : aftershockBlockedByShield
-            ? `识破实体！解除稳固（镜盾抵消余震）${apGained > 0 ? ` · 回复 +${apGained} AP` : ''}`
-            : '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
-        : '识破实体！施加失焦易伤（下次受伤 +1）',
+      apGained: 0,
+      echoDissolved: echoRes.echoDissolved,
+      echoDissolvedPos: echoRes.echoDissolvedPos,
+      message: `${
+        brokeAnchor
+          ? '识破实体！解除稳固并施加失焦易伤（下次受伤 +1）'
+          : '识破实体！施加失焦易伤（下次受伤 +1）'
+      }${echoRes.note}`,
       triggerJuice: true,
     };
   }
@@ -3394,15 +3661,31 @@ export class TacticalEngine {
     }
     this.historyStack.push(cloneValue(this.state));
     const actor = this.state.units.find((u) => u.id === unitId)!;
+    const isEchoActor = Boolean(actor.isEcho);
+    const echoOrigin = isEchoActor ? { x: actor.x, y: actor.y } : undefined;
     const pr = preview.pushResult;
-    const apCap = this.state.maxAp + MAX_BONUS_AP;
 
-    this.state.ap = Math.max(0, this.state.ap - 1);
+    const apCost = this.getDisplacementApCost();
+    this.state.ap = Math.max(0, this.state.ap - apCost);
+    if (apCost === 0 && this.hasLaw('RIFT_MOMENTUM')) {
+      this.state.riftMomentumPrimed = false;
+      this.state.riftMomentumConsumedThisTurn = true;
+    }
     const nextUses = Math.max(0, this.getSkillUsesLeft(actor.id) - 1);
     actor.skillUsesLeft = nextUses;
     actor.hasActed = nextUses <= 0;
 
-    // Conductor grapple leap onto obstacle or distance-2 anchored enemy
+    const dissolveEchoIfNeeded = (): { echoDissolved?: boolean; echoDissolvedPos?: GridPos; note: string } => {
+      if (!isEchoActor) return { note: '' };
+      this.state.units = this.state.units.filter((u) => u.id !== actor.id);
+      return {
+        echoDissolved: true,
+        echoDissolvedPos: echoOrigin,
+        note: ' · 残响已消散',
+      };
+    };
+
+    // Conductor grapple leap onto obstacle or anchored enemy
     if (
       pr.grappleLeap &&
       pr.actorMoveToX !== undefined &&
@@ -3410,6 +3693,15 @@ export class TacticalEngine {
     ) {
       actor.x = pr.actorMoveToX;
       actor.y = pr.actorMoveToY;
+      if (
+        apCost > 0 &&
+        this.hasLaw('RIFT_MOMENTUM') &&
+        !this.state.riftMomentumConsumedThisTurn &&
+        this.state.grid[actor.y][actor.x] === 'FAKE_RIFT'
+      ) {
+        this.state.riftMomentumPrimed = true;
+      }
+      const echoRes = dissolveEchoIfNeeded();
       refreshSniperRays(this.state);
       evaluateStatus(this.state);
       return {
@@ -3417,15 +3709,16 @@ export class TacticalEngine {
         x: actor.x,
         y: actor.y,
         apGained: 0,
-        message: '钩索借力！跃迁至目标身前',
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `钩索借力！跃迁至目标身前${apCost === 0 ? '（裂隙借势 0 AP）' : ''}${echoRes.note}`,
         triggerJuice: true,
       };
     }
 
     const target = getUnitAt(this.state, targetX, targetY)!;
 
-    const rawDirectBase = pr.symbiosisReduced ? 0 : 1;
-    const directBase = pr.shieldReduced ? Math.max(0, rawDirectBase - 1) : rawDirectBase;
+    const directBase = pr.shieldReduced ? 0 : 1;
     const hasKnuckle = this.hasEquipped(actor.id, 'KEEP_KNUCKLE');
     const knuckleBonus = pr.collided && hasKnuckle ? 1 : 0;
 
@@ -3455,7 +3748,6 @@ export class TacticalEngine {
       }
       target.x = pr.knockbackX;
       target.y = pr.knockbackY;
-      // Shift enemy's locked intent along displacement vector, preserving relative aim direction
       shiftEnemyIntent(this.state, target.id, target.x, target.y);
       if (bossPhaseChangedTo === 2 && bossPhasePos && target.role === 'BOSS_MIRROR') {
         bossPhasePos = { x: target.x, y: target.y };
@@ -3463,7 +3755,7 @@ export class TacticalEngine {
     }
 
     let brokeAnchor = false;
-    let apGained = 0;
+    const hasFragile = this.hasLaw('FRAGILE_RESONANCE');
     if (pr.collided && pr.collidedUnitId) {
       const other = this.state.units.find((u) => u.id === pr.collidedUnitId);
       if (other) {
@@ -3476,29 +3768,16 @@ export class TacticalEngine {
         if (other.anchored) {
           other.anchored = false;
           brokeAnchor = true;
-          if (this.hasShard('SHATTER_AFTERSHOCK')) {
-            other.hp -= 1;
-            const prevAp = this.state.ap;
-            this.state.ap = Math.min(apCap, this.state.ap + 1);
-            apGained = this.state.ap - prevAp;
+        }
+        if (hasFragile) {
+          other.anchorSuppressedTurns = 1;
+          if (other.hp > 0) {
+            other.unfocused = true;
           }
         }
         if (checkBossPhaseTransition(other)) {
           bossPhaseChangedTo = 2;
           bossPhasePos = { x: other.x, y: other.y };
-        }
-        if (
-          pr.dominoUnitId &&
-          pr.dominoToX !== undefined &&
-          pr.dominoToY !== undefined &&
-          other.hp > 0
-        ) {
-          other.x = pr.dominoToX;
-          other.y = pr.dominoToY;
-          shiftEnemyIntent(this.state, other.id, other.x, other.y);
-          if (bossPhaseChangedTo === 2 && other.role === 'BOSS_MIRROR') {
-            bossPhasePos = { x: other.x, y: other.y };
-          }
         }
       }
     }
@@ -3518,6 +3797,7 @@ export class TacticalEngine {
     let recoilTo: GridPos | undefined;
     let recoilSuffix = '';
     if (
+      !isEchoActor &&
       skill === 'PUSH' &&
       this.rules.pusherPersona === 'CONDUCTOR' &&
       pr.recoilX !== undefined &&
@@ -3528,26 +3808,32 @@ export class TacticalEngine {
         actor.y = pr.recoilY;
         recoilTo = { x: pr.recoilX, y: pr.recoilY };
         recoilSuffix = ` · 后坐滑退至 (${pr.recoilX}, ${pr.recoilY})`;
+        if (
+          apCost > 0 &&
+          this.hasLaw('RIFT_MOMENTUM') &&
+          !this.state.riftMomentumConsumedThisTurn &&
+          this.state.grid[actor.y][actor.x] === 'FAKE_RIFT'
+        ) {
+          this.state.riftMomentumPrimed = true;
+        }
       } else {
         recoilSuffix = ' · 后坐受阻（原地停留）';
       }
     }
 
+    const echoRes = dissolveEchoIfNeeded();
     refreshSniperRays(this.state);
     evaluateStatus(this.state);
 
+    const momentumTag = apCost === 0 ? ' · 裂隙借势 0 AP' : '';
     const springSuffix = pr.springTriggered ? ' · 弹簧弹飞' : '';
     const shieldNote = pr.shieldReduced ? '（双翼镜盾 -1）' : '';
     const shieldBreakSuffix = shieldBroken ? ' · 镜盾碎裂！' : '';
     const phaseSuffix = bossPhaseChangedTo === 2 ? ' · 阶段二：裂镜重映！' : '';
     if (pr.collided) {
       const knuckleSuffix = knuckleBonus > 0 ? ' · 铜指虎 +1' : '';
-      const anchorSuffix = brokeAnchor
-        ? apGained > 0
-          ? ` · 稳固震碎（余震 +1 伤/+${apGained} AP）`
-          : ' · 稳固已震碎'
-        : '';
-      const dominoSuffix = pr.dominoUnitId ? ` · 多米诺${moveVerb}` : '';
+      const anchorSuffix = brokeAnchor ? ' · 稳固已震碎' : '';
+      const fragileSuffix = hasFragile ? ' · 脆弱共鸣（失稳+失焦）' : '';
       return {
         kind: 'PUSH_COLLISION',
         x: targetX,
@@ -3559,11 +3845,15 @@ export class TacticalEngine {
         shieldBrokenPos,
         bossPhaseChangedTo,
         bossPhasePos,
-        apGained,
+        apGained: 0,
         recoilTo,
-        message: pr.willKillTarget
-          ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破${knuckleSuffix}${shieldBreakSuffix}${anchorSuffix}${phaseSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`
-          : `触发互撞！造成 ${pr.totalDamage} 点伤害${knuckleSuffix}${shieldBreakSuffix}${anchorSuffix}${phaseSuffix}${dominoSuffix}${springSuffix}${recoilSuffix}`,
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `${
+          pr.willKillTarget
+            ? `互撞重击！造成 ${pr.totalDamage} 点伤害并击破`
+            : `触发互撞！造成 ${pr.totalDamage} 点伤害`
+        }${momentumTag}${knuckleSuffix}${shieldBreakSuffix}${anchorSuffix}${fragileSuffix}${phaseSuffix}${springSuffix}${recoilSuffix}${echoRes.note}`,
         triggerJuice: true,
       };
     }
@@ -3577,7 +3867,9 @@ export class TacticalEngine {
         bossPhasePos,
         apGained: 0,
         recoilTo,
-        message: `目标稳固，未位移 · 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${recoilSuffix}`,
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `目标稳固，未位移 · 造成 ${pr.totalDamage} 点伤害${momentumTag}${shieldNote}${phaseSuffix}${recoilSuffix}${echoRes.note}`,
         triggerJuice: true,
       };
     }
@@ -3595,9 +3887,13 @@ export class TacticalEngine {
         bossPhasePos,
         apGained: 0,
         recoilTo,
-        message: stoppedBeforeSelf
-          ? `停在列车员前（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}`
-          : `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}`,
+        echoDissolved: echoRes.echoDissolved,
+        echoDissolvedPos: echoRes.echoDissolvedPos,
+        message: `${
+          stoppedBeforeSelf
+            ? `停在列车员前（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害`
+            : `被地形阻挡（无额外撞伤）· 造成 ${pr.totalDamage} 点伤害`
+        }${momentumTag}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}${echoRes.note}`,
         triggerJuice: true,
       };
     }
@@ -3610,9 +3906,13 @@ export class TacticalEngine {
       bossPhasePos,
       apGained: 0,
       recoilTo,
-      message: pr.willKillTarget
-        ? `${verb}击破目标（${pr.totalDamage} 伤）${springSuffix}${recoilSuffix}`
-        : `${verb}造成 ${pr.totalDamage} 点伤害并${moveVerb} ${pr.knockbackSteps} 格${pr.symbiosisReduced ? '（执念共生 -1）' : ''}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}`,
+      echoDissolved: echoRes.echoDissolved,
+      echoDissolvedPos: echoRes.echoDissolvedPos,
+      message: `${
+        pr.willKillTarget
+          ? `${verb}击破目标（${pr.totalDamage} 伤）`
+          : `${verb}造成 ${pr.totalDamage} 点伤害并${moveVerb} ${pr.knockbackSteps} 格`
+      }${momentumTag}${shieldNote}${phaseSuffix}${springSuffix}${recoilSuffix}${echoRes.note}`,
       triggerJuice: true,
     };
   }
@@ -3623,14 +3923,32 @@ export class TacticalEngine {
     }
     this.historyStack.push(cloneValue(this.state));
 
+    // Auto-dissolve any un-acted Echo BEFORE enemies resolve attacks (prevents 1 AP meat-shielding)
+    let echoDissolved = false;
+    let echoDissolvedPos: GridPos | undefined;
+    const activeEcho = this.state.units.find((u) => u.team === 'ALLY' && u.isEcho);
+    if (activeEcho) {
+      echoDissolved = true;
+      echoDissolvedPos = { x: activeEcho.x, y: activeEcho.y };
+      this.state.units = this.state.units.filter((u) => !(u.team === 'ALLY' && u.isEcho));
+      refreshSniperRays(this.state);
+    }
+
+    const skippedAtStart = new Set(
+      this.state.units
+        .filter((u) => u.team === 'ENEMY' && u.skipNextTurn)
+        .map((u) => u.id),
+    );
+    const hasDefocusRefraction = this.hasLaw('DEFOCUS_REFRACTION');
+    const hasFragile = this.hasLaw('FRAGILE_RESONANCE');
+
     const intentSnapshot = [...this.state.intents];
     const friendlyFireHits: GridPos[] = [];
     const turnSteps: EnemyTurnStep[] = [];
     const spawnedRifts: GridPos[] = [];
     let spawnSeq = 1;
-    const ffBonus = this.hasShard('FRIENDLY_FIRE_AMP') ? 2 : 0;
 
-    // Pass 1: Resolve MELEE, SNIPER_RAY, BOSS_CROSS_RAY & BOSS_SWAP_RAY attacks (friendly fire enabled on ANY unit)
+    // Pass 1: Resolve MELEE, SNIPER_RAY, BOSS_CROSS_RAY & BOSS_SWAP_RAY attacks
     for (const intent of intentSnapshot) {
       if (
         intent.kind !== 'MELEE' &&
@@ -3641,7 +3959,7 @@ export class TacticalEngine {
         continue;
       }
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
-      if (!enemy) continue;
+      if (!enemy || skippedAtStart.has(enemy.id)) continue;
 
       const fromX = enemy.x;
       const fromY = enemy.y;
@@ -3656,14 +3974,7 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
         if (hasSpringAt(this.state, enemy.x, enemy.y)) {
-          triggerSpringChain(
-            this.state,
-            enemy,
-            lastDx,
-            lastDy,
-            this.rpgOptions,
-            this.hasShard('SHATTER_AFTERSHOCK'),
-          );
+          triggerSpringChain(this.state, enemy, lastDx, lastDy, this.rpgOptions, hasFragile);
           break;
         }
       }
@@ -3679,6 +3990,7 @@ export class TacticalEngine {
         const branchResults: BossCrossRayStepResult[] = [];
         let totalDealt = 0;
         let anyFf = false;
+        let anyStun = false;
         let bossPhaseChangedTo: 2 | undefined;
 
         for (const branch of rays) {
@@ -3688,11 +4000,12 @@ export class TacticalEngine {
           let damageDealt = 0;
           let isFriendlyFire = false;
           let targetKilled = false;
+          let refractionStunned = false;
 
           if (branch.hitUnitId) {
             const victim = this.state.units.find((u) => u.hp > 0 && u.id === branch.hitUnitId);
             if (victim) {
-              let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+              let dmg = intent.damage;
               if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
                 dmg = Math.max(0, dmg - 1);
               }
@@ -3708,6 +4021,14 @@ export class TacticalEngine {
               if (victim.team === 'ENEMY') {
                 anyFf = true;
                 friendlyFireHits.push({ x: victim.x, y: victim.y });
+                if (hasDefocusRefraction) {
+                  victim.anchored = false;
+                  if (victim.hp > 0) {
+                    victim.skipNextTurn = true;
+                  }
+                  refractionStunned = true;
+                  anyStun = true;
+                }
               }
             }
           }
@@ -3723,6 +4044,7 @@ export class TacticalEngine {
             damageDealt,
             isFriendlyFire,
             targetKilled,
+            refractionStunned: refractionStunned || undefined,
           });
         }
 
@@ -3737,6 +4059,7 @@ export class TacticalEngine {
           targetY: toY,
           damageDealt: totalDealt,
           isFriendlyFire: anyFf,
+          refractionStunned: anyStun || undefined,
           crossRays: branchResults,
           bossPhaseChangedTo,
         });
@@ -3783,12 +4106,13 @@ export class TacticalEngine {
         let damageDealt = 0;
         let isFriendlyFire = false;
         let targetKilled = false;
+        let refractionStunned = false;
         let bossPhaseChangedTo: 2 | undefined;
 
         if (ray.hitUnitId) {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
-            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            let dmg = intent.damage;
             if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
               dmg = Math.max(0, dmg - 1);
             }
@@ -3802,6 +4126,13 @@ export class TacticalEngine {
             targetKilled = victim.hp <= 0;
             if (victim.team === 'ENEMY') {
               friendlyFireHits.push({ x: victim.x, y: victim.y });
+              if (hasDefocusRefraction) {
+                victim.anchored = false;
+                if (victim.hp > 0) {
+                  victim.skipNextTurn = true;
+                }
+                refractionStunned = true;
+              }
             }
           }
         }
@@ -3856,6 +4187,7 @@ export class TacticalEngine {
           damageDealt,
           isFriendlyFire,
           targetKilled,
+          refractionStunned: refractionStunned || undefined,
           swapTargetId,
           swapFromX,
           swapFromY,
@@ -3870,7 +4202,7 @@ export class TacticalEngine {
         if (manhattan(toX, toY, intent.targetX, intent.targetY) === 1) {
           const victim = getUnitAt(this.state, intent.targetX, intent.targetY);
           if (victim) {
-            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            let dmg = intent.damage;
             if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
               dmg = Math.max(0, dmg - 1);
             }
@@ -3915,12 +4247,13 @@ export class TacticalEngine {
         let damageDealt = 0;
         let isFriendlyFire = false;
         let targetKilled = false;
+        let refractionStunned = false;
         let bossPhaseChangedTo: 2 | undefined;
 
         if (ray.hitUnitId) {
           const victim = this.state.units.find((u) => u.hp > 0 && u.id === ray.hitUnitId);
           if (victim) {
-            let dmg = victim.team === 'ENEMY' ? intent.damage + ffBonus : intent.damage;
+            let dmg = intent.damage;
             if (victim.role === 'BOSS_MIRROR' && isBossMirrorShieldActive(this.state, victim)) {
               dmg = Math.max(0, dmg - 1);
             }
@@ -3932,8 +4265,17 @@ export class TacticalEngine {
             damageDealt = res.dealt;
             isFriendlyFire = victim.team === 'ENEMY';
             targetKilled = victim.hp <= 0;
-            if (victim.team === 'ENEMY' && res.dealt > 0) {
-              friendlyFireHits.push({ x: victim.x, y: victim.y });
+            if (victim.team === 'ENEMY') {
+              if (res.dealt > 0) {
+                friendlyFireHits.push({ x: victim.x, y: victim.y });
+              }
+              if (hasDefocusRefraction) {
+                victim.anchored = false;
+                if (victim.hp > 0) {
+                  victim.skipNextTurn = true;
+                }
+                refractionStunned = true;
+              }
             }
           }
         }
@@ -3955,6 +4297,7 @@ export class TacticalEngine {
           damageDealt,
           isFriendlyFire,
           targetKilled,
+          refractionStunned: refractionStunned || undefined,
           bossPhaseChangedTo,
         });
       }
@@ -3967,7 +4310,7 @@ export class TacticalEngine {
     for (const intent of intentSnapshot) {
       if (intent.kind !== 'WEAVER_RIFT' && intent.kind !== 'WEAVER_PHANTOM') continue;
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
-      if (!enemy) continue;
+      if (!enemy || skippedAtStart.has(enemy.id)) continue;
 
       const fromX = enemy.x;
       const fromY = enemy.y;
@@ -3982,14 +4325,7 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
         if (hasSpringAt(this.state, enemy.x, enemy.y)) {
-          triggerSpringChain(
-            this.state,
-            enemy,
-            lastDx,
-            lastDy,
-            this.rpgOptions,
-            this.hasShard('SHATTER_AFTERSHOCK'),
-          );
+          triggerSpringChain(this.state, enemy, lastDx, lastDy, this.rpgOptions, hasFragile);
           break;
         }
       }
@@ -4065,7 +4401,7 @@ export class TacticalEngine {
     for (const intent of intentSnapshot) {
       if (intent.kind !== 'REPOSITION') continue;
       const enemy = this.state.units.find((u) => u.id === intent.enemyId);
-      if (!enemy) continue;
+      if (!enemy || skippedAtStart.has(enemy.id)) continue;
 
       const fromX = enemy.x;
       const fromY = enemy.y;
@@ -4080,14 +4416,7 @@ export class TacticalEngine {
         enemy.x = step.x;
         enemy.y = step.y;
         if (hasSpringAt(this.state, enemy.x, enemy.y)) {
-          triggerSpringChain(
-            this.state,
-            enemy,
-            lastDx,
-            lastDy,
-            this.rpgOptions,
-            this.hasShard('SHATTER_AFTERSHOCK'),
-          );
+          triggerSpringChain(this.state, enemy, lastDx, lastDy, this.rpgOptions, hasFragile);
           break;
         }
       }
@@ -4113,9 +4442,13 @@ export class TacticalEngine {
       }
     }
 
-    // Pass 4: Boss Phase 1 replenishes 1 FAKE_RIFT or PHANTOM_ENEMY when 0 illusions remain
+    // Pass 4: Boss Phase 1 replenishes 1 FAKE_RIFT or PHANTOM_ENEMY when 0 illusions remain (unless stunned)
     const phase1Boss = this.state.units.find(
-      (u) => u.hp > 0 && u.role === 'BOSS_MIRROR' && (u.bossPhase ?? 1) === 1,
+      (u) =>
+        u.hp > 0 &&
+        u.role === 'BOSS_MIRROR' &&
+        (u.bossPhase ?? 1) === 1 &&
+        !skippedAtStart.has(u.id),
     );
     if (phase1Boss && countFakeRifts(this.state) + countPhantoms(this.state) === 0) {
       const preferRift = this.state.turn % 2 === 1;
@@ -4186,6 +4519,22 @@ export class TacticalEngine {
     evaluateStatus(this.state);
 
     if (this.state.status === 'PLAYING') {
+      // Clear skipNextTurn ONLY for enemies that already skipped this turn
+      for (const unit of this.state.units) {
+        if (skippedAtStart.has(unit.id)) {
+          unit.skipNextTurn = false;
+        }
+        if (unit.anchorSuppressedTurns && unit.anchorSuppressedTurns > 0) {
+          unit.anchorSuppressedTurns -= 1;
+          if (unit.anchorSuppressedTurns <= 0) {
+            unit.anchorSuppressedTurns = undefined;
+          }
+        }
+        if (unit.role === 'BOSS_MIRROR') {
+          unit.mirrorShieldBrokenThisTurn = false;
+        }
+      }
+
       // Decay smoke clouds placed during the turn
       this.state.smokeTiles = this.state.smokeTiles
         .map((s) => ({ ...s, turnsLeft: s.turnsLeft - 1 }))
@@ -4193,15 +4542,29 @@ export class TacticalEngine {
       this.state.consumableUsedThisTurn = false;
       this.state.insightApRefundedThisTurn = 0;
 
-      // Reset Phase 1 Boss per-turn collision shield break
+      this.state.turn += 1;
+      this.state.ap = this.state.maxAp;
+      this.state.riftMomentumConsumedThisTurn = false;
+      this.state.riftMomentumPrimed =
+        this.hasLaw('RIFT_MOMENTUM') &&
+        this.state.units.some(
+          (u) => u.team === 'ALLY' && this.state.grid[u.y][u.x] === 'FAKE_RIFT',
+        );
+
+      const maxUses = this.hasLaw('OVERLOAD_INERTIA') ? 1 : MAX_SKILL_USES;
       for (const unit of this.state.units) {
-        if (unit.role === 'BOSS_MIRROR') {
-          unit.mirrorShieldBrokenThisTurn = false;
+        if (unit.team === 'ALLY') {
+          unit.movesLeft = 1;
+          unit.maxMoves = 1;
+          unit.hasMoved = false;
+          unit.skillUsesLeft = maxUses;
+          unit.maxSkillUses = maxUses;
+          unit.hasActed = false;
         }
       }
 
-      // EDGE_UNFOCUS: outer-ring random empty STONE degrades into FAKE_RIFT
-      if (this.hasDepth('EDGE_UNFOCUS')) {
+      // N10 Turn 5+ anti-stall: spawn 1 outer-ring empty STONE -> FAKE_RIFT at start of each turn
+      if (this.rules.turn5EdgeRift && this.state.turn >= 5) {
         const edgeCandidates: GridPos[] = [];
         for (let y = 0; y < this.state.height; y++) {
           for (let x = 0; x < this.state.width; x++) {
@@ -4220,32 +4583,28 @@ export class TacticalEngine {
         }
       }
 
-      this.state.turn += 1;
-      this.state.ap = this.state.maxAp;
-      for (const unit of this.state.units) {
-        if (unit.team === 'ALLY') {
-          unit.movesLeft = 1;
-          unit.maxMoves = 1;
-          unit.hasMoved = false;
-          unit.skillUsesLeft = MAX_SKILL_USES;
-          unit.maxSkillUses = MAX_SKILL_USES;
-          unit.hasActed = false;
-        }
-      }
       this.state.intents = computeEnemyIntents(this.state);
+      const anyStunned = turnSteps.some((s) => s.refractionStunned);
       const ffMsg =
         friendlyFireHits.length > 0
-          ? `敌方误伤生效${ffBonus > 0 ? '（+2 增幅）' : ''}！`
+          ? anyStunned
+            ? '敌方误伤生效（折射失稳·跳过）！'
+            : '敌方误伤生效！'
           : '';
-      const edgeMsg = this.hasDepth('EDGE_UNFOCUS') && spawnedRifts.length > 0 ? ' · 边缘裂隙扩散' : '';
-      const flickerMsg = this.arePhantomTellsHidden() ? ' · 路灯频闪，幻影隐去破绽' : '';
+      const echoMsg = echoDissolved ? ' · 残响已消散' : '';
+      const edgeMsg =
+        this.rules.turn5EdgeRift && this.state.turn >= 5 && spawnedRifts.length > 0
+          ? ' · 边缘裂隙扩散'
+          : '';
       return {
         kind: 'END_TURN',
         friendlyFireHits,
         spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
         turnSteps,
+        echoDissolved: echoDissolved || undefined,
+        echoDissolvedPos,
         triggerJuice: friendlyFireHits.length > 0,
-        message: `${ffMsg}第 ${this.state.turn} 回合开始${edgeMsg}${flickerMsg}`,
+        message: `${ffMsg}第 ${this.state.turn} 回合开始${echoMsg}${edgeMsg}`,
       };
     }
 
@@ -4255,6 +4614,8 @@ export class TacticalEngine {
       friendlyFireHits,
       spawnedRifts: spawnedRifts.length > 0 ? spawnedRifts : undefined,
       turnSteps,
+      echoDissolved: echoDissolved || undefined,
+      echoDissolvedPos,
       triggerJuice: friendlyFireHits.length > 0,
       message: this.state.status === 'VICTORY' ? '幻觉已收束' : '意识陷入迷雾',
     };
@@ -4268,31 +4629,6 @@ export class TacticalEngine {
     this.state = prev;
     this.battleUndoCount += 1;
 
-    if (this.hasDepth('OVERLOAD_UNDO') && this.battleUndoCount >= 3) {
-      const emptyStone: GridPos[] = [];
-      for (let y = 0; y < this.state.height; y++) {
-        for (let x = 0; x < this.state.width; x++) {
-          if (this.state.grid[y][x] === 'STONE' && !getUnitAt(this.state, x, y)) {
-            emptyStone.push({ x, y });
-          }
-        }
-      }
-      if (emptyStone.length > 0) {
-        const step = lcgStep(this.overloadRngState);
-        this.overloadRngState = step.nextSeed;
-        const cell = emptyStone[Math.floor(step.value * emptyStone.length)];
-        this.state.grid[cell.y][cell.x] = 'FAKE_RIFT';
-        return {
-          kind: 'UNDO',
-          x: cell.x,
-          y: cell.y,
-          spawnedRifts: [{ x: cell.x, y: cell.y }],
-          message: `过载回溯！第 ${this.battleUndoCount} 次回溯滋生 1 格拟态裂隙`,
-          triggerJuice: true,
-        };
-      }
-    }
-
     return {
       kind: 'UNDO',
       message: '清醒回溯完成',
@@ -4303,7 +4639,6 @@ export class TacticalEngine {
     this.state = createInitialState(this.stageConfig, this.rules, this.rpgOptions);
     this.historyStack = [];
     this.battleUndoCount = 0;
-    this.overloadRngState = ((this.rules.seed ?? 104729) ^ 0x9e3779b9) >>> 0;
     return {
       kind: 'RESET',
       message: '已重塑本局',

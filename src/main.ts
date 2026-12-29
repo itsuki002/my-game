@@ -58,6 +58,7 @@ const hud = mountTacticalHUD(appRoot, {
   onSelectUnit: (id) => bridge.selectUnit(id),
   onSelectSkill: (skill) => bridge.selectSkill(skill),
   onSelectConsumable: (id) => bridge.selectConsumable(id),
+  onToggleEchoSummon: () => bridge.toggleEchoSummon(),
   onUndo: () => bridge.undo(),
   onReset: () => bridge.reset(),
   onEndTurn: () => bridge.endTurn(),
@@ -84,11 +85,11 @@ const rogueUI = mountRoguelikeUI(
   appRoot,
   {
     onOpenPrep: () => bridge.openRoguelikePrep(),
-    onToggleDepth: (id) => bridge.toggleRoguelikeDepth(id),
+    onStepDifficulty: (delta) => bridge.stepRoguelikeDifficulty(delta),
     onSelectPusherPersona: (id) => bridge.setRoguelikePusherPersona(id),
     onSelectObserverPersona: (id) => bridge.setRoguelikeObserverPersona(id),
     onStartRun: () => bridge.startRoguelikeRun(),
-    onChooseShard: (id) => bridge.chooseRoguelikeShard(id),
+    onAdvanceNode: () => bridge.advanceRoguelikeNode(),
     onRestartRun: () => bridge.restartRoguelikeRun(),
     onExitToRpg: () => bridge.exitRoguelikeToRpg(),
   },
@@ -118,7 +119,7 @@ const syncChrome = () => {
   rogueUI.setEntryVisible(showExploreTopRight);
   if (inRogueBattle && snap.currentNode) {
     label.setRoguelikeTitle(
-      `深层 ${snap.nodeIndex + 1}/${snap.totalNodes} · ${snap.currentNode.shortTitle}`,
+      `N${snap.difficulty} · ${snap.nodeIndex + 1}/${snap.totalNodes} · ${snap.currentNode.shortTitle}`,
     );
   } else {
     label.setRoguelikeTitle(null);

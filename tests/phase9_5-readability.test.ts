@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ROGUELIKE_NODES } from '../src/logic/RoguelikeRun.ts';
+import { ALL_ROGUELIKE_TEMPLATE_STAGES } from '../src/logic/RoguelikeRun.ts';
 import {
   DEFAULT_LIBRARY_STAGE,
   DEFAULT_STATION_STAGE,
@@ -196,7 +196,7 @@ function makeReadabilityStage(): StageConfig {
     ],
   };
 
-  const e = new TacticalEngine(st, { shards: ['FRIENDLY_FIRE_AMP'], depths: [], seed: 1 });
+  const e = new TacticalEngine(st, { seed: 1 });
   const initialMap = e.getIncomingDamageMap();
   // First attacker (sniper 2 + unfocused 1 = 3) + melee (1, unfocused already consumed) = 4
   assert.equal(initialMap['ally-observer'], 4);
@@ -204,11 +204,11 @@ function makeReadabilityStage(): StageConfig {
   // Push blocker south from (4,1) into (4,2), blocking the sniper ray on row 2
   e.executePush('ally-pusher', 4, 1);
   const blockedMap = e.getIncomingDamageMap();
-  assert.equal(blockedMap['enemy-blocker'], 4); // sniper 2 + FRIENDLY_FIRE_AMP 2
+  assert.equal(blockedMap['enemy-blocker'], 2); // base sniper ray damage = 2
   assert.equal(blockedMap['ally-observer'], 2); // only melee 1 + unfocused 1
 }
 
-// 2. previewAction('INSIGHT') tones & reminders (and FLICKER_LAMPS anti-spoiler)
+// 2. previewAction('INSIGHT') tones & reminders (and non-spoiler phantom disguise)
 {
   const engine = new TacticalEngine(makeReadabilityStage());
   const riftPrev = engine.previewAction('ally-observer', 'INSIGHT', 3, 2);
@@ -234,32 +234,13 @@ function makeReadabilityStage(): StageConfig {
   assert.equal(realPrevClean?.previewTone, 'warn');
   assert.equal(realPrevClean?.label.includes('建议先拆穿幻觉'), false);
 
-  // Under FLICKER_LAMPS on even turn (turn 2), REAL_ENEMY / PHANTOM_ENEMY at ap > 0 stay neutral (non-spoiler)
-  const flickerStage: StageConfig = {
-    width: 8,
-    height: 6,
-    maxAp: 3,
-    obstacles: [],
-    fakeRifts: [],
-    units: [
-      { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 2, y: 2, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 7, y: 5, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-real', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 2, y: 4, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-phantom', name: '徘徊空风衣', team: 'ENEMY', role: 'PHANTOM_ENEMY', x: 3, y: 4, hp: 2, maxHp: 2, isPhantom: true, hasMoved: false, hasActed: false },
-    ],
-  };
-  const fe = new TacticalEngine(flickerStage, { shards: [], depths: ['FLICKER_LAMPS'], seed: 3 });
-  fe.endTurn();
-  assert.equal(fe.getState().turn, 2);
-  assert.equal(fe.arePhantomTellsHidden(), true);
+  // Stage 14: legacy FLICKER_LAMPS removed; phantom tell hiding defaults false while names stay identical
+  const fe = new TacticalEngine(makeReadabilityStage(), { seed: 3 });
+  assert.equal(fe.arePhantomTellsHidden(), false);
   const stNow = fe.getState();
-  const realNow = stNow.units.find((u) => u.id === 'enemy-real')!;
-  const phantomNow = stNow.units.find((u) => u.id === 'enemy-phantom')!;
-  const rp = fe.previewAction('ally-observer', 'INSIGHT', realNow.x, realNow.y);
-  const pp = fe.previewAction('ally-observer', 'INSIGHT', phantomNow.x, phantomNow.y);
-  assert.equal(rp?.previewTone, 'neutral');
-  assert.equal(pp?.previewTone, 'neutral');
-  assert.equal(rp?.label, pp?.label);
+  const realUnit = stNow.units.find((u) => u.role === 'REAL_ENEMY')!;
+  const phantomUnit = stNow.units.find((u) => u.role === 'PHANTOM_ENEMY')!;
+  assert.equal(realUnit.name, phantomUnit.name);
 }
 
 // 3. endTurn() emits ordered turnSteps (SNIPER_RAY friendly fire, MELEE, WEAVER_RIFT) & undo() rolls back cleanly
@@ -274,13 +255,13 @@ function makeReadabilityStage(): StageConfig {
       { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 1, y: 2, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 4, y: 0, hp: 4, maxHp: 4, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'enemy-sniper', name: '错焦放映机', team: 'ENEMY', role: 'SNIPER_ENEMY', x: 6, y: 2, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
-      { id: 'enemy-blocker', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 4, y: 1, hp: 5, maxHp: 5, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-blocker', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 4, y: 1, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'enemy-melee', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 1, y: 3, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
       { id: 'enemy-weaver', name: '晴空滴雨伞', team: 'ENEMY', role: 'WEAVER_ENEMY', x: 7, y: 5, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
     ],
   };
-  const e = new TacticalEngine(st, { shards: ['FRIENDLY_FIRE_AMP'], depths: [], seed: 19 });
-  e.executePush('ally-pusher', 4, 1); // blocker (hp 4) pushed to (4,2) in front of sniper ray
+  const e = new TacticalEngine(st, { seed: 19 });
+  e.executePush('ally-pusher', 4, 1); // blocker (hp 3 -> 2) pushed to (4,2) in front of sniper ray
   const preEnd = JSON.stringify(e.getState());
   const evt = e.endTurn();
   assert.equal(evt.kind, 'END_TURN');
@@ -290,7 +271,7 @@ function makeReadabilityStage(): StageConfig {
   assert.ok(sniperStep);
   assert.equal(sniperStep.isFriendlyFire, true);
   assert.equal(sniperStep.hitUnitId, 'enemy-blocker');
-  assert.equal(sniperStep.damageDealt, 4); // 2 + 2 amp
+  assert.equal(sniperStep.damageDealt, 2); // base sniper ray dmg 2 -> kills blocker (hp 2)
   assert.equal(sniperStep.targetKilled, true);
 
   const meleeStep = evt.turnSteps.find((s) => s.kind === 'MELEE' && s.hitUnitId === 'ally-observer');
@@ -324,7 +305,7 @@ function makeReadabilityStage(): StageConfig {
     DEFAULT_LIBRARY_STAGE,
     TOWN_PLAZA_STAGE,
     TOWN_PLATEAU_STAGE,
-    ...ROGUELIKE_NODES.map((n) => n.stage),
+    ...ALL_ROGUELIKE_TEMPLATE_STAGES,
   ];
 
   for (const stage of stages) {
@@ -335,17 +316,16 @@ function makeReadabilityStage(): StageConfig {
     }
   }
 
-  // Dynamic PHANTOM_PROLIFERATION spawn uses 徘徊空风衣
-  const proliferated = new TacticalEngine(DEFAULT_STATION_STAGE, {
-    shards: [],
-    depths: ['PHANTOM_PROLIFERATION'],
+  // Dynamic AFTERGLOW_SPREAD spawn uses 徘徊空风衣
+  const lawSpawned = new TacticalEngine(DEFAULT_STATION_STAGE, {
+    law: 'AFTERGLOW_SPREAD',
     seed: 101,
   });
-  const depthPhantom = proliferated
+  const lawPhantom = lawSpawned
     .getState()
-    .units.find((u) => u.id === 'enemy-phantom-depth-1');
-  assert.ok(depthPhantom);
-  assert.equal(depthPhantom.name, '徘徊空风衣');
+    .units.find((u) => u.id === 'enemy-phantom-law-1');
+  assert.ok(lawPhantom);
+  assert.equal(lawPhantom.name, '徘徊空风衣');
 
   // Dynamic WEAVER_PHANTOM spawn (when fake rifts >= 3) uses 徘徊空风衣
   const weaverStage: StageConfig = {
