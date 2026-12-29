@@ -557,6 +557,56 @@ caseTest('Echo Borrowing full symmetric lifecycle and undo', () => {
   assert.equal(eDef.getState().status, 'DEFEAT');
 });
 
+// 7b. Echo never blocks Sniper ray telegraph or absorbs beam damage
+caseTest('Echo does not block sniper ray telegraph or absorb beam', () => {
+  const rayStage: StageConfig = {
+    width: 8,
+    height: 6,
+    maxAp: 3,
+    obstacles: [],
+    fakeRifts: [],
+    units: [
+      { id: 'ally-observer', name: '观测者', team: 'ALLY', role: 'OBSERVER', x: 0, y: 5, hp: 1, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'ally-pusher', name: '行者', team: 'ALLY', role: 'PUSHER', x: 3, y: 2, hp: 3, maxHp: 3, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-killer', name: '徘徊空风衣', team: 'ENEMY', role: 'REAL_ENEMY', x: 0, y: 4, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
+      { id: 'enemy-sniper', name: '错焦放映机', team: 'ENEMY', role: 'SNIPER_ENEMY', x: 7, y: 2, hp: 2, maxHp: 2, isPhantom: false, hasMoved: false, hasActed: false },
+    ],
+  };
+  const eRay = new TacticalEngine(rayStage);
+  eRay.endTurn(); // enemy-killer kills observer; sniper aims west at pusher (3,2)
+  assert.equal(eRay.getState().units.some((u) => u.id === 'ally-observer'), false);
+  const pusherNow = eRay.getState().units.find((u) => u.id === 'ally-pusher')!;
+  const pusherHpBefore = pusherNow.hp;
+  const sniperIntentBefore = eRay.getState().intents.find((i) => i.enemyId === 'enemy-sniper')!;
+  assert.equal(sniperIntentBefore.hitUnitId, 'ally-pusher');
+
+  // Summon Observer Echo directly between sniper and pusher at (4,2)
+  const echoEvt = eRay.executeEchoSummon(4, 2);
+  assert.equal(echoEvt.kind, 'ECHO_SUMMON');
+  const sniperIntentAfter = eRay.getState().intents.find((i) => i.enemyId === 'enemy-sniper')!;
+  assert.equal(
+    sniperIntentAfter.hitUnitId,
+    'ally-pusher',
+    'sniper telegraph must pass through Echo and stay locked on surviving real ally',
+  );
+  assert.equal(eRay.getIncomingDamageMap()['ally-pusher'], 2);
+
+  // endTurn dissolves Echo before ray fires -> surviving real ally takes full 2 damage
+  const endEvt = eRay.endTurn();
+  assert.equal(endEvt.echoDissolved, true);
+  assert.equal(eRay.getState().units.some((u) => u.isEcho), false);
+  const sniperStep = endEvt.turnSteps?.find((s) => s.kind === 'SNIPER_RAY');
+  assert.equal(sniperStep?.hitUnitId, 'ally-pusher');
+  assert.equal(sniperStep?.damageDealt, 2);
+  const pusherAfter = eRay.getState().units.find((u) => u.id === 'ally-pusher');
+  if (pusherHpBefore > 2) {
+    assert.equal(pusherAfter?.hp, pusherHpBefore - 2);
+  } else {
+    assert.equal(pusherAfter, undefined);
+    assert.equal(eRay.getState().status, 'DEFEAT');
+  }
+});
+
 // 8. Record persistence (mock storage) without locking N0-N10
 caseTest('highestClearedDifficulty persists without locking options', () => {
   const storage = makeMockStorage();

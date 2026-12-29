@@ -1108,8 +1108,10 @@ function traceSniperRay(
     if (hasSmokeAt(state, cx, cy)) {
       return { rayPath, targetX: cx, targetY: cy, hitUnitId: undefined };
     }
-    // Ray ignores OBSTACLE and FAKE_RIFT; stops at first living entity unit
-    const hit = state.units.find((u) => u.hp > 0 && u.id !== shooterId && u.x === cx && u.y === cy);
+    // Ray ignores OBSTACLE, FAKE_RIFT, and Echo units (Echoes dissolve before enemy turn)
+    const hit = state.units.find(
+      (u) => u.hp > 0 && !u.isEcho && u.id !== shooterId && u.x === cx && u.y === cy,
+    );
     if (hit) {
       return { rayPath, targetX: cx, targetY: cy, hitUnitId: hit.id };
     }
@@ -1150,7 +1152,7 @@ function traceBossMirrorRay(
       return { rayPath, targetX: cx, targetY: cy, hitUnitId: undefined };
     }
     const hit = state.units.find((u) => {
-      if (u.hp <= 0 || u.id === bossId) return false;
+      if (u.hp <= 0 || u.id === bossId || u.isEcho) return false;
       const pos = overridePositions?.get(u.id);
       const ux = pos ? pos.x : u.x;
       const uy = pos ? pos.y : u.y;
