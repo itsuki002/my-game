@@ -925,8 +925,7 @@ function buildNorthCityDiorama(sharedTextures: PixelTextures): BiomeDioramaResul
   ]) {
     const post = new THREE.Mesh(lampPostGeo, ironCutoutMat);
     post.position.set(lx, ly + 1.125, lz);
-    const collar = addBox(group, lx, ly, lz, 0.24, 0.38, 0.24, ironCutoutMat);
-    collar.castShadow = true;
+    addBox(group, lx, ly, lz, 0.24, 0.38, 0.24, ironCutoutMat);
     const bulb = new THREE.Mesh(lampGlassGeo, lampBulbMat);
     bulb.position.set(lx, ly + 2.15, lz);
     bulb.userData.noCastShadow = true;
@@ -1695,6 +1694,11 @@ function buildNorthCityDiorama(sharedTextures: PixelTextures): BiomeDioramaResul
     { minX: -6.18, maxX: -5.82, minZ: 1.58, maxZ: 1.92 },
     { minX: 3.48, maxX: 3.82, minZ: 1.58, maxZ: 1.92 },
     { minX: 8.82, maxX: 9.18, minZ: -0.58, maxZ: -0.22 },
+    // Cast-iron streetlamps
+    { minX: -6.08, maxX: -5.72, minZ: 4.72, maxZ: 5.08 },
+    { minX: 1.62, maxX: 1.98, minZ: 4.77, maxZ: 5.13 },
+    { minX: 6.47, maxX: 6.83, minZ: 0.92, maxZ: 1.28 },
+    { minX: -2.58, maxX: -2.22, minZ: -4.28, maxZ: -3.92 },
     // Upper residential townhouses
     { minX: -6.85, maxX: -3.55, minZ: -9.45, maxZ: -6.78 },
     { minX: -2.0, maxX: 1.6, minZ: -9.6, maxZ: -7.0 },
@@ -1797,9 +1801,10 @@ function buildNorthCityDiorama(sharedTextures: PixelTextures): BiomeDioramaResul
       for (const c of citizens) {
         let moving = false;
         if (c.pauseTimer > 0) {
+          const prevPause = c.pauseTimer;
           c.pauseTimer -= stepDt;
-          // Mid-pause gentle glance flip
-          if (c.pauseTimer < c.pauseDuration * 0.5 && c.pauseTimer > c.pauseDuration * 0.45) {
+          const midPause = c.pauseDuration * 0.5;
+          if (prevPause >= midPause && c.pauseTimer < midPause) {
             c.facingLeft = !c.facingLeft;
           }
         } else {
