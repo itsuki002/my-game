@@ -1,10 +1,18 @@
 import type * as THREE from 'three';
+import type { OverworldEnemyId } from '../logic/OverworldCombat';
 import type { StageConfig } from '../logic/types';
 import type { ParticleMode } from '../render/AtmosphereParticles';
 import type { PixelTextures } from '../render/PixelTextureGen';
 import type { DioramaResult } from '../render/StationDiorama';
 
-export type BiomeId = 'town' | 'meadow' | 'north_city' | 'wild_forest' | 'station' | 'library';
+export type BiomeId =
+  | 'town'
+  | 'meadow'
+  | 'north_city'
+  | 'wild_forest'
+  | 'sluice_dungeon'
+  | 'station'
+  | 'library';
 
 export interface ParticleBounds {
   minX: number;
@@ -51,6 +59,7 @@ export interface PortalAnchor {
   position: THREE.Vector3;
   interactRadius: number;
   hitMeshes: THREE.Object3D[];
+  isAvailable?: () => boolean;
 }
 
 export interface TacticalZone {
@@ -90,6 +99,9 @@ export type WorldInteractableKind =
   | 'town_sack_pile'
   | 'forest_sluice_gate'
   | 'forest_enemy'
+  | 'dungeon_bridge_valve'
+  | 'dungeon_boss_chest'
+  | 'dungeon_enemy'
   | 'chest_plateau'
   | 'chest_meadow'
   | 'chest_north_city_street'
@@ -110,7 +122,7 @@ export interface WorldInteractable {
 
 export interface RoamingEnemyAnchor {
   spawnId: string;
-  enemyTemplateId: 'thorn_boar' | 'moss_beetle' | 'mist_moth';
+  enemyTemplateId: OverworldEnemyId;
   label: string;
   aggroRadius: number;
   interactRadius: number;
@@ -134,6 +146,10 @@ export interface BiomeDioramaResult extends DioramaResult {
     rustyBoxOpened?: boolean;
     sackSlipTaken?: boolean;
     parcelVisible: boolean;
+    forestSluiceOpened?: boolean;
+    dungeonBridgeValveOpened?: boolean;
+    dungeonBossDefeated?: boolean;
+    dungeonRewardClaimed?: boolean;
   }) => void;
   walkableMeshes?: THREE.Object3D[];
   getElevation?: (x: number, z: number) => number;

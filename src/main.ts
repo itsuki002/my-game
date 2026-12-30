@@ -9,7 +9,6 @@ import {
   CHEST_PLATEAU_ID,
   RpgProfileManager,
 } from './logic/RpgInventory';
-import { inspectForestSluiceGate } from './logic/WildForestState';
 import { initStationScene } from './render/SceneSetup';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
 import { mountDialogueUI } from './ui/DialogueUI';
@@ -150,7 +149,7 @@ const syncChrome = () => {
   topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
   rogueUI.setEntryVisible(showExploreTopRight);
-  weatherToggle.setVisible(showExploreTopRight);
+  weatherToggle.setVisible(showExploreTopRight && currentBiome.id !== 'sluice_dungeon');
   label.setVisible(!inOverworldCombat);
   if (inOverworldCombat) {
     portalPrompt.hide();
@@ -685,12 +684,98 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
   }
 
   if (item.kind === 'forest_sluice_gate') {
-    const res = inspectForestSluiceGate(profile.keyItems.includes('brass_wrench'));
-    dialogueUI.open({ speaker: res.speaker, pages: res.pages });
+    const hasWrench = profile.keyItems.includes('brass_wrench');
+    if (profile.sluiceDungeon.forestSluiceOpened) {
+      dialogueUI.open({
+        speaker: '旧水闸铁门',
+        pages: ['厚重铁门已经敞开，沿着石拱阶道向前便可步入「旧水闸暗渠」。'],
+      });
+      return;
+    }
+    if (hasWrench) {
+      dialogueUI.open({
+        speaker: '锈蚀旧水闸铁门',
+        pages: ['门扇中央的六角铜螺母与怀里的「六角黄铜扳手」恰好咬合，试试用力拧开它吧！'],
+        options: [
+          {
+            label: '使用【六角黄铜扳手】拧开水闸',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.unlockForestSluiceGate();
+              dialogueUI.open({
+                speaker: '锈蚀旧水闸铁门',
+                pages: [res.message],
+              });
+            },
+          },
+          {
+            label: '暂不开启',
+            onSelect: () => {},
+          },
+        ],
+      });
+    } else {
+      dialogueUI.open({
+        speaker: '锈蚀旧水闸铁门',
+        pages: [
+          '青苔覆满的石拱门里嵌着一扇厚重铁闸，金属阀门手轮早已锈死，徒手怎么也拧不动。',
+          '阀芯是个硕大的六角铜螺母——听说北旧城面包房的周叔借走了专用「六角黄铜扳手」，去帮忙打听打听吧。',
+        ],
+      });
+    }
     return;
   }
 
-  if (item.kind === 'forest_enemy') {
+  if (item.kind === 'dungeon_bridge_valve') {
+    const hasWrench = profile.keyItems.includes('brass_wrench');
+    if (profile.sluiceDungeon.dungeonBridgeValveOpened) {
+      dialogueUI.open({
+        speaker: '泄水阀门手轮',
+        pages: ['泄水阀门已经完全开启，通往东北深处石台的铁闸桥已经畅通。'],
+      });
+      return;
+    }
+    if (hasWrench) {
+      dialogueUI.open({
+        speaker: '泄水阀门手轮',
+        pages: ['铜管旁的六角阀芯有些锈涩，正好能用「六角黄铜扳手」加力拧动。'],
+        options: [
+          {
+            label: '使用【六角黄铜扳手】拧动泄水阀',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.openDungeonBridgeValve();
+              dialogueUI.open({
+                speaker: '泄水阀门手轮',
+                pages: [res.message],
+              });
+            },
+          },
+          {
+            label: '稍后再拧',
+            onSelect: () => {},
+          },
+        ],
+      });
+    } else {
+      dialogueUI.open({
+        speaker: '泄水阀门手轮',
+        pages: ['暗渠泄水阀卡得很死，需要北旧城面包房周叔那把「六角黄铜扳手」才能拧动。'],
+      });
+    }
+    return;
+  }
+
+  if (item.kind === 'dungeon_boss_chest') {
+    const res = bridge.claimDungeonBossReward();
+    dialogueUI.open({
+      speaker: '守关黄铜宝箱',
+      pages: [res.message],
+    });
+    return;
+  }
+
+  if (item.kind === 'forest_enemy' || item.kind === 'dungeon_enemy') {
     if (item.enemySpawnId) {
       bridge.startForestEncounter(item.enemySpawnId);
     }

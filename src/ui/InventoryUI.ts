@@ -30,7 +30,7 @@ export interface InventoryUIHandle {
 
 type InventoryTab = 'EQUIP' | 'BAG' | 'KEY_ITEMS';
 
-const keyIconCache: Partial<Record<'slip' | 'wrench', string>> = {};
+const keyIconCache: Partial<Record<'slip' | 'wrench' | 'charm', string>> = {};
 const materialIconCache: Partial<Record<MaterialId, string>> = {};
 
 function getMaterialIconUrl(id: MaterialId): string {
@@ -93,7 +93,7 @@ function getMaterialIconUrl(id: MaterialId): string {
   return url;
 }
 
-function getKeyItemIconUrl(kind: 'slip' | 'wrench'): string {
+function getKeyItemIconUrl(kind: 'slip' | 'wrench' | 'charm'): string {
   const cached = keyIconCache[kind];
   if (cached) return cached;
   const canvas = document.createElement('canvas');
@@ -126,6 +126,31 @@ function getKeyItemIconUrl(kind: 'slip' | 'wrench'): string {
       // Warm vermilion stamp dot
       ctx.fillStyle = '#b84a39';
       ctx.fillRect(9, 10, 2, 2);
+    } else if (kind === 'charm') {
+      // Brass pressure-gauge medallion with dial needle and cyan enamel core
+      ctx.fillStyle = '#6e4c19';
+      ctx.fillRect(4, 2, 8, 12);
+      ctx.fillRect(2, 4, 12, 8);
+      ctx.fillStyle = '#d9ad48';
+      ctx.fillRect(4, 3, 8, 10);
+      ctx.fillRect(3, 4, 10, 8);
+      ctx.fillStyle = '#f7e094';
+      ctx.fillRect(5, 3, 6, 1);
+      ctx.fillRect(3, 5, 1, 5);
+      // Inner enamel dial face
+      ctx.fillStyle = '#2b5d69';
+      ctx.fillRect(5, 5, 6, 6);
+      ctx.fillStyle = '#9be8f2';
+      ctx.fillRect(6, 6, 4, 4);
+      // Red pressure indicator needle
+      ctx.fillStyle = '#c2463a';
+      ctx.fillRect(7, 6, 2, 1);
+      ctx.fillRect(8, 7, 1, 2);
+      ctx.fillStyle = '#ffe59c';
+      ctx.fillRect(7, 7, 1, 1);
+      // Hanging pin tab
+      ctx.fillStyle = '#b88b32';
+      ctx.fillRect(6, 1, 4, 2);
     } else {
       // Diagonal brass hex wrench with open jaw and hex ring head
       ctx.fillStyle = '#8c6220';

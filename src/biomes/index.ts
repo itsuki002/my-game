@@ -1,5 +1,6 @@
 import type { BiomeDefinition, BiomeId } from './BiomeTypes';
 import { northCityBiome } from './city/NorthCityBiome';
+import { dungeonBiome } from './dungeon/DungeonBiome';
 import { forestBiome } from './forest/ForestBiome';
 import { libraryBiome } from './library/LibraryBiome';
 import { meadowBiome } from './meadow/MeadowBiome';
@@ -11,6 +12,7 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   meadow: meadowBiome,
   north_city: northCityBiome,
   wild_forest: forestBiome,
+  sluice_dungeon: dungeonBiome,
   station: stationBiome,
   library: libraryBiome,
 };
@@ -20,6 +22,7 @@ export const BIOME_LIST: BiomeDefinition[] = [
   meadowBiome,
   northCityBiome,
   forestBiome,
+  dungeonBiome,
   stationBiome,
   libraryBiome,
 ];
@@ -30,6 +33,7 @@ export const OVERWORLD_BIOME_LIST: BiomeDefinition[] = [
   meadowBiome,
   northCityBiome,
   forestBiome,
+  dungeonBiome,
 ];
 
 export function getBiome(id: BiomeId): BiomeDefinition {

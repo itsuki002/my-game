@@ -809,16 +809,16 @@ export function mountOverworldCombatOverlay(
       desc.className = 'ow-settlement-desc';
       desc.textContent =
         state.status === 'VICTORY'
-          ? '已击退林地敌影，切图后重新刷新。'
+          ? '已击退该处敌影。'
           : state.status === 'DEFEAT'
-            ? '暂退林径休整（2.5 秒免战保护，无永久损耗）。'
+            ? '暂退原地休整（2.5 秒免战保护，无永久损耗）。'
             : '已平稳脱离交锋（2.5 秒免战保护，无永久损耗）。';
       textCol.append(title, desc);
 
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'ow-btn is-primary';
-      closeBtn.textContent = '返回林地';
+      closeBtn.textContent = '返回探索';
       closeBtn.addEventListener('click', callbacks.onClose);
 
       strip.append(textCol, closeBtn);

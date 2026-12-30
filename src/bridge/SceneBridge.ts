@@ -29,16 +29,20 @@ import {
   CHEST_NORTH_CITY_ALLEY_ID,
   CHEST_NORTH_CITY_STREET_ID,
   CHEST_PLATEAU_ID,
+  DUNGEON_ENEMIES,
   RPG_VICTORY_GOLD,
   RpgProfileManager,
   claimDeepSimRewardsToInventory,
   computeDeepSimMaterialDrop,
+  createDungeonEncounterTracker,
   createEmptyBag,
   getOverworldSpeedMultiplier,
   getOverworldTuningBonuses,
+  type DungeonRewardClaimResult,
   type MaterialBag,
   type RpgActionResult,
   type RpgProfileState,
+  type SluiceValveActionResult,
 } from '../logic/RpgInventory';
 import {
   LIBRARY_LAYOUTS,
@@ -161,6 +165,9 @@ export interface SceneBridgeHandle {
   searchTownSackPile: () => RpgActionResult;
   handOverFlourSlipToZhou: () => RpgActionResult;
   openRustyWindmillBox: () => RpgActionResult;
+  unlockForestSluiceGate: () => SluiceValveActionResult;
+  openDungeonBridgeValve: () => SluiceValveActionResult;
+  claimDungeonBossReward: () => DungeonRewardClaimResult;
   setModalBlocked: (blocked: boolean) => void;
   selectUnit: (unitId: string) => void;
   selectSkill: (skill: SkillType) => void;
@@ -314,10 +321,19 @@ export function createSceneBridge(
     return [1, 0];
   };
 
-  const getPortalsForDiorama = (): PortalAnchor[] =>
-    ctx.diorama.portals && ctx.diorama.portals.length > 0
-      ? ctx.diorama.portals
-      : [ctx.diorama.portal];
+  const getPortalsForDiorama = (): PortalAnchor[] => {
+    const list =
+      ctx.diorama.portals && ctx.diorama.portals.length > 0
+        ? ctx.diorama.portals
+        : [ctx.diorama.portal];
+    return list.filter((p) => !p.isAvailable || p.isAvailable());
+  };
+
+  const getActiveOverworldEnemySpecs = () => {
+    if (ctx.currentBiome.id === 'wild_forest') return FOREST_ROAMING_ENEMIES;
+    if (ctx.currentBiome.id === 'sluice_dungeon') return DUNGEON_ENEMIES;
+    return [];
+  };
 
   const syncWorldInteractableVisuals = () => {
     const p = rpgProfile.getState();
@@ -329,6 +345,10 @@ export function createSceneBridge(
       rustyBoxOpened: p.quests.rusty_box_quest.boxOpened,
       sackSlipTaken: p.quests.rusty_box_quest.slipTaken,
       parcelVisible: p.questState === 'ACCEPTED',
+      forestSluiceOpened: p.sluiceDungeon.forestSluiceOpened,
+      dungeonBridgeValveOpened: p.sluiceDungeon.dungeonBridgeValveOpened,
+      dungeonBossDefeated: p.sluiceDungeon.dungeonBossDefeated,
+      dungeonRewardClaimed: p.sluiceDungeon.dungeonRewardClaimed,
     });
   };
   syncWorldInteractableVisuals();
@@ -368,7 +388,10 @@ export function createSceneBridge(
   let forcedPrompt: ExplorePrompt | null = null;
   let activePrompt: ExplorePrompt | null = null;
   let activePromptLabel: string | null = null;
-  let forestTracker = createForestEncounterTracker();
+  let forestTracker =
+    ctx.currentBiome.id === 'sluice_dungeon'
+      ? createDungeonEncounterTracker(rpgProfile.getState().sluiceDungeon.dungeonBossDefeated)
+      : createForestEncounterTracker();
   let activeEncounter: OverworldCombatSnapshot | null = null;
   let formationView: OverworldFormationViewHandle | null = null;
   let preCombatExploreDist: number | null = null;
@@ -1449,9 +1472,11 @@ export function createSceneBridge(
               ? '返回北旧城漫步'
               : currentBiome.id === 'wild_forest'
                 ? '返回林地漫步'
-                : currentBiome.id === 'station'
-                  ? '返回站台漫步'
-                  : '返回书库漫步',
+                : currentBiome.id === 'sluice_dungeon'
+                  ? '返回暗渠漫步'
+                  : currentBiome.id === 'station'
+                    ? '返回站台漫步'
+                    : '返回书库漫步',
     };
     lastHudState = hudState;
 
@@ -1911,7 +1936,12 @@ export function createSceneBridge(
       emitOverworldEncounter();
       if (targetId === 'wild_forest') {
         forestTracker = resetForestEncounterTracker();
+      } else if (targetId === 'sluice_dungeon') {
+        forestTracker = createDungeonEncounterTracker(
+          rpgProfile.getState().sluiceDungeon.dungeonBossDefeated,
+        );
       }
+      syncWorldInteractableVisuals();
       syncRoamingEnemyVisuals();
       ctx.setObserverPersona('DEFAULT');
       syncCharacterDustState();
@@ -2108,23 +2138,26 @@ export function createSceneBridge(
     if (
       appMode !== 'RPG' ||
       mode !== 'EXPLORE' ||
-      ctx.currentBiome.id !== 'wild_forest' ||
+      (ctx.currentBiome.id !== 'wild_forest' && ctx.currentBiome.id !== 'sluice_dungeon') ||
       isSwitchingBiome ||
       activeEncounter !== null
     ) {
       return false;
     }
     if (!canTriggerRoamingEnemy(forestTracker, spawnId)) return false;
-    const spec = FOREST_ROAMING_ENEMIES.find((s) => s.id === spawnId);
+    const spec = getActiveOverworldEnemySpecs().find((s) => s.id === spawnId);
     if (!spec) return false;
 
-    const tuning = getOverworldTuningBonuses(rpgProfile.getState().appliedTunings);
+    const profileSnap = rpgProfile.getState();
+    const tuning = getOverworldTuningBonuses(profileSnap.appliedTunings);
     const party = createDefaultOverworldParty({
       openingMoraleBonus: tuning.overworldOpeningMoraleBonus,
       powerBonus: tuning.overworldClashPowerBonus,
       defenseBonus: tuning.overworldDefenseBonus,
     });
-    const state = createOverworldEncounter(party, spec.encounterEnemyIds);
+    const state = createOverworldEncounter(party, spec.encounterEnemyIds, {
+      hasBrassPressureCharm: profileSnap.keyItems.includes('brass_pressure_charm'),
+    });
 
     pressedKeys.clear();
     character.stopMovement();
@@ -2176,6 +2209,10 @@ export function createSceneBridge(
     };
     if (res.state.status === 'VICTORY') {
       markRoamingEnemyDefeated(forestTracker, activeEncounter.spawnId);
+      if (activeEncounter.spawnId === 'dungeon_boss_automaton') {
+        rpgProfile.markDungeonBossDefeated();
+        emitRpgProfile();
+      }
     } else if (res.state.status === 'DEFEAT') {
       markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
     }
@@ -3010,8 +3047,11 @@ export function createSceneBridge(
 
       const pos = character.getPosition();
 
-      // Forest roaming enemies: tick post-retreat cooldowns and trigger encounters on proximity
-      if (ctx.currentBiome.id === 'wild_forest' && ctx.diorama.roamingEnemies) {
+      // Forest & culvert roaming enemies: tick post-retreat cooldowns and trigger encounters on proximity
+      if (
+        (ctx.currentBiome.id === 'wild_forest' || ctx.currentBiome.id === 'sluice_dungeon') &&
+        ctx.diorama.roamingEnemies
+      ) {
         if (!isOverlayModalOpen && !activeEncounter && !isSwitchingBiome) {
           tickForestCooldowns(forestTracker, dt);
           syncRoamingEnemyVisuals();
@@ -3023,6 +3063,7 @@ export function createSceneBridge(
             }),
             pos.x,
             pos.z,
+            getActiveOverworldEnemySpecs(),
           );
           if (triggeredId) {
             startForestEncounter(triggeredId);
@@ -3328,6 +3369,21 @@ export function createSceneBridge(
       if (res.ok) {
         emitRpgProfile();
       }
+      return res;
+    },
+    unlockForestSluiceGate() {
+      const res = rpgProfile.unlockForestSluiceGate();
+      emitRpgProfile();
+      return res;
+    },
+    openDungeonBridgeValve() {
+      const res = rpgProfile.openDungeonBridgeValve();
+      emitRpgProfile();
+      return res;
+    },
+    claimDungeonBossReward() {
+      const res = rpgProfile.claimDungeonBossReward();
+      emitRpgProfile();
       return res;
     },
     setModalBlocked(blocked: boolean) {

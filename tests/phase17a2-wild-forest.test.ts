@@ -55,15 +55,15 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
   };
 }
 
-// 1. 4-map overworld topology & strict station/library exclusion
+// 1. 5-map overworld topology & strict station/library exclusion
 {
   assert.deepEqual(
     [...OVERWORLD_WHITELIST],
-    ['sunny_town', 'windmill_meadow', 'north_city', 'wild_forest'],
+    ['sunny_town', 'windmill_meadow', 'north_city', 'wild_forest', 'sluice_dungeon'],
   );
   assert.deepEqual(
     [...OVERWORLD_BIOME_WHITELIST],
-    ['town', 'meadow', 'north_city', 'wild_forest'],
+    ['town', 'meadow', 'north_city', 'wild_forest', 'sluice_dungeon'],
   );
   assert.equal(isOverworldRegion('wild_forest'), true);
   assert.equal(isOverworldBiomeId('wild_forest'), true);
@@ -73,7 +73,7 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
   assert.equal(getOverworldRegionByBiomeId('wild_forest')?.name, '风声林地');
   assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.wild_forest], 'wild_forest');
   assert.equal(OVERWORLD_REGIONS.windmill_meadow.portals.length, 2);
-  assert.equal(OVERWORLD_REGIONS.wild_forest.portals.length, 1);
+  assert.equal(OVERWORLD_REGIONS.wild_forest.portals.length, 2);
 
   // Bidirectional meadow <-> wild_forest portals with anti-bounce spawn clearance
   const toForest = resolveOverworldPortal('windmill_meadow', 'meadow_east_to_wild_forest');

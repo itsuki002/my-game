@@ -2,8 +2,14 @@ export type OverworldRegionId =
   | 'sunny_town'
   | 'windmill_meadow'
   | 'north_city'
-  | 'wild_forest';
-export type OverworldBiomeId = 'town' | 'meadow' | 'north_city' | 'wild_forest';
+  | 'wild_forest'
+  | 'sluice_dungeon';
+export type OverworldBiomeId =
+  | 'town'
+  | 'meadow'
+  | 'north_city'
+  | 'wild_forest'
+  | 'sluice_dungeon';
 export type CardinalFacing = 'N' | 'S' | 'E' | 'W';
 
 export interface OverworldSpawn {
@@ -36,6 +42,7 @@ export const OVERWORLD_WHITELIST: readonly OverworldRegionId[] = [
   'windmill_meadow',
   'north_city',
   'wild_forest',
+  'sluice_dungeon',
 ];
 
 export const OVERWORLD_BIOME_WHITELIST: readonly OverworldBiomeId[] = [
@@ -43,6 +50,7 @@ export const OVERWORLD_BIOME_WHITELIST: readonly OverworldBiomeId[] = [
   'meadow',
   'north_city',
   'wild_forest',
+  'sluice_dungeon',
 ];
 
 export const OVERWORLD_TO_BIOME_ID: Record<OverworldRegionId, OverworldBiomeId> = {
@@ -50,6 +58,7 @@ export const OVERWORLD_TO_BIOME_ID: Record<OverworldRegionId, OverworldBiomeId> 
   windmill_meadow: 'meadow',
   north_city: 'north_city',
   wild_forest: 'wild_forest',
+  sluice_dungeon: 'sluice_dungeon',
 };
 
 export const BIOME_TO_OVERWORLD_ID: Record<OverworldBiomeId, OverworldRegionId> = {
@@ -57,6 +66,7 @@ export const BIOME_TO_OVERWORLD_ID: Record<OverworldBiomeId, OverworldRegionId> 
   meadow: 'windmill_meadow',
   north_city: 'north_city',
   wild_forest: 'wild_forest',
+  sluice_dungeon: 'sluice_dungeon',
 };
 
 export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = {
@@ -147,6 +157,33 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         signText: '⬅ 风车草坡',
         exitDirection: { x: -1, z: 0 },
         targetSpawn: { x: 8.35, z: 0.6, facing: 'W' },
+      },
+      {
+        id: 'wild_forest_ne_to_sluice_dungeon',
+        fromRegion: 'wild_forest',
+        toRegion: 'sluice_dungeon',
+        label: '进入：旧水闸暗渠',
+        signText: '旧水闸暗渠 ↑',
+        exitDirection: { x: 0, z: -1 },
+        targetSpawn: { x: 0.0, z: 6.0, facing: 'N' },
+      },
+    ],
+  },
+  sluice_dungeon: {
+    id: 'sluice_dungeon',
+    biomeId: 'sluice_dungeon',
+    name: '旧水闸暗渠',
+    subtitle: '日光天井照亮的红砖采光暗渠',
+    defaultSpawn: { x: 0.0, z: 6.0, facing: 'N' },
+    portals: [
+      {
+        id: 'sluice_dungeon_south_to_wild_forest',
+        fromRegion: 'sluice_dungeon',
+        toRegion: 'wild_forest',
+        label: '返回：风声林地',
+        signText: '↓ 风声林地',
+        exitDirection: { x: 0, z: 1 },
+        targetSpawn: { x: 9.8, z: -4.15, facing: 'S' },
       },
     ],
   },

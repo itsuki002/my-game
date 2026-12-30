@@ -1,9 +1,9 @@
 import * as THREE from 'three';
+import { createDungeonEnemySpriteTexture } from '../biomes/dungeon/DungeonTextures';
 import { createForestEnemySpriteTexture } from '../biomes/forest/ForestTextures';
 import type {
   OverworldCombatant,
   OverworldEncounterState,
-  OverworldEnemyId,
 } from '../logic/OverworldCombat';
 import type { WalkBounds } from './PixelCharacter';
 import { createContactShadowTexture, type PixelTextures } from './PixelTextureGen';
@@ -122,10 +122,6 @@ function createPixelRingTexture(outerHex: string, innerHex: string): THREE.Canva
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
-}
-
-function isForestEnemyTemplate(id: string): id is OverworldEnemyId {
-  return id === 'thorn_boar' || id === 'moss_beetle' || id === 'mist_moth';
 }
 
 function overlapsAnyObstacle(x: number, z: number, obstacles: ObstacleRect[]): boolean {
@@ -287,6 +283,10 @@ export function createOverworldFormationView(
   const rigs = new Map<string, FormationUnitRig>();
   const centerAccum = new THREE.Vector3();
 
+  const bossStandeeGeo = new THREE.PlaneGeometry(1.24, 1.56);
+  const bossRingGeo = new THREE.PlaneGeometry(1.18, 1.18);
+  geometries.push(bossStandeeGeo, bossRingGeo);
+
   const buildUnitRig = (
     unit: OverworldCombatant,
     x: number,
@@ -294,6 +294,7 @@ export function createOverworldFormationView(
     idx: number,
   ) => {
     const isAlly = unit.team === 'ALLY';
+    const isBoss = !isAlly && unit.templateId === 'bronze_automaton';
     const y = getElevation(x, z);
     const basePos = new THREE.Vector3(x, y, z);
     centerAccum.add(basePos);
@@ -317,15 +318,18 @@ export function createOverworldFormationView(
       spriteTex.repeat.set(1, 1);
       spriteTex.offset.set(0, 0);
       spriteTex.needsUpdate = true;
+    } else if (unit.templateId === 'sluice_crab' || unit.templateId === 'bronze_automaton') {
+      spriteTex = createDungeonEnemySpriteTexture(unit.templateId);
     } else {
-      const enemyKey: OverworldEnemyId = isForestEnemyTemplate(unit.templateId)
-        ? unit.templateId
-        : 'thorn_boar';
+      const enemyKey: 'thorn_boar' | 'moss_beetle' | 'mist_moth' =
+        unit.templateId === 'moss_beetle' || unit.templateId === 'mist_moth'
+          ? unit.templateId
+          : 'thorn_boar';
       spriteTex = createForestEnemySpriteTexture(enemyKey);
     }
     ownTextures.push(spriteTex);
 
-    const standeeH = isAlly ? ALLY_STANDEE_H : ENEMY_STANDEE_H;
+    const standeeH = isAlly ? ALLY_STANDEE_H : isBoss ? 1.56 : ENEMY_STANDEE_H;
     const spriteMat = new THREE.MeshStandardMaterial({
       map: spriteTex,
       transparent: true,
@@ -338,7 +342,10 @@ export function createOverworldFormationView(
     });
     materials.push(spriteMat);
 
-    const spriteMesh = new THREE.Mesh(isAlly ? allyStandeeGeo : enemyStandeeGeo, spriteMat);
+    const spriteMesh = new THREE.Mesh(
+      isAlly ? allyStandeeGeo : isBoss ? bossStandeeGeo : enemyStandeeGeo,
+      spriteMat,
+    );
     spriteMesh.position.set(0, standeeH * 0.5 + 0.02, 0);
     spriteMesh.castShadow = false;
     spriteMesh.receiveShadow = false;
@@ -353,7 +360,7 @@ export function createOverworldFormationView(
     });
     materials.push(ringMat);
 
-    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    const ringMesh = new THREE.Mesh(isBoss ? bossRingGeo : ringGeo, ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.set(0, 0.025, 0);
     ringMesh.castShadow = false;

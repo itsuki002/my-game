@@ -48,6 +48,32 @@ import {
   isOverworldRegion,
   type OverworldRegionId,
 } from './OverworldMap.ts';
+import {
+  BRASS_PRESSURE_CHARM_ID,
+  BRASS_PRESSURE_CHARM_MORALE_BONUS,
+  DUNGEON_BOSS_CHEST_POS,
+  DUNGEON_BRIDGE_VALVE_POS,
+  DUNGEON_ENEMIES,
+  DUNGEON_SOUTH_PORTAL_POS,
+  DUNGEON_SOUTH_PORTAL_RADIUS,
+  FOREST_SLUICE_PORTAL_POS,
+  FOREST_SLUICE_PORTAL_RADIUS,
+  SLUICE_DUNGEON_BOSS_CHEST_ID,
+  SLUICE_DUNGEON_CHEST_MATERIALS,
+  createDungeonEncounterTracker,
+  createInitialSluiceDungeonProgress,
+  getOverworldCharmMoraleBonus,
+  isDungeonBridgePassable,
+  markDungeonBossDefeatedInState,
+  sanitizeSluiceDungeonProgress,
+  tryClaimDungeonBossReward,
+  tryOpenDungeonBridgeValve,
+  tryUnlockForestSluice,
+  type DungeonRewardClaimResult,
+  type SluiceDungeonMutableState,
+  type SluiceDungeonProgress,
+  type SluiceValveActionResult,
+} from './SluiceDungeonState.ts';
 import type {
   AllyUnitId,
   ConsumableBag,
@@ -87,6 +113,26 @@ export {
   getRustyBoxQuestPhase,
   isKeyItemId,
   sanitizeRustyBoxQuest,
+  BRASS_PRESSURE_CHARM_ID,
+  BRASS_PRESSURE_CHARM_MORALE_BONUS,
+  DUNGEON_BOSS_CHEST_POS,
+  DUNGEON_BRIDGE_VALVE_POS,
+  DUNGEON_ENEMIES,
+  DUNGEON_SOUTH_PORTAL_POS,
+  DUNGEON_SOUTH_PORTAL_RADIUS,
+  FOREST_SLUICE_PORTAL_POS,
+  FOREST_SLUICE_PORTAL_RADIUS,
+  SLUICE_DUNGEON_BOSS_CHEST_ID,
+  SLUICE_DUNGEON_CHEST_MATERIALS,
+  createDungeonEncounterTracker,
+  createInitialSluiceDungeonProgress,
+  getOverworldCharmMoraleBonus,
+  isDungeonBridgePassable,
+  markDungeonBossDefeatedInState,
+  sanitizeSluiceDungeonProgress,
+  tryClaimDungeonBossReward,
+  tryOpenDungeonBridgeValve,
+  tryUnlockForestSluice,
   type ApplyTuningResult,
   type ClaimDeepSimRewardResult,
   type DeepSimDropParams,
@@ -101,6 +147,10 @@ export {
   type KeyItemMeta,
   type RustyBoxQuestPhase,
   type RustyBoxQuestState,
+  type DungeonRewardClaimResult,
+  type SluiceDungeonMutableState,
+  type SluiceDungeonProgress,
+  type SluiceValveActionResult,
 };
 
 export const CONSUMABLE_MAX_STACK = 5;
@@ -151,6 +201,7 @@ export interface RpgProfileState {
   materials: MaterialBag;
   claimedDeepSimRunIds: string[];
   appliedTunings: TuningRecipeId[];
+  sluiceDungeon: SluiceDungeonProgress;
 }
 
 export interface StorageLike {
@@ -292,6 +343,7 @@ export function createInitialRpgProfile(): RpgProfileState {
     materials: createEmptyMaterialBag(),
     claimedDeepSimRunIds: [],
     appliedTunings: [],
+    sluiceDungeon: createInitialSluiceDungeonProgress(),
   };
 }
 
@@ -401,6 +453,7 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
   base.materials = sanitizeMaterialBag(obj.materials);
   base.claimedDeepSimRunIds = sanitizeClaimedRunIds(obj.claimedDeepSimRunIds);
   base.appliedTunings = sanitizeAppliedTunings(obj.appliedTunings);
+  base.sluiceDungeon = sanitizeSluiceDungeonProgress(obj.sluiceDungeon);
   return base;
 }
 
@@ -836,6 +889,42 @@ export class RpgProfileManager {
 
   public getOverworldSpeedMultiplier(): number {
     return getOverworldSpeedMultiplier(this.state);
+  }
+
+  public getOverworldCharmMoraleBonus(): number {
+    return getOverworldCharmMoraleBonus(this.state.keyItems);
+  }
+
+  public unlockForestSluiceGate(): SluiceValveActionResult {
+    const res = tryUnlockForestSluice(this.state);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public openDungeonBridgeValve(): SluiceValveActionResult {
+    const res = tryOpenDungeonBridgeValve(this.state);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public markDungeonBossDefeated(): { ok: boolean; newlyDefeated: boolean } {
+    const res = markDungeonBossDefeatedInState(this.state);
+    if (res.newlyDefeated) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public claimDungeonBossReward(): DungeonRewardClaimResult {
+    const res = tryClaimDungeonBossReward(this.state);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
   }
 
   public getExplorationMemo(): string | null {

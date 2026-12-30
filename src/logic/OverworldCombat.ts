@@ -18,7 +18,12 @@ export interface ClashSkill {
 
 export type CombatTeam = 'ALLY' | 'ENEMY';
 
-export type OverworldEnemyId = 'thorn_boar' | 'moss_beetle' | 'mist_moth';
+export type OverworldEnemyId =
+  | 'thorn_boar'
+  | 'moss_beetle'
+  | 'mist_moth'
+  | 'sluice_crab'
+  | 'bronze_automaton';
 
 export type OverworldCombatStatus = 'ONGOING' | 'VICTORY' | 'DEFEAT' | 'RETREATED';
 
@@ -57,6 +62,8 @@ export interface OverworldEnemyTemplate {
   maxHp: number;
   staggerThreshold: number;
   skills: ClashSkill[];
+  powerBonus?: number;
+  defenseBonus?: number;
 }
 
 export interface EnemyPlannedAction {
@@ -321,6 +328,78 @@ export const OVERWORLD_ENEMY_TEMPLATES: Readonly<Record<OverworldEnemyId, Overwo
         segments: 2,
         kind: 'COUNTER',
         description: '借林间薄雾绕身回掠的两段反制招式。',
+      },
+    ],
+  },
+  sluice_crab: {
+    id: 'sluice_crab',
+    name: '铁锈水闸蟹',
+    maxHp: 38,
+    staggerThreshold: 12,
+    defenseBonus: 1,
+    skills: [
+      {
+        id: 'crab_iron_pincer_guard',
+        name: '铁螯封闸',
+        basePower: 6,
+        segmentBonus: 1,
+        segments: 2,
+        kind: 'GUARD',
+        description: '厚重锈甲双钳合拢护身，即使落败也可大幅减伤。',
+      },
+      {
+        id: 'crab_rust_counter',
+        name: '锈钳反夹',
+        basePower: 5,
+        segmentBonus: 1,
+        segments: 2,
+        kind: 'COUNTER',
+        description: '顺势卡住攻势的反击钳击，胜出时伤害 +1。',
+      },
+      {
+        id: 'crab_clamp_crush',
+        name: '重钳砸击',
+        basePower: 5,
+        segmentBonus: 1,
+        segments: 2,
+        kind: 'STRIKE',
+        description: '沉重有力的双段铁钳压砸。',
+      },
+    ],
+  },
+  bronze_automaton: {
+    id: 'bronze_automaton',
+    name: '失修黄铜水压偶',
+    maxHp: 56,
+    staggerThreshold: 16,
+    defenseBonus: 1,
+    skills: [
+      {
+        id: 'automaton_steam_vent',
+        name: '泄压蒸汽冲',
+        basePower: 5,
+        segmentBonus: 1,
+        segments: 2,
+        kind: 'STRIKE',
+        description: '伴随嘶鸣蒸汽喷涌的两段突进重拳。',
+      },
+      {
+        id: 'automaton_pressure_barrage',
+        name: '三联水压重锤',
+        basePower: 5,
+        segmentBonus: 1,
+        segments: 3,
+        kind: 'STRIKE',
+        description: '满压驱动的三段连环重锤，正面硬拼压迫感十足。',
+      },
+      {
+        id: 'automaton_brass_bulwark',
+        name: '黄铜阀盾',
+        basePower: 6,
+        segmentBonus: 1,
+        segments: 2,
+        kind: 'GUARD',
+        description: '厚实铜盾蓄压架势，稳健招架并重整节奏。',
       },
     ],
   },
@@ -806,11 +885,25 @@ function findSkillOrFirst(unit: OverworldCombatant, skillId: string): ClashSkill
   return unit.skills.find((s) => s.id === skillId) ?? unit.skills[0];
 }
 
+export interface OverworldEncounterOptions {
+  openingMoraleBonus?: number;
+  hasBrassPressureCharm?: boolean;
+}
+
 export function createOverworldEncounter(
   party: readonly (OverworldCombatant | PartyMemberInput)[],
   enemyIds: readonly OverworldEnemyId[],
+  options?: OverworldEncounterOptions,
 ): OverworldEncounterState {
-  const allies = party.map(normalizePartyMember);
+  const extraMorale =
+    (options?.openingMoraleBonus ?? 0) + (options?.hasBrassPressureCharm ? 5 : 0);
+  const allies = party.map((member) => {
+    const normalized = normalizePartyMember(member);
+    if (extraMorale !== 0) {
+      normalized.morale = clampMorale(normalized.morale + extraMorale);
+    }
+    return normalized;
+  });
   const enemies: OverworldCombatant[] = enemyIds.map((enemyId, idx) => {
     const tpl = OVERWORLD_ENEMY_TEMPLATES[enemyId];
     return {
@@ -825,8 +918,8 @@ export function createOverworldEncounter(
       defeated: false,
       morale: 0,
       skills: tpl.skills.map(cloneSkill),
-      powerBonus: 0,
-      defenseBonus: 0,
+      powerBonus: tpl.powerBonus ?? 0,
+      defenseBonus: tpl.defenseBonus ?? 0,
     };
   });
 

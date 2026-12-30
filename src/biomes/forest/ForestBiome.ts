@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import {
+  FOREST_SLUICE_PORTAL_POS,
+  FOREST_SLUICE_PORTAL_RADIUS,
+} from '../../logic/SluiceDungeonState';
+import {
   FOREST_ROAMING_ENEMIES,
   FOREST_SLUICE_GATE_POS,
   FOREST_WEST_PORTAL_POS,
@@ -483,14 +487,30 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
   sluiceStep.position.set(0, 0.06, 0.42);
   sluiceStep.userData.noCastShadow = true;
 
+  const sluicePassage = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(1.42, 1.94)),
+    trackMat(new THREE.MeshBasicMaterial({ color: '#1b2833' })),
+  );
+  sluicePassage.position.set(0, 0.97, -0.02);
+  sluicePassage.userData.noCastShadow = true;
+
+  const sluicePortalHitBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.1, 2.2, 2.0)),
+    invisibleMat,
+  );
+  sluicePortalHitBox.position.set(0, 1.1, 0.15);
+  sluicePortalHitBox.userData.noCastShadow = true;
+
   sluiceGroup.add(
     sluiceBackWall,
+    sluicePassage,
     sluicePillarL,
     sluicePillarR,
     sluiceLintel,
     gatePanel,
     wheelGroup,
     sluiceStep,
+    sluicePortalHitBox,
   );
   group.add(sluiceGroup);
   addContactShadow(
@@ -501,6 +521,25 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
     2.9,
     1.6,
   );
+
+  let sluiceSyncedOnce = false;
+  let sluiceOpened = false;
+  let sluiceOpenProgress = 0;
+
+  const sluicePortal: PortalAnchor = {
+    targetBiomeId: 'sluice_dungeon',
+    portalId: 'wild_forest_ne_to_sluice_dungeon',
+    exitDirection: { x: 0, z: -1 },
+    label: '进入：旧水闸暗渠',
+    position: new THREE.Vector3(
+      FOREST_SLUICE_PORTAL_POS.x,
+      FOREST_SLUICE_PORTAL_POS.y,
+      FOREST_SLUICE_PORTAL_POS.z,
+    ),
+    interactRadius: FOREST_SLUICE_PORTAL_RADIUS,
+    hitMeshes: [sluicePortalHitBox, sluicePillarL, sluicePillarR, sluiceLintel],
+    isAvailable: () => sluiceOpened,
+  };
 
   // --- 5. Three Wandering 24x32 Pixel Enemy Standees ---
   interface EnemyPatrolRunner {
@@ -536,11 +575,12 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
       ),
       interactRadius: 2.05,
       hitMeshes: [gatePanel, wheelRing, socketNut, sluicePillarL, sluicePillarR],
+      isAvailable: () => !sluiceOpened,
     },
   ];
 
   const enemyGeo = trackGeo(new THREE.PlaneGeometry(0.84, 1.12));
-  const getSpriteForTemplate = (id: 'thorn_boar' | 'moss_beetle' | 'mist_moth') => {
+  const getSpriteForTemplate = (id: string) => {
     if (id === 'thorn_boar') return forestTex.enemyBoarSprite;
     if (id === 'moss_beetle') return forestTex.enemyBeetleSprite;
     return forestTex.enemyMothSprite;
@@ -581,7 +621,10 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
 
     const runner: EnemyPatrolRunner = {
       specId: spec.id,
-      templateId: spec.enemyTemplateId,
+      templateId:
+        spec.enemyTemplateId === 'thorn_boar' || spec.enemyTemplateId === 'moss_beetle'
+          ? spec.enemyTemplateId
+          : 'mist_moth',
       root,
       mesh,
       shadow,
@@ -758,8 +801,8 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
     ]),
   );
 
-  // --- 7. Accurate Obstacle AABBs ---
-  const obstacles: ObstacleRect[] = [
+  // --- 7. Accurate Obstacle AABBs (sluice gate swaps in-place when unlocked) ---
+  const baseObstacles: ObstacleRect[] = [
     // Upper NE terrace retaining walls (only staircase x = 2.0..4.8 open)
     { minX: 1.45, maxX: 1.85, minZ: -9.0, maxZ: -2.2 },
     { minX: 4.95, maxX: 13.0, minZ: -2.65, maxZ: -2.2 },
@@ -779,9 +822,31 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
     { minX: -0.32, maxX: 0.72, minZ: 5.32, maxZ: 6.28 },
     { minX: 10.05, maxX: 11.15, minZ: 0.72, maxZ: 1.68 },
     { minX: 2.08, maxX: 3.12, minZ: -8.24, maxZ: -7.36 },
-    // Stage 18 sluice gate landmark
-    { minX: 8.65, maxX: 10.95, minZ: -7.15, maxZ: -5.65 },
   ];
+  const sluiceClosedBlocker: ObstacleRect = { minX: 8.65, maxX: 10.95, minZ: -7.15, maxZ: -5.65 };
+  const sluiceOpenPillars: ObstacleRect[] = [
+    { minX: 8.65, maxX: 9.12, minZ: -6.95, maxZ: -6.0 },
+    { minX: 10.48, maxX: 10.95, minZ: -6.95, maxZ: -6.0 },
+    { minX: 8.65, maxX: 10.95, minZ: -7.35, maxZ: -6.82 },
+  ];
+  const obstacles: ObstacleRect[] = [...baseObstacles, sluiceClosedBlocker];
+
+  const rebuildSluiceObstacles = () => {
+    obstacles.length = 0;
+    obstacles.push(...baseObstacles);
+    if (sluiceOpened) {
+      obstacles.push(...sluiceOpenPillars);
+    } else {
+      obstacles.push(sluiceClosedBlocker);
+    }
+  };
+
+  const applySluiceGatePose = (p: number) => {
+    const eased = 1 - Math.pow(1 - THREE.MathUtils.clamp(p, 0, 1), 3);
+    gatePanel.position.x = 1.32 * eased;
+    wheelGroup.position.x = 1.32 * eased;
+    wheelGroup.rotation.z = -Math.PI * 2.25 * eased;
+  };
 
   const gridSpec: GridSpec = {
     originX: -4.0,
@@ -801,11 +866,26 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
     lampLightPositions: [],
     emissiveBulbs: [],
     portal: westPortal,
-    portals: [westPortal],
+    portals: [westPortal, sluicePortal],
     anomalyPosition: new THREE.Vector3(0, 0, 0),
     anomalies: [],
     interactables,
     roamingEnemies,
+    syncWorldState({ forestSluiceOpened }) {
+      const wantOpen = Boolean(forestSluiceOpened);
+      if (!sluiceSyncedOnce) {
+        sluiceSyncedOnce = true;
+        sluiceOpened = wantOpen;
+        sluiceOpenProgress = wantOpen ? 1 : 0;
+        applySluiceGatePose(sluiceOpenProgress);
+        rebuildSluiceObstacles();
+        return;
+      }
+      if (wantOpen !== sluiceOpened) {
+        sluiceOpened = wantOpen;
+        rebuildSluiceObstacles();
+      }
+    },
     getElevation: getForestElevation,
     platformBounds: {
       minX: -12.6,
@@ -829,6 +909,13 @@ export function buildForestDiorama(_sharedTextures: PixelTextures): BiomeDiorama
       const wind = weatherState.windStrength;
       breezePhase += stepDt * (0.75 + 0.25 * wind);
       const swayMul = Math.min(1.85, wind);
+
+      const targetSluice = sluiceOpened ? 1 : 0;
+      if (Math.abs(sluiceOpenProgress - targetSluice) > 0.001) {
+        const dir = targetSluice > sluiceOpenProgress ? 1 : -1;
+        sluiceOpenProgress = THREE.MathUtils.clamp(sluiceOpenProgress + dir * stepDt * 1.18, 0, 1);
+        applySluiceGatePose(sluiceOpenProgress);
+      }
 
       backdrop.update(elapsed, camera, wind, stepDt);
       pixelTrees.update(elapsed, wind, stepDt);

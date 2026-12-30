@@ -223,8 +223,10 @@ function makeUnit(overrides: Partial<OverworldCombatant> & { id: string; name: s
 // 4. Full multi-round encounters: VICTORY, DEFEAT, and RETREATED + ClashEventLog chronological checks
 {
   assert.deepEqual(Object.keys(OVERWORLD_ENEMY_TEMPLATES).sort(), [
+    'bronze_automaton',
     'mist_moth',
     'moss_beetle',
+    'sluice_crab',
     'thorn_boar',
   ]);
 

@@ -1,12 +1,12 @@
 import type { EquipmentId, RpgLoadoutMap } from './types';
 
-export type KeyItemId = 'flour_slip' | 'brass_wrench';
+export type KeyItemId = 'flour_slip' | 'brass_wrench' | 'brass_pressure_charm';
 
 export interface KeyItemMeta {
   id: KeyItemId;
   name: string;
   clue: string;
-  iconKind: 'slip' | 'wrench';
+  iconKind: 'slip' | 'wrench' | 'charm';
   keepPermanent: boolean;
 }
 
@@ -21,8 +21,15 @@ export const KEY_ITEMS_LIST: ReadonlyArray<KeyItemMeta> = [
   {
     id: 'brass_wrench',
     name: '六角黄铜扳手',
-    clue: '周叔归还的专用重型黄铜扳手，能拧开风车草坡大风车旁锈死的铁皮检修箱。',
+    clue: '周叔归还的专用重型黄铜扳手，能拧开风车草坡的旧检修箱以及林地与暗渠里的六角水闸阀门。',
     iconKind: 'wrench',
+    keepPermanent: true,
+  },
+  {
+    id: 'brass_pressure_charm',
+    name: '黄铜稳压徽章',
+    clue: '旧水闸暗渠守关宝箱所得的精密稳压铜徽：表世界交锋开局全队士气 +5（不影响深层推演）。',
+    iconKind: 'charm',
     keepPermanent: true,
   },
 ];

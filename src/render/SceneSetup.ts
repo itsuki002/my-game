@@ -27,6 +27,7 @@ function buildSceneFog(atm: BiomeDefinition['atmosphere']): THREE.Fog | THREE.Fo
 }
 
 function isOverworldBiome(id: BiomeDefinition['id']): boolean {
+  // Outdoor weather (rain/leaves/gust tint) runs exclusively in outdoor overworld biomes.
   return id === 'town' || id === 'meadow' || id === 'north_city' || id === 'wild_forest';
 }
 

@@ -34,18 +34,20 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 }
 
 // 1. Overworld whitelist strictly excludes station & library
-assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow', 'north_city', 'wild_forest']);
-assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow', 'north_city', 'wild_forest']);
+assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow', 'north_city', 'wild_forest', 'sluice_dungeon']);
+assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow', 'north_city', 'wild_forest', 'sluice_dungeon']);
 assert.equal(isOverworldRegion('sunny_town'), true);
 assert.equal(isOverworldRegion('windmill_meadow'), true);
 assert.equal(isOverworldRegion('north_city'), true);
 assert.equal(isOverworldRegion('wild_forest'), true);
+assert.equal(isOverworldRegion('sluice_dungeon'), true);
 assert.equal(isOverworldRegion('station'), false);
 assert.equal(isOverworldRegion('library'), false);
 assert.equal(isOverworldBiomeId('town'), true);
 assert.equal(isOverworldBiomeId('meadow'), true);
 assert.equal(isOverworldBiomeId('north_city'), true);
 assert.equal(isOverworldBiomeId('wild_forest'), true);
+assert.equal(isOverworldBiomeId('sluice_dungeon'), true);
 assert.equal(isOverworldBiomeId('station'), false);
 assert.equal(isOverworldBiomeId('library'), false);
 assert.equal(getOverworldRegionByBiomeId('station'), null);
@@ -54,6 +56,7 @@ assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.town], 'town');
 assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.meadow], 'meadow');
 assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.north_city], 'north_city');
 assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.wild_forest], 'wild_forest');
+assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.sluice_dungeon], 'sluice_dungeon');
 
 // 2. Bidirectional portal topology & paired bridgehead spawn facings
 const toMeadow = resolveOverworldPortal('sunny_town', 'town_east_to_meadow');
