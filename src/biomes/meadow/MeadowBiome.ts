@@ -9,6 +9,15 @@ import type {
   BiomeDioramaResult,
   WorldInteractable,
 } from '../BiomeTypes';
+import {
+  type AtmosphereEffectHandle,
+  UNIFIED_WIND,
+  createDandelionPool,
+  createDappledShadows,
+  createGodRays,
+  createTerracedCloudShadow,
+  createWaterDepthLayer,
+} from '../../render/AtmosphereEffects';
 import { MEADOW_SKY_TOP_HEX, createMeadowBackdrop } from './MeadowBackdrop';
 import { generateMeadowTextures } from './MeadowTextures';
 
@@ -495,7 +504,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   // North-south sparkling sunlit brook flowing under the west bridge (z = -8.0..+8.0)
   const brookBedMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#24596b', roughness: 0.9, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ color: '#2f7082', roughness: 0.9, metalness: 0.04 }),
   );
   const brookBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.8, 0.1, 16.0)), brookBedMat);
   brookBed.position.set(-13.4, -0.78, 0);
@@ -510,13 +519,15 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       emissiveIntensity: 0.16,
       roughness: 0.42,
       metalness: 0.05,
-      opacity: 0.88,
+      opacity: 0.68,
       transparent: true,
+      depthWrite: false,
     }),
   );
   const brookPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.8, 16.0)), brookMat);
   brookPlane.rotation.x = -Math.PI / 2;
   brookPlane.position.set(-13.4, -0.35, 0);
+  brookPlane.renderOrder = 1;
   brookPlane.userData.noCastShadow = true;
   westBridgeGroup.add(brookPlane);
 
@@ -867,13 +878,102 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const brookGlintPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.8, 16.0)), brookGlintMat);
   brookGlintPlane.rotation.x = -Math.PI / 2;
   brookGlintPlane.position.set(-13.4, -0.335, 0);
-  brookGlintPlane.renderOrder = 2;
+  brookGlintPlane.renderOrder = 3;
   brookGlintPlane.castShadow = false;
   brookGlintPlane.receiveShadow = false;
   group.add(brookGlintPlane);
 
   const backdrop = createMeadowBackdrop();
   group.add(backdrop.group);
+
+  // --- 7b. Stage 14.2 Atmosphere & Living Meadow (mounted after shadow traversal -> 0 castShadow) ---
+  const atmosphereEffects: AtmosphereEffectHandle[] = [];
+  const mountEffect = (eff: AtmosphereEffectHandle) => {
+    atmosphereEffects.push(eff);
+    group.add(eff.group);
+  };
+
+  mountEffect(
+    createGodRays([
+      { x: -6.2, y: 3.6, z: -2.4, width: 2.3, height: 8.2, opacity: 0.068, phase: 0.3 },
+      { x: -1.6, y: 4.1, z: 3.6, width: 2.1, height: 8.0, opacity: 0.066, phase: 1.8 },
+      { x: 2.8, y: 4.4, z: -3.2, width: 2.3, height: 8.2, opacity: 0.074, phase: 3.1 },
+      { x: 9.6, y: 5.2, z: 1.2, width: 2.5, height: 8.6, opacity: 0.078, phase: 4.6 },
+    ]),
+  );
+
+  // Single merged BufferGeometry cloud shadow strictly hugging all 3 terrace elevations & brook
+  mountEffect(
+    createTerracedCloudShadow(
+      [
+        { minX: -24.5, maxX: -15.85, minZ: -7.95, maxZ: 7.95, y: 0.024 }, // west bank
+        { minX: -15.75, maxX: -11.05, minZ: -7.95, maxZ: 7.95, y: -0.326 }, // west brook
+        { minX: -10.95, maxX: -2.55, minZ: -7.95, maxZ: 7.95, y: 0.024 }, // Tier 1
+        { minX: -0.45, maxX: 4.15, minZ: -7.95, maxZ: 7.95, y: 0.774 }, // Tier 2 main
+        { minX: -2.45, maxX: -0.45, minZ: -7.95, maxZ: -0.85, y: 0.774 }, // Stair 1 north wing
+        { minX: -2.45, maxX: -0.45, minZ: 2.25, maxZ: 7.95, y: 0.774 }, // Stair 1 south wing
+        { minX: 6.05, maxX: 23.5, minZ: -7.95, maxZ: 7.95, y: 1.474 }, // Tier 3 + east wing
+        { minX: 4.25, maxX: 6.05, minZ: -7.95, maxZ: -1.65, y: 1.474 }, // Stair 2 north wing
+        { minX: 4.25, maxX: 6.05, minZ: 1.45, maxZ: 7.95, y: 1.474 }, // Stair 2 south wing
+      ],
+      { opacity: 0.075 },
+    ),
+  );
+
+  // Dappled tree shadows grounded precisely to each terrace elevation (0.0 / 0.75 / 1.45)
+  mountEffect(
+    createDappledShadows([
+      { x: -4.2, y: 0.014, z: -4.8, rx: 2.0, rz: 1.7, opacity: 0.16, phase: 0.0 },
+      { x: -6.5, y: 0.014, z: 5.7, rx: 2.1, rz: 1.7, opacity: 0.16, phase: 1.4 },
+      { x: 0.8, y: 0.764, z: -5.8, rx: 2.1, rz: 1.7, opacity: 0.16, phase: 2.5 },
+      { x: 2.5, y: 0.764, z: 5.7, rx: 1.9, rz: 1.6, opacity: 0.16, phase: 3.7 },
+      { x: 9.7, y: 1.464, z: 5.4, rx: 2.0, rz: 1.7, opacity: 0.16, phase: 4.9 },
+    ]),
+  );
+
+  // West brook depth: 2 swimming fish, bank/pier white foam, 4 leaves drifting North -> South (+Z)
+  mountEffect(
+    createWaterDepthLayer({
+      fish: [
+        { minX: -14.8, maxX: -12.0, minZ: -6.5, maxZ: -1.5, y: -0.6, speed: 0.34, axis: 'z', phase: 0.4, size: 1.0 },
+        { minX: -14.8, maxX: -12.0, minZ: 2.4, maxZ: 6.8, y: -0.6, speed: 0.29, axis: 'z', phase: 2.6, size: 0.95 },
+      ],
+      foamStrips: [
+        { x: -11.18, y: -0.342, z: -3.6, w: 5.4, d: 0.24, rotY: Math.PI / 2, phase: 0.2 },
+        { x: -11.18, y: -0.342, z: 4.6, w: 5.4, d: 0.24, rotY: Math.PI / 2, phase: 1.3 },
+        { x: -15.62, y: -0.342, z: 0.0, w: 13.5, d: 0.24, rotY: Math.PI / 2, phase: 2.4 },
+        { x: -11.65, y: -0.342, z: 0.6, w: 2.4, d: 0.26, rotY: Math.PI / 2, phase: 3.5 },
+        { x: -15.35, y: -0.342, z: 0.6, w: 2.4, d: 0.26, rotY: Math.PI / 2, phase: 4.2 },
+      ],
+      leaves: {
+        count: 4,
+        minX: -15.1,
+        maxX: -11.7,
+        minZ: -7.5,
+        maxZ: 7.5,
+        y: -0.339,
+        velX: 0.0,
+        velZ: 0.44,
+        seed: 6213,
+      },
+    }),
+  );
+
+  // Wind-borne dandelion fluff (14) & pale-green grass bits (6) matching UNIFIED_WIND & windmill feel
+  mountEffect(
+    createDandelionPool({
+      count: 20,
+      minX: -11.5,
+      maxX: 12.5,
+      minZ: -7.8,
+      maxZ: 7.8,
+      minY: 0.35,
+      maxY: 4.8,
+      getGroundY: getMeadowElevation,
+    }),
+  );
+
+  const swayDummy = new THREE.Object3D();
 
   // --- 8. Walkability Obstacle AABBs (keeping stairs, west gate, windmill loop & chest wide open) ---
   const obstacles: ObstacleRect[] = [
@@ -946,11 +1046,53 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       trackTopY: 0.0,
     },
     update(elapsed: number, camera?: THREE.Camera, dt?: number) {
+      const stepDt = dt ?? 0.016;
       brookTex.offset.y = (elapsed * 0.045) % 1;
       brookGlintTex.offset.y = (elapsed * 0.064) % 1;
       brookGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.2 + 0.6) * 0.14;
-      sailHub.rotation.z -= (dt ?? 0.016) * 0.62;
+      sailHub.rotation.z -= stepDt * 0.62;
       backdrop.update(elapsed, camera);
+      for (const eff of atmosphereEffects) {
+        eff.update(elapsed, stepDt, camera);
+      }
+
+      // Unified gentle wind sway on tree crowns (preserves applyOccluderCutout materials)
+      for (let i = 0; i < meadowTreeCoords.length; i++) {
+        const [tx, ty, tz, s] = meadowTreeCoords[i];
+        const phase = i * 0.75 + tx * 0.25 + tz * 0.15;
+        const sway = Math.sin(elapsed * 1.55 + phase) * 0.032;
+        const lowX = tx + UNIFIED_WIND.dirX * sway * 0.6;
+        const lowZ = tz + UNIFIED_WIND.dirZ * sway * 0.6;
+        swayDummy.position.set(lowX, ty + 0.98 * s, lowZ);
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 0.8, i * 0.8, -UNIFIED_WIND.dirX * sway * 0.8);
+        swayDummy.scale.set(s, s, s);
+        swayDummy.updateMatrix();
+        coneLowInst.setMatrixAt(i, swayDummy.matrix);
+
+        const topX = tx + UNIFIED_WIND.dirX * sway * 1.35;
+        const topZ = tz + UNIFIED_WIND.dirZ * sway * 1.35;
+        swayDummy.position.set(topX, ty + 1.46 * s, topZ);
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 1.3, i * 0.8 + 0.5, -UNIFIED_WIND.dirX * sway * 1.3);
+        swayDummy.updateMatrix();
+        coneTopInst.setMatrixAt(i, swayDummy.matrix);
+      }
+      coneLowInst.instanceMatrix.needsUpdate = true;
+      coneTopInst.instanceMatrix.needsUpdate = true;
+
+      // Gentle breeze ripple across wildflowers
+      for (let i = 0; i < flowerSpots.length; i++) {
+        const [fx, fy, fz] = flowerSpots[i];
+        const fSway = Math.sin(elapsed * 2.3 + i * 0.9 + fx * 0.4) * 0.08;
+        swayDummy.position.set(fx + UNIFIED_WIND.dirX * fSway * 0.18, fy + 0.06, fz + UNIFIED_WIND.dirZ * fSway * 0.18);
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * fSway, i * 0.6, -UNIFIED_WIND.dirX * fSway);
+        swayDummy.scale.set(1, 1, 1);
+        swayDummy.updateMatrix();
+        flowerInst.setMatrixAt(i, swayDummy.matrix);
+      }
+      flowerInst.instanceMatrix.needsUpdate = true;
+
+      // Slight signpost breeze rock
+      signBoard.rotation.z = Math.sin(elapsed * 2.1 + 0.4) * 0.028;
 
       if (camera) {
         npcRoot.rotation.y = Math.atan2(
@@ -958,6 +1100,11 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
           camera.position.z - npcRoot.position.z,
         );
       }
+      // Chen Bo bottom-anchored breathing (scale.y in 1.00..1.028, boots pinned at y = 0)
+      const breathS = 1.014 + Math.sin(elapsed * 2.25 + 0.9) * 0.014;
+      npcMesh.scale.y = breathS;
+      npcMesh.position.y = 0.51 * breathS;
+
       npcBubble.position.y = 1.26 + Math.sin(elapsed * 2.5 + 0.7) * 0.045;
       if (chestShimmer.visible) {
         chestShimmer.position.y = 0.7 + Math.sin(elapsed * 2.8) * 0.05;
@@ -966,6 +1113,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     dispose() {
       backdrop.dispose();
+      for (const eff of atmosphereEffects) eff.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();
       });
@@ -1000,7 +1148,7 @@ export const meadowBiome: BiomeDefinition = {
     pointLightColor: '#ffe0a8',
     pointLightIntensity: 0.0,
     pointLightDistance: 1,
-    particleMode: 'sunny_breeze',
+    particleMode: 'none',
     shadowExtent: 14.5,
     particleBounds: {
       minX: -10.5,

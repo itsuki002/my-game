@@ -15,6 +15,17 @@ import type {
   TacticalZone,
   WorldInteractable,
 } from '../BiomeTypes';
+import {
+  type AtmosphereEffectHandle,
+  UNIFIED_WIND,
+  createAmbientMotePool,
+  createButterflyPool,
+  createChimneySmokePool,
+  createDappledShadows,
+  createGodRays,
+  createTerracedCloudShadow,
+  createWaterDepthLayer,
+} from '../../render/AtmosphereEffects';
 import { TOWN_SKY_TOP_HEX, createTownBackdrop } from './TownBackdrop';
 import { generateTownTextures } from './TownTextures';
 
@@ -331,7 +342,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     new THREE.MeshStandardMaterial({ color: '#433935', roughness: 0.95, metalness: 0.0 }),
   );
   const riverbedMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#24596b', roughness: 0.9, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ color: '#2f7082', roughness: 0.9, metalness: 0.04 }),
   );
   const waterMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -341,8 +352,9 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       emissiveIntensity: 0.18,
       roughness: 0.42,
       metalness: 0.05,
-      opacity: 0.86,
+      opacity: 0.66,
       transparent: true,
+      depthWrite: false,
     }),
   );
   // Daytime windows reflect cool sky softly (no strong night emissive glow)
@@ -434,6 +446,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const waterPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(26.0, 2.8)), waterMat);
   waterPlane.rotation.x = -Math.PI / 2;
   waterPlane.position.set(0, -0.35, 1.6);
+  waterPlane.renderOrder = 1;
   waterPlane.userData.noCastShadow = true;
   group.add(waterPlane);
 
@@ -933,13 +946,15 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       emissiveIntensity: 0.16,
       roughness: 0.42,
       metalness: 0.05,
-      opacity: 0.86,
+      opacity: 0.68,
       transparent: true,
+      depthWrite: false,
     }),
   );
   const eastBrook = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.6, 9.8)), eastBrookMat);
   eastBrook.rotation.x = -Math.PI / 2;
   eastBrook.position.set(15.3, -0.35, 5.1);
+  eastBrook.renderOrder = 1;
   eastBrook.userData.noCastShadow = true;
   eastExitGroup.add(eastBrook);
 
@@ -1083,6 +1098,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   const billboardNodes: THREE.Object3D[] = [];
   const animatedBubbles: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
+  const breathingNpcs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
 
   const createNpcStandee = (
     tex: THREE.CanvasTexture,
@@ -1116,6 +1132,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     group.add(root);
     billboardNodes.push(root);
     animatedBubbles.push({ mesh: bubble, baseY: 1.24, phase });
+    breathingNpcs.push({ mesh, phase });
     return { root, hitMesh: mesh, bubble };
   };
 
@@ -1138,7 +1155,26 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const shopAwningB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.07, 0.68)), awningStripeMat);
   shopAwningB.position.set(-0.04, 1.48, 0.32);
   shopAwningB.rotation.z = 0.28;
-  shopGroup.add(shopCounter, shopTop, shopPostA, shopPostB, shopAwningA, shopAwningB);
+
+  // Hanging wooden shop sign swinging softly from awning underside (pivot at top bar)
+  const shopHangSignGroup = new THREE.Group();
+  shopHangSignGroup.position.set(-0.42, 1.32, -0.32);
+  const shopHangRopeGeo = trackGeo(new THREE.BoxGeometry(0.025, 0.14, 0.025));
+  const shopHangRopeL = new THREE.Mesh(shopHangRopeGeo, ironMat);
+  shopHangRopeL.position.set(0, -0.07, -0.1);
+  shopHangRopeL.userData.noCastShadow = true;
+  const shopHangRopeR = new THREE.Mesh(shopHangRopeGeo, ironMat);
+  shopHangRopeR.position.set(0, -0.07, 0.1);
+  shopHangRopeR.userData.noCastShadow = true;
+  const shopHangBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.22, 0.32)), woodBoardMat);
+  shopHangBoard.position.set(0, -0.22, 0);
+  shopHangBoard.userData.noCastShadow = true;
+  const shopHangTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.06, 0.24)), awningMat);
+  shopHangTrim.position.set(0, -0.22, 0);
+  shopHangTrim.userData.noCastShadow = true;
+  shopHangSignGroup.add(shopHangRopeL, shopHangRopeR, shopHangBoard, shopHangTrim);
+
+  shopGroup.add(shopCounter, shopTop, shopPostA, shopPostB, shopAwningA, shopAwningB, shopHangSignGroup);
   group.add(shopGroup);
   addContactShadow(group, 8.62, 0.012, 5.5, 1.05, 1.55);
 
@@ -1406,6 +1442,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const westWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13.0, 2.8)), waterMat);
   westWater.rotation.x = -Math.PI / 2;
   westWater.position.set(-19.5, -0.35, 1.6);
+  westWater.renderOrder = 1;
   const westCurbGeo = trackGeo(new THREE.BoxGeometry(13.0, 0.14, 0.24));
   const westNorthCurb = new THREE.Mesh(westCurbGeo, stoneTrimMat);
   westNorthCurb.position.set(-19.5, -0.02, 0.12);
@@ -1463,28 +1500,173 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const mainRiverGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(26.0, 2.8)), waterGlintMat);
   mainRiverGlint.rotation.x = -Math.PI / 2;
   mainRiverGlint.position.set(0, -0.335, 1.6);
-  mainRiverGlint.renderOrder = 2;
+  mainRiverGlint.renderOrder = 3;
   mainRiverGlint.castShadow = false;
   mainRiverGlint.receiveShadow = false;
 
   const westRiverGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13.0, 2.8)), waterGlintMat);
   westRiverGlint.rotation.x = -Math.PI / 2;
   westRiverGlint.position.set(-19.5, -0.335, 1.6);
-  westRiverGlint.renderOrder = 2;
+  westRiverGlint.renderOrder = 3;
   westRiverGlint.castShadow = false;
   westRiverGlint.receiveShadow = false;
 
   const eastBrookGlint = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.6, 9.8)), eastBrookGlintMat);
   eastBrookGlint.rotation.x = -Math.PI / 2;
   eastBrookGlint.position.set(15.3, -0.335, 5.1);
-  eastBrookGlint.renderOrder = 2;
+  eastBrookGlint.renderOrder = 3;
   eastBrookGlint.castShadow = false;
   eastBrookGlint.receiveShadow = false;
 
   group.add(mainRiverGlint, westRiverGlint, eastBrookGlint);
 
+  // Small roadside pixel flowers along south banks, planter edge & plateau path (butterfly anchors + breeze sway)
+  const townFlowerSpots: Array<[number, number, number, string]> = [
+    [-1.05, 0.0, 7.65, '#fff5c2'], [-0.08, 0.0, 8.35, '#ffd6de'], [-7.9, 0.0, 8.3, '#fff5c2'],
+    [-6.6, 0.0, 8.6, '#e8f4ff'], [-4.2, 0.0, 8.75, '#ffd6de'], [6.4, 0.0, 4.15, '#fff5c2'],
+    [7.15, 0.0, 4.65, '#ffd6de'], [7.8, 0.0, 8.2, '#e8f4ff'], [9.8, 0.0, 8.35, '#fff5c2'],
+    [-2.8, 0.8, -3.55, '#fff5c2'], [1.9, 0.8, -3.65, '#ffd6de'], [3.3, 0.8, -3.55, '#e8f4ff'],
+    [7.6, 0.8, -3.55, '#fff5c2'], [9.1, 0.8, -3.7, '#ffd6de'],
+  ];
+  const townFlowerGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.1, 0.12));
+  const townFlowerMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, metalness: 0.0 }),
+  );
+  const townFlowerInst = new THREE.InstancedMesh(townFlowerGeo, townFlowerMat, townFlowerSpots.length);
+  const flowerColorTmp = new THREE.Color();
+  const swayDummy = new THREE.Object3D();
+  townFlowerSpots.forEach(([fx, fy, fz, col], i) => {
+    swayDummy.position.set(fx, fy + 0.055, fz);
+    swayDummy.rotation.set(0, i * 0.55, 0);
+    swayDummy.scale.set(1, 1, 1);
+    swayDummy.updateMatrix();
+    townFlowerInst.setMatrixAt(i, swayDummy.matrix);
+    flowerColorTmp.set(col);
+    townFlowerInst.setColorAt(i, flowerColorTmp);
+  });
+  townFlowerInst.instanceMatrix.needsUpdate = true;
+  if (townFlowerInst.instanceColor) townFlowerInst.instanceColor.needsUpdate = true;
+  townFlowerInst.castShadow = false;
+  townFlowerInst.receiveShadow = true;
+  group.add(townFlowerInst);
+
   const backdrop = createTownBackdrop();
   group.add(backdrop.group);
+
+  // --- 13c. Stage 14.2 Atmosphere & Living Town (mounted after shadow traversal -> 0 castShadow) ---
+  const atmosphereEffects: AtmosphereEffectHandle[] = [];
+  const mountEffect = (eff: AtmosphereEffectHandle) => {
+    atmosphereEffects.push(eff);
+    group.add(eff.group);
+  };
+
+  // 4 slanted afternoon God-Rays avoiding spawn (-0.2, 4.4) & NPC faces
+  mountEffect(
+    createGodRays([
+      { x: -6.8, y: 3.6, z: 5.2, width: 2.3, height: 8.2, opacity: 0.066, phase: 0.2 },
+      { x: -3.8, y: 3.5, z: 1.2, width: 2.1, height: 8.0, opacity: 0.072, phase: 1.7 },
+      { x: 3.4, y: 3.8, z: 2.2, width: 2.4, height: 8.4, opacity: 0.076, phase: 3.0 },
+      { x: 6.2, y: 4.4, z: -4.6, width: 2.2, height: 8.2, opacity: 0.064, phase: 4.4 },
+    ]),
+  );
+
+  // Single merged BufferGeometry cloud shadow across south plaza, promenade, plateau & river (1 Draw Call)
+  mountEffect(
+    createTerracedCloudShadow(
+      [
+        { minX: -24, maxX: 24, minZ: 3.05, maxZ: 9.95, y: 0.024 },
+        { minX: -24, maxX: 24, minZ: -0.98, maxZ: 0.18, y: 0.024 },
+        { minX: -24, maxX: 24, minZ: -9.95, maxZ: -3.05, y: 0.824 },
+        { minX: -24, maxX: 13.0, minZ: 0.25, maxZ: 2.95, y: -0.326 },
+      ],
+      { opacity: 0.075 },
+    ),
+  );
+
+  // 6 swaying dappled tree shadows on south plaza (0.014) and north plateau (0.814)
+  mountEffect(
+    createDappledShadows([
+      { x: -3.0, y: 0.014, z: 4.6, rx: 1.9, rz: 1.6, opacity: 0.16, phase: 0.1 },
+      { x: 7.3, y: 0.014, z: 4.5, rx: 1.8, rz: 1.5, opacity: 0.16, phase: 1.2 },
+      { x: -8.8, y: 0.014, z: 8.2, rx: 2.1, rz: 1.7, opacity: 0.16, phase: 2.3 },
+      { x: 8.5, y: 0.014, z: 8.1, rx: 2.0, rz: 1.6, opacity: 0.16, phase: 3.4 },
+      { x: 2.4, y: 0.814, z: -4.1, rx: 1.9, rz: 1.6, opacity: 0.16, phase: 4.5 },
+      { x: -7.4, y: 0.814, z: -8.1, rx: 2.1, rz: 1.7, opacity: 0.16, phase: 5.4 },
+    ]),
+  );
+
+  // Layered river depth: fake pixel reflections, 3 swimming fish, pier/quay foam, 5 drifting leaves & fisherman bobber
+  mountEffect(
+    createWaterDepthLayer({
+      reflections: [
+        { x: 0.0, y: -0.5, z: 1.6, w: 3.4, d: 2.4, kind: 'bridge', opacity: 0.5 },
+        { x: -6.2, y: -0.5, z: 1.15, w: 3.2, d: 1.5, kind: 'roof', opacity: 0.48 },
+        { x: 5.4, y: -0.5, z: 1.15, w: 3.2, d: 1.5, kind: 'roof', opacity: 0.48 },
+      ],
+      fish: [
+        { minX: -10.5, maxX: -2.2, minZ: 0.8, maxZ: 2.3, y: -0.6, speed: 0.34, axis: 'x', phase: 0.2, size: 1.0 },
+        { minX: 2.2, maxX: 8.5, minZ: 0.7, maxZ: 2.3, y: -0.6, speed: 0.3, axis: 'x', phase: 2.1, size: 0.94 },
+        { minX: 6.5, maxX: 12.0, minZ: 0.9, maxZ: 2.2, y: -0.6, speed: 0.27, axis: 'x', phase: 4.0, size: 1.05 },
+      ],
+      foamStrips: [
+        { x: 0, y: -0.342, z: 0.62, w: 3.0, d: 0.28, phase: 0.0 },
+        { x: 0, y: -0.342, z: 2.58, w: 3.0, d: 0.28, phase: 1.1 },
+        { x: -7.0, y: -0.342, z: 0.3, w: 9.5, d: 0.22, phase: 2.0 },
+        { x: 7.0, y: -0.342, z: 0.3, w: 9.5, d: 0.22, phase: 2.8 },
+        { x: -7.0, y: -0.342, z: 2.9, w: 9.5, d: 0.22, phase: 3.6 },
+        { x: 7.0, y: -0.342, z: 2.9, w: 9.5, d: 0.22, phase: 4.4 },
+        { x: 13.65, y: -0.342, z: 4.05, w: 2.3, d: 0.28, rotY: Math.PI / 2, phase: 1.7 },
+        { x: 17.15, y: -0.342, z: 4.05, w: 2.3, d: 0.28, rotY: Math.PI / 2, phase: 2.9 },
+      ],
+      leaves: {
+        count: 5,
+        minX: -12.5,
+        maxX: 12.5,
+        minZ: 0.55,
+        maxZ: 2.65,
+        y: -0.339,
+        velX: -0.42,
+        velZ: 0.0,
+        seed: 3117,
+      },
+      bobber: { x: -2.6, y: -0.337, z: 2.55 },
+    }),
+  );
+
+  // Chimney smoke wisps (pool 10 across 2 visible plateau cottages)
+  mountEffect(
+    createChimneySmokePool(
+      [
+        { x: 1.15, y: 3.48, z: -8.16 },
+        { x: 5.2, y: 3.33, z: -6.56 },
+      ],
+      10,
+    ),
+  );
+
+  // Faint sunlit afternoon dust motes (14)
+  mountEffect(
+    createAmbientMotePool({
+      count: 14,
+      minX: -11.5,
+      maxX: 11.5,
+      minZ: -8.5,
+      maxZ: 8.5,
+      minY: 0.4,
+      maxY: 3.2,
+      color: '#fff7d6',
+      opacity: 0.52,
+      speed: 0.24,
+    }),
+  );
+
+  // Two white pixel butterflies fluttering near flower beds
+  mountEffect(
+    createButterflyPool([
+      { x: -0.5, y: 0.72, z: 7.4, radius: 1.1, phase: 0.4 },
+      { x: 7.2, y: 0.68, z: 4.4, radius: 1.0, phase: 2.9 },
+    ]),
+  );
 
   // --- 14. Complete Collision AABBs (keeping bridge, both stairs, east exit, Slice A & B clear) ---
   const obstacles: ObstacleRect[] = [
@@ -1574,7 +1756,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
-    update(elapsed: number, camera?: THREE.Camera) {
+    update(elapsed: number, camera?: THREE.Camera, dt?: number) {
+      const stepDt = dt ?? 0.016;
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
       eastBrookTex.offset.y = (elapsed * 0.05) % 1;
@@ -1584,6 +1767,62 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       waterGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.1) * 0.14;
       eastBrookGlintMat.opacity = 0.46 + Math.sin(elapsed * 2.4 + 1.1) * 0.14;
       backdrop.update(elapsed, camera);
+      for (const eff of atmosphereEffects) {
+        eff.update(elapsed, stepDt, camera);
+      }
+
+      // Unified gentle wind sway on tree crowns (trunks rigid, applyOccluderCutout intact)
+      for (let i = 0; i < treeCoords.length; i++) {
+        const [tx, ty, tz, s] = treeCoords[i];
+        const phase = i * 0.72 + tx * 0.22 + tz * 0.18;
+        const sway = Math.sin(elapsed * 1.5 + phase) * 0.03;
+        swayDummy.position.set(
+          tx + UNIFIED_WIND.dirX * sway * 0.58,
+          ty + 0.96 * s,
+          tz + UNIFIED_WIND.dirZ * sway * 0.58,
+        );
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 0.75, i * 0.7, -UNIFIED_WIND.dirX * sway * 0.75);
+        swayDummy.scale.set(s, s, s);
+        swayDummy.updateMatrix();
+        coneLowInst.setMatrixAt(i, swayDummy.matrix);
+
+        swayDummy.position.set(
+          tx + UNIFIED_WIND.dirX * sway * 1.3,
+          ty + 1.44 * s,
+          tz + UNIFIED_WIND.dirZ * sway * 1.3,
+        );
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 1.25, i * 0.7 + 0.5, -UNIFIED_WIND.dirX * sway * 1.25);
+        swayDummy.updateMatrix();
+        coneTopInst.setMatrixAt(i, swayDummy.matrix);
+      }
+      coneLowInst.instanceMatrix.needsUpdate = true;
+      coneTopInst.instanceMatrix.needsUpdate = true;
+
+      // Roadside pixel flowers ripple gently in unified breeze
+      for (let i = 0; i < townFlowerSpots.length; i++) {
+        const [fx, fy, fz] = townFlowerSpots[i];
+        const fSway = Math.sin(elapsed * 2.25 + i * 0.85 + fx * 0.35) * 0.08;
+        swayDummy.position.set(
+          fx + UNIFIED_WIND.dirX * fSway * 0.16,
+          fy + 0.055,
+          fz + UNIFIED_WIND.dirZ * fSway * 0.16,
+        );
+        swayDummy.rotation.set(UNIFIED_WIND.dirZ * fSway, i * 0.55, -UNIFIED_WIND.dirX * fSway);
+        swayDummy.scale.set(1, 1, 1);
+        swayDummy.updateMatrix();
+        townFlowerInst.setMatrixAt(i, swayDummy.matrix);
+      }
+      townFlowerInst.instanceMatrix.needsUpdate = true;
+
+      // Cloth awning, hanging shop sign, east signpost, blossoms & trailing vines share UNIFIED_WIND
+      shopAwningA.rotation.z = 0.28 + Math.sin(elapsed * 2.2 + 0.3) * 0.025;
+      shopAwningB.rotation.z = 0.28 + Math.sin(elapsed * 2.2 + 0.7) * 0.025;
+      shopHangSignGroup.rotation.z = Math.sin(elapsed * 2.0 + 0.1) * 0.065;
+      signBoard.rotation.z = Math.sin(elapsed * 2.05 + 0.6) * 0.028;
+      blossom1.rotation.z = Math.sin(elapsed * 2.6 + 0.2) * 0.07;
+      blossom2.rotation.z = Math.sin(elapsed * 2.6 + 1.5) * 0.07;
+      vineB.rotation.z = Math.sin(elapsed * 1.9 + 0.5) * 0.045;
+      vineD.rotation.z = Math.sin(elapsed * 1.9 + 1.7) * 0.045;
 
       for (let i = 0; i < animatedAnomalies.length; i++) {
         const a = animatedAnomalies[i];
@@ -1605,6 +1844,12 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
           );
         }
       }
+      // Overworld NPC staggered bottom-anchored breathing (scale.y in 1.00..1.028, feet pinned at 0)
+      for (const npc of breathingNpcs) {
+        const breathS = 1.014 + Math.sin(elapsed * 2.35 + npc.phase) * 0.014;
+        npc.mesh.scale.y = breathS;
+        npc.mesh.position.y = 0.5 * breathS;
+      }
       for (const b of animatedBubbles) {
         b.mesh.position.y = b.baseY + Math.sin(elapsed * 2.5 + b.phase) * 0.045;
       }
@@ -1621,6 +1866,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     dispose() {
       backdrop.dispose();
+      for (const eff of atmosphereEffects) eff.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();
       });
@@ -1655,7 +1901,7 @@ export const townBiome: BiomeDefinition = {
     pointLightColor: '#ffe0a8',
     pointLightIntensity: 0.55,
     pointLightDistance: 7,
-    particleMode: 'sunny_breeze',
+    particleMode: 'none',
     shadowExtent: 15.5,
     particleBounds: {
       minX: -11.5,

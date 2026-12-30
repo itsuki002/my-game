@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type ParticleMode = 'rain_dust' | 'golden_dust' | 'dusk_mist' | 'sunny_breeze';
+export type ParticleMode = 'rain_dust' | 'golden_dust' | 'dusk_mist' | 'sunny_breeze' | 'none';
 
 export interface AtmosphereBounds {
   minX: number;
@@ -171,6 +171,14 @@ export function createAtmosphereParticles(
   platformEdgeZ = 2.2,
   bounds?: AtmosphereBounds,
 ): AtmosphereHandle {
+  if (mode === 'none') {
+    return {
+      group: new THREE.Group(),
+      update() {},
+      dispose() {},
+    };
+  }
+
   const group = new THREE.Group();
 
   let seed =

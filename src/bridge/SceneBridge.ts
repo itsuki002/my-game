@@ -1471,6 +1471,12 @@ export function createSceneBridge(
     handleFeedback(evt, evt.kind === 'MOVE' && selectedUnitId === 'ally-observer');
   };
 
+  const syncCharacterDustState = () => {
+    character.setDustEnabled(
+      appMode === 'RPG' && mode === 'EXPLORE' && isOverworldBiomeId(ctx.currentBiome.id),
+    );
+  };
+
   const enterTacticalZone = (zoneId?: string) => {
     if (isSwitchingBiome) return;
     if (appMode === 'RPG' && ctx.currentBiome.hasTacticalMode === false) return;
@@ -1525,6 +1531,7 @@ export function createSceneBridge(
     }
 
     mode = 'TACTICAL';
+    syncCharacterDustState();
     const pose = computePresetPose('TACTICAL', w, h, targetZone);
 
     controls.enabled = false;
@@ -1595,6 +1602,7 @@ export function createSceneBridge(
     }
 
     mode = 'EXPLORE';
+    syncCharacterDustState();
     activeConsumableId = null;
     const normalizedStartYaw = Math.atan2(Math.sin(currentYaw), Math.cos(currentYaw));
     yawStepIndex = 0;
@@ -1668,6 +1676,7 @@ export function createSceneBridge(
     setInspectedEnemy(null);
     pressedKeys.clear();
     character.stopMovement();
+    character.setDustEnabled(false);
     forcedPrompt = null;
     setExplorePrompt(null);
 
@@ -1700,6 +1709,7 @@ export function createSceneBridge(
       const targetBiome = getBiome(targetId);
       ctx.loadBiome(targetBiome, { x: spawn.x, z: spawn.z });
       ctx.setObserverPersona('DEFAULT');
+      syncCharacterDustState();
       rpgProfile.setCurrentRegion(toRegion);
       emitRpgProfile();
 
@@ -1756,6 +1766,7 @@ export function createSceneBridge(
     isSwitchingBiome = true;
     pressedKeys.clear();
     character.stopMovement();
+    character.setDustEnabled(false);
     forcedPrompt = null;
     setExplorePrompt(null);
 
@@ -1788,6 +1799,7 @@ export function createSceneBridge(
 
       appMode = 'ROGUELIKE';
       mode = 'TACTICAL';
+      syncCharacterDustState();
       selectedUnitId = 'ally-observer';
       selectedSkill = 'INSIGHT';
       isEchoSummonMode = false;
@@ -1936,6 +1948,7 @@ export function createSceneBridge(
         ctx.loadBiome(getBiome(restore.biomeId), { x: restore.heroX, z: restore.heroZ });
       }
       ctx.setObserverPersona('DEFAULT');
+      syncCharacterDustState();
       syncWorldInteractableVisuals();
 
       const zones = getZonesForCurrentBiome();
@@ -2747,6 +2760,7 @@ export function createSceneBridge(
     }
   };
 
+  syncCharacterDustState();
   ctx.setResizeHook(onResize);
   ctx.setFrameHook(onFrame);
 

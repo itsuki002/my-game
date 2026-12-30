@@ -27,6 +27,8 @@ export interface PixelCharacterHandle {
   setDimmed: (dimmed: boolean) => void;
   setSpriteTexture: (baseTex: THREE.CanvasTexture) => void;
   setFacingWorldDir: (dirX: number, dirZ: number, camera: THREE.Camera) => void;
+  setDustEnabled: (enabled: boolean) => void;
+  clearDust: () => void;
   getPosition: () => THREE.Vector3;
   update: (dt: number, elapsed: number, camera: THREE.Camera) => void;
   dispose: () => void;
@@ -38,6 +40,17 @@ interface RippleState {
   active: boolean;
   age: number;
   duration: number;
+}
+
+interface DustPuffState {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  active: boolean;
+  age: number;
+  duration: number;
+  vx: number;
+  vy: number;
+  vz: number;
 }
 
 const CHAR_WIDTH = 0.75;
@@ -145,6 +158,85 @@ export function createPixelCharacter(
     ripple.mesh.scale.setScalar(0.45);
     ripple.mat.opacity = 0.85;
     ripple.mesh.visible = true;
+  };
+
+  // Fixed 8-puff 2x2 pixel warm-grey footstep dust pool (overworld EXPLORE mode only)
+  const dustCanvas = document.createElement('canvas');
+  dustCanvas.width = 4;
+  dustCanvas.height = 4;
+  const dustCtx = dustCanvas.getContext('2d');
+  if (dustCtx) {
+    dustCtx.imageSmoothingEnabled = false;
+    dustCtx.fillStyle = '#bfb199';
+    dustCtx.fillRect(0, 1, 4, 2);
+    dustCtx.fillRect(1, 0, 2, 4);
+    dustCtx.fillStyle = '#e2d7c2';
+    dustCtx.fillRect(1, 1, 2, 2);
+  }
+  const dustTex = new THREE.CanvasTexture(dustCanvas);
+  dustTex.magFilter = THREE.NearestFilter;
+  dustTex.minFilter = THREE.NearestFilter;
+  dustTex.generateMipmaps = false;
+  dustTex.colorSpace = THREE.SRGBColorSpace;
+  dustTex.needsUpdate = true;
+
+  const dustGeo = new THREE.PlaneGeometry(0.14, 0.14);
+  const dustPool: DustPuffState[] = [];
+  for (let i = 0; i < 8; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: dustTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    const mesh = new THREE.Mesh(dustGeo, mat);
+    mesh.renderOrder = 6;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.visible = false;
+    containerGroup.add(mesh);
+    dustPool.push({ mesh, mat, active: false, age: 0, duration: 0.35, vx: 0, vy: 0.28, vz: 0 });
+  }
+  const dustThresholds = [0.56, 0.68, 0.6, 0.72];
+  let dustEnabled = true;
+  let distSinceLastDust = 0;
+  let dustStepIdx = 0;
+  let nextDustIdx = 0;
+
+  const clearDust = () => {
+    distSinceLastDust = 0;
+    for (const d of dustPool) {
+      d.active = false;
+      d.mesh.visible = false;
+      d.mat.opacity = 0;
+    }
+  };
+
+  const spawnDustStep = (x: number, y: number, z: number, moveDirX: number, moveDirZ: number) => {
+    const count = (dustStepIdx & 1) === 0 ? 1 : 2;
+    for (let k = 0; k < count; k++) {
+      const puff = dustPool[nextDustIdx % dustPool.length];
+      nextDustIdx++;
+      const side = (k === 0 ? 1 : -1) * (count === 2 ? 0.08 : 0.03 * ((dustStepIdx & 2) ? 1 : -1));
+      const perpX = -moveDirZ;
+      const perpZ = moveDirX;
+      puff.active = true;
+      puff.age = 0;
+      puff.duration = 0.35;
+      puff.vx = -moveDirX * 0.14 + perpX * side * 1.4;
+      puff.vy = 0.24 + (k * 0.08 + (dustStepIdx % 3) * 0.02);
+      puff.vz = -moveDirZ * 0.14 + perpZ * side * 1.4;
+      puff.mesh.position.set(
+        x - moveDirX * 0.14 + perpX * side,
+        y + 0.06,
+        z - moveDirZ * 0.14 + perpZ * side,
+      );
+      puff.mesh.scale.setScalar(0.65);
+      puff.mat.opacity = 0.56;
+      puff.mesh.visible = true;
+    }
+    dustStepIdx++;
   };
 
   /** Clamp to platform inset and push cleanly out of obstacle AABBs (circle-vs-AABB). */
@@ -308,10 +400,20 @@ export function createPixelCharacter(
         r.active = false;
         r.mesh.visible = false;
       }
+      clearDust();
       const clamped = resolveWalkablePosition(spawnX, spawnZ);
       root.position.set(clamped.x, activeGetElevation(clamped.x, clamped.z), clamped.z);
       standeeMat.emissiveIntensity = 0.24;
     },
+
+    setDustEnabled(enabled: boolean) {
+      dustEnabled = enabled;
+      if (!enabled) {
+        clearDust();
+      }
+    },
+
+    clearDust,
 
     setDimmed(dimmed: boolean) {
       standeeMat.emissiveIntensity = dimmed ? 0.1 : 0.24;
@@ -473,6 +575,39 @@ export function createPixelCharacter(
         contactDisc.scale.setScalar(1.0);
       }
 
+      // Accumulate walking distance for crisp pixel footstep dust puffs (EXPLORE only, skip snap glides)
+      if (dustEnabled && isMoving && !snapState) {
+        const moved = Math.hypot(vx, vz);
+        if (moved > 0.0005) {
+          distSinceLastDust += moved;
+          const threshold = dustThresholds[dustStepIdx % dustThresholds.length];
+          if (distSinceLastDust >= threshold) {
+            distSinceLastDust -= threshold;
+            spawnDustStep(root.position.x, root.position.y, root.position.z, vx / moved, vz / moved);
+          }
+        }
+      } else if (!isMoving) {
+        distSinceLastDust = Math.min(distSinceLastDust, 0.2);
+      }
+
+      // Tick footstep dust puff pool (rise, expand, fade out in 0.35s)
+      for (const d of dustPool) {
+        if (!d.active) continue;
+        d.age += dt;
+        const t = Math.min(d.age / d.duration, 1);
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        d.mesh.rotation.y = root.rotation.y;
+        d.mesh.scale.setScalar(THREE.MathUtils.lerp(0.65, 1.35, t));
+        d.mat.opacity = 0.56 * (1 - t);
+        if (t >= 1) {
+          d.active = false;
+          d.mesh.visible = false;
+          d.mat.opacity = 0;
+        }
+      }
+
       // Update destination ripple rings
       for (const r of ripples) {
         if (!r.active) continue;
@@ -496,6 +631,9 @@ export function createPixelCharacter(
       contactMat.dispose();
       rippleGeo.dispose();
       for (const r of ripples) r.mat.dispose();
+      dustGeo.dispose();
+      dustTex.dispose();
+      for (const d of dustPool) d.mat.dispose();
     },
   };
 }
