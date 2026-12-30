@@ -13,6 +13,7 @@ export interface PixelCharacterHandle {
   group: THREE.Group;
   moveTo: (worldX: number, worldZ: number) => void;
   setKeyboardDirection: (worldDirX: number, worldDirZ: number) => void;
+  setVirtualJoystickVector: (worldX: number, worldZ: number) => void;
   snapTo: (worldX: number, worldZ: number, duration?: number) => void;
   stopMovement: () => void;
   isCellWalkable: (worldX: number, worldZ: number) => boolean;
@@ -304,6 +305,17 @@ export function createPixelCharacter(
   let blockedTime = 0;
   let keyDirX = 0;
   let keyDirZ = 0;
+  let joyDirX = 0;
+  let joyDirZ = 0;
+  const resolveSplitAxisMove = (
+    prevX: number,
+    prevZ: number,
+    stepX: number,
+    stepZ: number,
+  ): { x: number; z: number } => {
+    const afterX = resolveWalkablePosition(prevX + stepX, prevZ);
+    return resolveWalkablePosition(afterX.x, prevZ + stepZ);
+  };
   let snapState: {
     startX: number;
     startZ: number;
@@ -353,10 +365,29 @@ export function createPixelCharacter(
       }
     },
 
+    setVirtualJoystickVector(worldX: number, worldZ: number) {
+      let x = Number.isFinite(worldX) ? worldX : 0;
+      let z = Number.isFinite(worldZ) ? worldZ : 0;
+      const m = Math.hypot(x, z);
+      if (m > 1) {
+        x /= m;
+        z /= m;
+      }
+      joyDirX = x === 0 ? 0 : x;
+      joyDirZ = z === 0 ? 0 : z;
+      if (joyDirX !== 0 || joyDirZ !== 0) {
+        walkTarget = null;
+        snapState = null;
+        blockedTime = 0;
+      }
+    },
+
     snapTo(worldX: number, worldZ: number, duration = 0.3) {
       walkTarget = null;
       keyDirX = 0;
       keyDirZ = 0;
+      joyDirX = 0;
+      joyDirZ = 0;
       blockedTime = 0;
       const resolved = resolveWalkablePosition(worldX, worldZ);
       snapState = {
@@ -373,6 +404,8 @@ export function createPixelCharacter(
       walkTarget = null;
       keyDirX = 0;
       keyDirZ = 0;
+      joyDirX = 0;
+      joyDirZ = 0;
       blockedTime = 0;
     },
 
@@ -397,6 +430,8 @@ export function createPixelCharacter(
       snapState = null;
       keyDirX = 0;
       keyDirZ = 0;
+      joyDirX = 0;
+      joyDirZ = 0;
       blockedTime = 0;
       for (const r of ripples) {
         r.active = false;
@@ -494,7 +529,19 @@ export function createPixelCharacter(
         const stepZ = (keyDirZ / len) * effSpeed * dt;
         const prevX = root.position.x;
         const prevZ = root.position.z;
-        const resolved = resolveWalkablePosition(prevX + stepX, prevZ + stepZ);
+        const resolved = resolveSplitAxisMove(prevX, prevZ, stepX, stepZ);
+        root.position.x = resolved.x;
+        root.position.z = resolved.z;
+        vx = resolved.x - prevX;
+        vz = resolved.z - prevZ;
+        isMoving = Math.hypot(vx, vz) > 0.0005;
+      } else if (joyDirX !== 0 || joyDirZ !== 0) {
+        const effSpeed = activeWalkSpeed * speedMultiplier;
+        const stepX = joyDirX * effSpeed * dt;
+        const stepZ = joyDirZ * effSpeed * dt;
+        const prevX = root.position.x;
+        const prevZ = root.position.z;
+        const resolved = resolveSplitAxisMove(prevX, prevZ, stepX, stepZ);
         root.position.x = resolved.x;
         root.position.z = resolved.z;
         vx = resolved.x - prevX;

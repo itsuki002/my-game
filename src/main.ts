@@ -21,6 +21,7 @@ import { mountBiomeFadeOverlay, mountPortalPrompt } from './ui/PortalPrompt';
 import { mountRoguelikeUI } from './ui/RoguelikeUI';
 import { mountShopUI } from './ui/ShopUI';
 import { mountTacticalHUD } from './ui/TacticalHUD';
+import { mountVirtualJoystick } from './ui/VirtualJoystick';
 import { mountWeatherToggle } from './ui/WeatherToggle';
 
 const appRoot = document.getElementById('app');
@@ -39,10 +40,9 @@ const label = mountOverlayLabel(
   bridge.getBiomeId(),
   bridge.getMode(),
   (biomeId) => bridge.switchBiome(biomeId),
-  () => bridge.openRoguelikePrep(),
 );
 
-// Top-right container housing 「🎒 整备」 & 「✦ 深层推演」 + compact gold/quest status
+// Top-right container housing 「🎒 整备」 & compact gold/quest/weather status
 const topRightBar = document.createElement('div');
 topRightBar.className = 'top-right-bar';
 const topRightActions = document.createElement('div');
@@ -125,10 +125,15 @@ const weatherToggle = mountWeatherToggle(topRightBar, bridge.getWeather(), () =>
   bridge.cycleWeather();
 });
 
+const virtualJoystick = mountVirtualJoystick(appRoot, (x, z) => {
+  bridge.setVirtualJoystickVector(x, z);
+});
+
 syncModalBlocked = () => {
   bridge.setModalBlocked(
     dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen(),
   );
+  syncChrome();
 };
 
 const syncChrome = () => {
@@ -140,16 +145,21 @@ const syncChrome = () => {
   const showTactical = appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL';
   const showExploreTopRight = appMode === 'RPG' && mode === 'EXPLORE' && !inOverworldCombat;
   const currentBiome = getBiome(bridge.getBiomeId());
-  const showModeToggle =
-    !inOverworldCombat &&
-    (appMode === 'ROGUELIKE'
-      ? inRogueBattle
-      : currentBiome.hasTacticalMode !== false || mode === 'TACTICAL');
+  const showModeToggle = appMode === 'ROGUELIKE' && inRogueBattle;
+  const anyModalOpen =
+    dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen();
 
   topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
-  rogueUI.setEntryVisible(showExploreTopRight);
+  rogueUI.setEntryVisible(false);
   weatherToggle.setVisible(showExploreTopRight && currentBiome.id !== 'sluice_dungeon');
+  virtualJoystick.setVisible(
+    appMode === 'RPG' &&
+      mode === 'EXPLORE' &&
+      !inOverworldCombat &&
+      !anyModalOpen &&
+      snap.phase === 'INACTIVE',
+  );
   label.setVisible(!inOverworldCombat);
   if (inOverworldCombat) {
     portalPrompt.hide();
@@ -232,7 +242,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       dialogueUI.open({
         speaker: '林伯 · 广场杂货铺',
         pages: withHint([
-          '哟，今天晴昼河镇阳光真好。出门推演前要带点热可可或者便携弹簧吗？',
+          '哟，今天晴昼河镇阳光真好。出门逛镇子或探林地前要带点热可可或者便携弹簧吗？',
           '对了，我刚才上北边高台送货，不小心把一只「黄铜包裹」落在东边木屋旁的草地上了，方便帮我找回来吗？',
         ]),
         options: [
@@ -334,7 +344,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       speaker: '写生少女',
       pages: [
         '河镇一到午后，屋瓦和石板的影子就会变得特别干净，很适合拿来画微缩风景呢。',
-        '顺着水岸东头的木拱门走过石桥，就是阳光通透的「风车草坡」；要是想探探深层里的奇异回响，在河边长椅小憩片刻就能进入「深层推演」呢。',
+        '顺着水岸东头的木拱门走过石桥，就是阳光通透的「风车草坡」；往北走进「北旧城」的红砖窄巷，听说巷尾那间旧镜框铺里藏着奇异的回响呢。',
       ],
     });
     return;
@@ -813,6 +823,11 @@ const unsubPortal = bridge.onPortalPromptChange((text) => {
 
 const unsubFade = bridge.onFadeChange((faded, tone) => {
   fadeOverlay.setFadedOut(faded, tone);
+  if (faded) {
+    virtualJoystick.setVisible(false);
+  } else {
+    syncChrome();
+  }
 });
 
 let hasBossBar = false;
@@ -847,6 +862,7 @@ if (import.meta.hot) {
     unsubApGain();
     unsubWorldFloat();
     unsubInspect();
+    virtualJoystick.dispose();
     dialogueUI.dispose();
     shopUI.dispose();
     inventoryUI.dispose();

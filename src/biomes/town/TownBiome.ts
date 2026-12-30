@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TOWN_PLATEAU_STAGE, TOWN_PLAZA_STAGE } from '../../logic/TacticalEngine';
+import { TOWN_PLAZA_STAGE } from '../../logic/TacticalEngine';
 import { applyOccluderCutout } from '../../render/OccluderCutout';
 import {
   clonePixelPbrMaps,
@@ -9,11 +9,9 @@ import {
 } from '../../render/PixelTextureGen';
 import type { GridSpec, ObstacleRect } from '../../render/StationDiorama';
 import type {
-  AnomalyAnchor,
   BiomeDefinition,
   BiomeDioramaResult,
   PortalAnchor,
-  TacticalZone,
   WorldInteractable,
 } from '../BiomeTypes';
 import {
@@ -53,31 +51,7 @@ export function getTownElevation(x: number, z: number): number {
   return 0.0;
 }
 
-const SLICE_A_PLAZA: TacticalZone = {
-  id: 'town-plaza',
-  name: '水岸广场',
-  promptLabel: '推演：水岸广场',
-  originX: -2.0,
-  originZ: 3.5,
-  elevation: 0.0,
-  cols: 8,
-  rows: 6,
-  cellSize: 1.0,
-  stage: TOWN_PLAZA_STAGE,
-};
-
-const SLICE_B_PLATEAU: TacticalZone = {
-  id: 'town-plateau',
-  name: '高台空地',
-  promptLabel: '推演：高台空地',
-  originX: -10.0,
-  originZ: -9.0,
-  elevation: 0.8,
-  cols: 8,
-  rows: 6,
-  cellSize: 1.0,
-  stage: TOWN_PLATEAU_STAGE,
-};
+// Town overworld is peaceful (no tactical anomalies or deep-sim bench shortcut)
 
 function makeBoxMaterials(
   basePbr: PixelPbrMaps,
@@ -1191,14 +1165,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       depthWrite: false,
     }),
   );
-  const benchDreamMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: '#b8e8ff',
-      transparent: true,
-      opacity: 0.75,
-      depthWrite: false,
-    }),
-  );
 
   const billboardNodes: THREE.Object3D[] = [];
   const animatedBubbles: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
@@ -1340,7 +1306,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   parcelGroup.add(parcelBox, parcelStrap, parcelShimmer);
   group.add(parcelGroup);
 
-  // 6) Riverside Shaded Rest Bench (natural Roguelike entry)
+  // 6) Riverside Shaded Rest Bench (scenic town prop)
   const restBenchGroup = new THREE.Group();
   restBenchGroup.position.set(-4.6, 0.0, 4.1);
   const benchSeat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.96, 0.08, 0.38)), woodBoardMat);
@@ -1352,11 +1318,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   benchLegL.position.set(-0.36, 0.14, 0);
   const benchLegR = new THREE.Mesh(benchLegGeo, ironMat);
   benchLegR.position.set(0.36, 0.14, 0);
-  const benchMote = new THREE.Mesh(shimmerGeo, benchDreamMat);
-  benchMote.position.set(0, 0.88, 0);
-  benchMote.scale.setScalar(0.9);
-  benchMote.userData.noCastShadow = true;
-  restBenchGroup.add(benchSeat, benchBack, benchLegL, benchLegR, benchMote);
+  restBenchGroup.add(benchSeat, benchBack, benchLegL, benchLegR);
   group.add(restBenchGroup);
   addContactShadow(group, -4.6, 0.012, 4.1, 1.35, 0.72);
 
@@ -1461,14 +1423,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       isAvailable: () => parcelVisibleState,
     },
     {
-      id: 'bench-rest',
-      kind: 'bench_rest',
-      label: '小憩 · 潜入深层推演',
-      position: new THREE.Vector3(-4.6, 0.0, 4.1),
-      interactRadius: 1.9,
-      hitMeshes: [benchSeat, benchBack, benchMote],
-    },
-    {
       id: 'town-sack-pile',
       kind: 'town_sack_pile',
       label: '查看：旧麻袋货堆',
@@ -1478,80 +1432,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
   ];
 
-  // --- 13. Two Animated Anomaly Anchors (Slice A & Slice B) ---
-  const anomalyCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.18, 0));
-  const anomalyWireGeo = trackGeo(new THREE.EdgesGeometry(new THREE.OctahedronGeometry(0.28, 0)));
-  const anomalyHaloGeo = trackGeo(new THREE.PlaneGeometry(0.82, 0.82));
-  const anomalyCoreMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: '#ffe0a3',
-      emissive: new THREE.Color('#ffaa44'),
-      emissiveIntensity: 0.72,
-      roughness: 0.25,
-      transparent: true,
-      opacity: 0.84,
-      flatShading: true,
-    }),
-  );
-  const anomalyWireMat = trackMat(
-    new THREE.LineBasicMaterial({ color: '#45a3bd', transparent: true, opacity: 0.62, depthWrite: false }),
-  );
-  const anomalyHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: sharedTextures.anomalyRune,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
-  );
-
-  const animatedAnomalies: Array<{
-    core: THREE.Mesh;
-    wire: THREE.LineSegments;
-    halo: THREE.Mesh;
-    baseY: number;
-  }> = [];
-
-  const createAnomaly = (zone: TacticalZone, x: number, y: number, z: number): AnomalyAnchor => {
-    const ag = new THREE.Group();
-    ag.position.set(x, y, z);
-
-    const core = new THREE.Mesh(anomalyCoreGeo, anomalyCoreMat);
-    core.scale.set(0.85, 1.35, 0.85);
-    core.position.y = 0.62;
-    core.userData.noCastShadow = true;
-
-    const wire = new THREE.LineSegments(anomalyWireGeo, anomalyWireMat);
-    wire.scale.set(0.95, 1.25, 0.95);
-    wire.position.y = 0.62;
-
-    const halo = new THREE.Mesh(anomalyHaloGeo, anomalyHaloMat);
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.02;
-    halo.userData.noCastShadow = true;
-
-    ag.add(core, wire, halo);
-    group.add(ag);
-    animatedAnomalies.push({ core, wire, halo, baseY: 0.62 });
-
-    return {
-      zoneId: zone.id,
-      label: zone.promptLabel,
-      position: new THREE.Vector3(x, y, z),
-      interactRadius: 1.9,
-      hitMeshes: [core, halo],
-    };
-  };
-
-  const anomalyA = createAnomaly(SLICE_A_PLAZA, 0.5, 0.0, 4.0);
-  const anomalyB = createAnomaly(SLICE_B_PLATEAU, -4.5, 0.8, -4.5);
-  const anomalies: AnomalyAnchor[] = [anomalyA, anomalyB];
-
-  // Enforce shadow flags across all meshes (exclude transparent bubbles/shimmers/anomalies/water)
+  // Enforce shadow flags across all meshes (exclude transparent bubbles/shimmers/water)
   const noReceiveSet = new Set<THREE.Object3D>([
-    anomalyA.hitMeshes[0],
-    anomalyB.hitMeshes[0],
     waterPlane,
     eastBrook,
     eastHitBox,
@@ -1561,7 +1443,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     chestShimmer,
     parcelShimmer,
     slipShimmer,
-    benchMote,
     ...contactShadowMeshes,
   ]);
   group.traverse((obj) => {
@@ -1916,12 +1797,12 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   };
 
   const gridSpec: GridSpec = {
-    originX: SLICE_A_PLAZA.originX,
-    originZ: SLICE_A_PLAZA.originZ,
-    cols: SLICE_A_PLAZA.cols,
-    rows: SLICE_A_PLAZA.rows,
-    cellSize: SLICE_A_PLAZA.cellSize,
-    elevation: SLICE_A_PLAZA.elevation,
+    originX: -3.5,
+    originZ: 1.5,
+    cols: 8,
+    rows: 6,
+    cellSize: 1.0,
+    elevation: 0.0,
   };
 
   return {
@@ -1934,8 +1815,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     emissiveBulbs,
     portal: eastPortal,
     portals: [eastPortal, northPortal],
-    anomalyPosition: anomalyA.position.clone(),
-    anomalies,
+    anomalyPosition: new THREE.Vector3(0, 0, 0),
+    anomalies: [],
     interactables,
     syncWorldState({ chestOpened, sackSlipTaken, parcelVisible }) {
       chestOpenedState = chestOpened;
@@ -2013,18 +1894,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       vineB.rotation.z = Math.sin(breezePhase * 1.9 + 0.5) * 0.045 * swayMul;
       vineD.rotation.z = Math.sin(breezePhase * 1.9 + 1.7) * 0.045 * swayMul;
 
-      for (let i = 0; i < animatedAnomalies.length; i++) {
-        const a = animatedAnomalies[i];
-        const phase = i * 1.4;
-        const bob = Math.sin(elapsed * 1.8 + phase) * 0.06;
-        a.core.position.y = a.baseY + bob;
-        a.core.rotation.y = elapsed * 0.65 + phase;
-        a.wire.position.y = a.baseY + bob;
-        a.wire.rotation.y = -elapsed * 0.48 + phase;
-        a.halo.rotation.z = elapsed * 0.16;
-      }
-      anomalyHaloMat.opacity = 0.52 + Math.sin(elapsed * 1.8) * 0.08;
-
       if (camera) {
         for (const node of billboardNodes) {
           node.rotation.y = Math.atan2(
@@ -2054,8 +1923,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
         slipShimmer.position.y = 0.42 + Math.sin(elapsed * 3.0 + 0.4) * 0.04;
         slipShimmer.rotation.y = elapsed * 1.3;
       }
-      benchMote.position.y = 0.88 + Math.sin(elapsed * 1.9 + 0.5) * 0.06;
-      benchMote.rotation.y = elapsed * 0.8;
     },
     dispose() {
       backdrop.dispose();
@@ -2078,7 +1945,7 @@ export const townBiome: BiomeDefinition = {
   name: '晴昼河镇',
   worldWidth: 26,
   worldDepth: 20,
-  hasTacticalMode: true,
+  hasTacticalMode: false,
   atmosphere: {
     backgroundColor: TOWN_SKY_TOP_HEX,
     fogColor: TOWN_SKY_TOP_HEX,
@@ -2113,6 +1980,6 @@ export const townBiome: BiomeDefinition = {
   },
   exploreSpawn: { x: -0.2, z: 4.4 },
   tacticalStage: TOWN_PLAZA_STAGE,
-  tacticalZones: [SLICE_A_PLAZA, SLICE_B_PLATEAU],
+  tacticalZones: [],
   buildDiorama: buildTownDiorama,
 };

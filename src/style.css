@@ -3135,4 +3135,111 @@ canvas {
   }
 }
 
+/* --- Stage 18.1 Mobile Portrait Virtual Joystick --- */
+.vjoy-root {
+  display: none;
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left, 18px));
+  bottom: max(22px, env(safe-area-inset-bottom, 22px));
+  z-index: 14;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
 
+.vjoy-root.is-hidden {
+  display: none !important;
+}
+
+.vjoy-base {
+  pointer-events: auto;
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(16, 22, 34, 0.56);
+  border: 2px solid rgba(255, 220, 148, 0.52);
+  box-shadow:
+    inset 0 0 0 6px rgba(10, 14, 24, 0.34),
+    0 4px 14px rgba(0, 0, 0, 0.4);
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.vjoy-base.is-active {
+  border-color: rgba(255, 234, 178, 0.88);
+  background: rgba(20, 28, 42, 0.68);
+}
+
+.vjoy-tick {
+  position: absolute;
+  background: rgba(255, 228, 170, 0.55);
+  pointer-events: none;
+}
+
+.vjoy-tick.is-n,
+.vjoy-tick.is-s {
+  width: 4px;
+  height: 8px;
+  left: 50%;
+  margin-left: -2px;
+}
+
+.vjoy-tick.is-n {
+  top: 6px;
+}
+
+.vjoy-tick.is-s {
+  bottom: 6px;
+}
+
+.vjoy-tick.is-w,
+.vjoy-tick.is-e {
+  width: 8px;
+  height: 4px;
+  top: 50%;
+  margin-top: -2px;
+}
+
+.vjoy-tick.is-w {
+  left: 6px;
+}
+
+.vjoy-tick.is-e {
+  right: 6px;
+}
+
+.vjoy-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(244, 222, 168, 0.9);
+  border: 2px solid rgba(36, 28, 20, 0.85);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 250, 232, 0.7),
+    0 3px 8px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  will-change: transform;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .vjoy-root:not(.is-hidden) {
+    display: flex;
+  }
+
+  .portal-prompt-btn {
+    left: auto;
+    right: max(16px, env(safe-area-inset-right, 16px));
+    bottom: max(38px, env(safe-area-inset-bottom, 38px));
+    transform: none;
+    max-width: calc(100vw - 156px);
+  }
+
+  .portal-prompt-btn:active {
+    transform: scale(0.97);
+  }
+}

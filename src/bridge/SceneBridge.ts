@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { getBiome } from '../biomes';
 import type {
-  AnomalyAnchor,
   BiomeId,
   PortalAnchor,
   TacticalZone,
   WorldInteractable,
 } from '../biomes/BiomeTypes';
+import { canTriggerPortalTransition } from '../logic/JoystickMath';
 import {
   assignClashPairs,
   createDefaultOverworldParty,
@@ -168,6 +168,7 @@ export interface SceneBridgeHandle {
   unlockForestSluiceGate: () => SluiceValveActionResult;
   openDungeonBridgeValve: () => SluiceValveActionResult;
   claimDungeonBossReward: () => DungeonRewardClaimResult;
+  setVirtualJoystickVector: (moveX: number, moveZ: number) => void;
   setModalBlocked: (blocked: boolean) => void;
   selectUnit: (unitId: string) => void;
   selectSkill: (skill: SkillType) => void;
@@ -2380,14 +2381,39 @@ export function createSceneBridge(
     setExplorePrompt(null);
     pressedKeys.clear();
     character.stopMovement();
-    if (target.kind === 'bench_rest') {
-      openRoguelikePrep();
-      return;
-    }
     for (const cb of worldInteractListeners) cb(target);
   };
 
-  // --- Raycasting for Multi-Surface Terrain, Tactical Plane, Portal Door, Anomalies & Interactables ---
+  const activateExplorePromptImpl = () => {
+    if (
+      !activePrompt ||
+      mode !== 'EXPLORE' ||
+      appMode !== 'RPG' ||
+      isOverlayModalOpen ||
+      activeEncounter !== null ||
+      isSwitchingBiome
+    ) {
+      return;
+    }
+    if (activePrompt.kind === 'portal') {
+      const pos = character.getPosition();
+      const check = canTriggerPortalTransition({
+        playerX: pos.x,
+        playerZ: pos.z,
+        portalX: activePrompt.portal.position.x,
+        portalZ: activePrompt.portal.position.z,
+        interactRadius: activePrompt.portal.interactRadius,
+        explicitConfirm: true,
+        blocked: isOverlayModalOpen || isSwitchingBiome || activeEncounter !== null,
+      });
+      if (!check.allowed) return;
+      switchBiome(activePrompt.portal.targetBiomeId, activePrompt.portal.portalId);
+    } else if (activePrompt.kind === 'interactable') {
+      activateInteractable(activePrompt.interactable);
+    }
+  };
+
+  // --- Raycasting for Multi-Surface Terrain, Tactical Plane & Interactables ---
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const worldNormal = new THREE.Vector3();
@@ -2401,26 +2427,6 @@ export function createSceneBridge(
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     return true;
-  };
-
-  const pickPortal = (clientX: number, clientY: number): PortalAnchor | null => {
-    if (!setRayFromPointer(clientX, clientY)) return null;
-    for (const p of getPortalsForDiorama()) {
-      const hits = raycaster.intersectObjects(p.hitMeshes, false);
-      if (hits.length > 0) return p;
-    }
-    return null;
-  };
-
-  const pickAnomaly = (clientX: number, clientY: number): AnomalyAnchor | null => {
-    const list = ctx.diorama.anomalies;
-    if (!list || list.length === 0) return null;
-    if (!setRayFromPointer(clientX, clientY)) return null;
-    for (const anomaly of list) {
-      const hits = raycaster.intersectObjects(anomaly.hitMeshes, false);
-      if (hits.length > 0) return anomaly;
-    }
-    return null;
   };
 
   const pickInteractable = (clientX: number, clientY: number): WorldInteractable | null => {
@@ -2705,7 +2711,6 @@ export function createSceneBridge(
       if (dist < TAP_THRESHOLD_PX) {
         if (mode === 'EXPLORE') {
           const hitInteractable = pickInteractable(e.clientX, e.clientY);
-          const hitAnomaly = !hitInteractable ? pickAnomaly(e.clientX, e.clientY) : null;
           if (hitInteractable) {
             const pos = character.getPosition();
             const d = Math.hypot(
@@ -2724,44 +2729,12 @@ export function createSceneBridge(
               forcedPrompt = prompt;
               setExplorePrompt(prompt);
             }
-          } else if (hitAnomaly) {
-            const pos = character.getPosition();
-            const d = Math.hypot(pos.x - hitAnomaly.position.x, pos.z - hitAnomaly.position.z);
-            if (d <= hitAnomaly.interactRadius) {
-              enterTacticalZone(hitAnomaly.zoneId);
-            } else {
-              character.moveTo(hitAnomaly.position.x, hitAnomaly.position.z);
-              const prompt: ExplorePrompt = {
-                kind: 'anomaly',
-                zoneId: hitAnomaly.zoneId,
-                label: hitAnomaly.label,
-              };
-              forcedPrompt = prompt;
-              setExplorePrompt(prompt);
-            }
           } else {
-            const hitPortal = pickPortal(e.clientX, e.clientY);
-            if (hitPortal) {
-              const pos = character.getPosition();
-              const d = Math.hypot(pos.x - hitPortal.position.x, pos.z - hitPortal.position.z);
-              if (d <= hitPortal.interactRadius + 0.85) {
-                switchBiome(hitPortal.targetBiomeId, hitPortal.portalId);
-              } else {
-                character.moveTo(hitPortal.position.x, hitPortal.position.z);
-                const prompt: ExplorePrompt = {
-                  kind: 'portal',
-                  portal: hitPortal,
-                  label: hitPortal.label,
-                };
-                forcedPrompt = prompt;
-                setExplorePrompt(prompt);
-              }
-            } else {
-              const point = pickWalkableTop(e.clientX, e.clientY);
-              if (point) {
-                forcedPrompt = null;
-                character.moveTo(point.x, point.z);
-              }
+            // Canvas taps on or near portals never trigger map transitions; walk normally instead.
+            const point = pickWalkableTop(e.clientX, e.clientY);
+            if (point) {
+              forcedPrompt = null;
+              character.moveTo(point.x, point.z);
             }
           }
         } else {
@@ -2875,6 +2848,19 @@ export function createSceneBridge(
   const onKeyDown = (e: KeyboardEvent) => {
     if (isOverlayModalOpen) return;
     const k = e.key.toLowerCase();
+    if (
+      appMode === 'RPG' &&
+      mode === 'EXPLORE' &&
+      activeEncounter === null &&
+      !isSwitchingBiome &&
+      !e.repeat &&
+      activePrompt !== null &&
+      (k === 'e' || e.code === 'Space' || k === ' ')
+    ) {
+      e.preventDefault();
+      activateExplorePromptImpl();
+      return;
+    }
     if (k === 'q' || k === 'e') {
       if (e.ctrlKey || e.metaKey || e.altKey || isExploreRotationLocked()) return;
       if (!e.repeat && !heldRotateKeys.has(k) && !isSwitchingBiome) {
@@ -2912,11 +2898,21 @@ export function createSceneBridge(
     cancelLongPress(true);
     pressedKeys.clear();
     heldRotateKeys.clear();
+    character.setVirtualJoystickVector(0, 0);
+  };
+
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      pressedKeys.clear();
+      heldRotateKeys.clear();
+      character.setVirtualJoystickVector(0, 0);
+    }
   };
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   const onResize = (w: number, h: number) => {
     const aspect = Math.max(w / Math.max(h, 1), 0.1);
@@ -3073,7 +3069,7 @@ export function createSceneBridge(
         }
       }
 
-      // Combined proximity check for Portal Door + Anomaly Tactical Slices + Town Interactables
+      // Combined proximity check for Portal Doors (prompt only, explicit confirm required) + Interactables
       let bestPrompt: ExplorePrompt | null = null;
       let bestDist = Infinity;
 
@@ -3082,16 +3078,6 @@ export function createSceneBridge(
         if (dp <= p.interactRadius && dp < bestDist) {
           bestDist = dp;
           bestPrompt = { kind: 'portal', portal: p, label: p.label };
-        }
-      }
-
-      if (ctx.diorama.anomalies) {
-        for (const a of ctx.diorama.anomalies) {
-          const da = Math.hypot(pos.x - a.position.x, pos.z - a.position.z);
-          if (da <= a.interactRadius && da < bestDist) {
-            bestDist = da;
-            bestPrompt = { kind: 'anomaly', zoneId: a.zoneId, label: a.label };
-          }
         }
       }
 
@@ -3110,7 +3096,7 @@ export function createSceneBridge(
         setExplorePrompt(null);
       } else if (bestPrompt) {
         setExplorePrompt(bestPrompt);
-      } else if (forcedPrompt) {
+      } else if (forcedPrompt && forcedPrompt.kind !== 'portal') {
         if (
           forcedPrompt.kind === 'interactable' &&
           forcedPrompt.interactable.isAvailable &&
@@ -3241,18 +3227,11 @@ export function createSceneBridge(
     switchBiome,
     rotateCamera,
     activatePortal() {
-      switchBiome(ctx.diorama.portal.targetBiomeId, ctx.diorama.portal.portalId);
-    },
-    activateExplorePrompt() {
-      if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG' || isOverlayModalOpen) return;
-      if (activePrompt.kind === 'portal') {
-        switchBiome(activePrompt.portal.targetBiomeId, activePrompt.portal.portalId);
-      } else if (activePrompt.kind === 'interactable') {
-        activateInteractable(activePrompt.interactable);
-      } else {
-        enterTacticalZone(activePrompt.zoneId);
+      if (activePrompt?.kind === 'portal') {
+        activateExplorePromptImpl();
       }
     },
+    activateExplorePrompt: activateExplorePromptImpl,
     openRoguelikePrep,
     setRoguelikeDifficulty,
     stepRoguelikeDifficulty,
@@ -3386,10 +3365,27 @@ export function createSceneBridge(
       emitRpgProfile();
       return res;
     },
+    setVirtualJoystickVector(moveX: number, moveZ: number) {
+      if (
+        appMode !== 'RPG' ||
+        mode !== 'EXPLORE' ||
+        isOverlayModalOpen ||
+        activeEncounter !== null ||
+        isSwitchingBiome
+      ) {
+        character.setVirtualJoystickVector(0, 0);
+        return;
+      }
+      character.setVirtualJoystickVector(moveX, moveZ);
+      if (moveX !== 0 || moveZ !== 0) {
+        forcedPrompt = null;
+      }
+    },
     setModalBlocked(blocked: boolean) {
       isOverlayModalOpen = blocked;
       if (blocked) {
         pressedKeys.clear();
+        character.setVirtualJoystickVector(0, 0);
         character.stopMovement();
       }
     },
@@ -3731,6 +3727,7 @@ export function createSceneBridge(
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       modeListeners.clear();
       biomeListeners.clear();
       portalListeners.clear();
