@@ -20,6 +20,12 @@ export const CHEST_PLATEAU_GOLD = 30;
 export const CHEST_MEADOW_ID = 'meadow-chest';
 export const CHEST_MEADOW_GOLD = 35;
 export const CHEST_MEADOW_CONSUMABLE: ConsumableId = 'POCKET_SPRING';
+export const CHEST_NORTH_CITY_STREET_ID = 'north-city-street-chest';
+export const CHEST_NORTH_CITY_STREET_GOLD = 25;
+export const CHEST_NORTH_CITY_STREET_CONSUMABLE: ConsumableId = 'HOT_COCOA';
+export const CHEST_NORTH_CITY_ALLEY_ID = 'north-city-alley-chest';
+export const CHEST_NORTH_CITY_ALLEY_GOLD = 30;
+export const CHEST_NORTH_CITY_ALLEY_CONSUMABLE: ConsumableId = 'SMOKE_BOMB';
 export const QUEST_PARCEL_GOLD = 40;
 export const RPG_STORAGE_KEY = 'hd2d_sunny_town_rpg_profile_v1';
 
@@ -431,6 +437,72 @@ export class RpgProfileManager {
         };
       }
       const fallbackGold = CHEST_MEADOW_GOLD + 15;
+      this.state.gold += fallbackGold;
+      this.persist();
+      return {
+        ok: true,
+        message: `随身道具已满，折换获得 ${fallbackGold} G`,
+        goldDelta: fallbackGold,
+      };
+    }
+    if (chestId === CHEST_NORTH_CITY_STREET_ID) {
+      this.state.openedChests.push(chestId);
+      if (this.state.consumables[CHEST_NORTH_CITY_STREET_CONSUMABLE] < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_NORTH_CITY_STREET_GOLD;
+        this.state.consumables[CHEST_NORTH_CITY_STREET_CONSUMABLE] += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `获得 ${CHEST_NORTH_CITY_STREET_GOLD} G 与「${CONSUMABLE_MAP[CHEST_NORTH_CITY_STREET_CONSUMABLE].name}」×1`,
+          goldDelta: CHEST_NORTH_CITY_STREET_GOLD,
+          consumableGained: CHEST_NORTH_CITY_STREET_CONSUMABLE,
+        };
+      }
+      if (this.state.consumables.HERB_BANDAGE < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_NORTH_CITY_STREET_GOLD;
+        this.state.consumables.HERB_BANDAGE += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `热可可已满，改获 ${CHEST_NORTH_CITY_STREET_GOLD} G 与「${CONSUMABLE_MAP.HERB_BANDAGE.name}」×1`,
+          goldDelta: CHEST_NORTH_CITY_STREET_GOLD,
+          consumableGained: 'HERB_BANDAGE',
+        };
+      }
+      const fallbackGold = CHEST_NORTH_CITY_STREET_GOLD + 15;
+      this.state.gold += fallbackGold;
+      this.persist();
+      return {
+        ok: true,
+        message: `随身道具已满，折换获得 ${fallbackGold} G`,
+        goldDelta: fallbackGold,
+      };
+    }
+    if (chestId === CHEST_NORTH_CITY_ALLEY_ID) {
+      this.state.openedChests.push(chestId);
+      if (this.state.consumables[CHEST_NORTH_CITY_ALLEY_CONSUMABLE] < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_NORTH_CITY_ALLEY_GOLD;
+        this.state.consumables[CHEST_NORTH_CITY_ALLEY_CONSUMABLE] += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `获得 ${CHEST_NORTH_CITY_ALLEY_GOLD} G 与「${CONSUMABLE_MAP[CHEST_NORTH_CITY_ALLEY_CONSUMABLE].name}」×1`,
+          goldDelta: CHEST_NORTH_CITY_ALLEY_GOLD,
+          consumableGained: CHEST_NORTH_CITY_ALLEY_CONSUMABLE,
+        };
+      }
+      if (this.state.consumables.HERB_BANDAGE < CONSUMABLE_MAX_STACK) {
+        this.state.gold += CHEST_NORTH_CITY_ALLEY_GOLD;
+        this.state.consumables.HERB_BANDAGE += 1;
+        this.persist();
+        return {
+          ok: true,
+          message: `烟雾弹已满，改获 ${CHEST_NORTH_CITY_ALLEY_GOLD} G 与「${CONSUMABLE_MAP.HERB_BANDAGE.name}」×1`,
+          goldDelta: CHEST_NORTH_CITY_ALLEY_GOLD,
+          consumableGained: 'HERB_BANDAGE',
+        };
+      }
+      const fallbackGold = CHEST_NORTH_CITY_ALLEY_GOLD + 15;
       this.state.gold += fallbackGold;
       this.persist();
       return {

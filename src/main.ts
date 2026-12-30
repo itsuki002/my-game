@@ -4,6 +4,8 @@ import { createSceneBridge } from './bridge/SceneBridge';
 import { OVERWORLD_TO_BIOME_ID } from './logic/OverworldMap';
 import {
   CHEST_MEADOW_ID,
+  CHEST_NORTH_CITY_ALLEY_ID,
+  CHEST_NORTH_CITY_STREET_ID,
   CHEST_PLATEAU_ID,
   RpgProfileManager,
 } from './logic/RpgInventory';
@@ -326,6 +328,131 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
           ? `打开了风车后方的旧木箱！${res.message}。可在右上角「整备」查看。`
           : res.message,
       ],
+    });
+    return;
+  }
+
+  if (item.kind === 'npc_zhou') {
+    const count = bridge.recordNpcTalk('npc-zhou');
+    dialogueUI.open({
+      speaker: '周叔 · 街角面包房',
+      pages:
+        count === 1
+          ? [
+              '刚出炉的黑麦面包！隔半条砖街都能闻到这股焦香吧？',
+              '唉，最近南边拉来的面粉又涨了一点，可街坊们早上就认这一口热乎的，我也实在不好意思涨价。',
+            ]
+          : ['想歇脚就去东头街角茶座坐坐，配口热茶最舒服。要是听见巷尾那家镜框铺动静古怪，可别一个人贸然推门。'],
+    });
+    return;
+  }
+
+  if (item.kind === 'npc_qian') {
+    const count = bridge.recordNpcTalk('npc-qian');
+    dialogueUI.open({
+      speaker: '钱伯 · 老城报刊亭',
+      pages:
+        count === 1
+          ? [
+              '早报晚报刚理齐。老城这段日子太平得很，就是前几天夜里风大了些，电线杆嗡嗡响。',
+              '顺着南口出城走到底就是晴昼河镇——那边河风湿润，不像咱们北旧城红砖墙晒了一下午暖烘烘的。',
+            ]
+          : ['公告栏上贴着面包房出炉时间和街坊失物招领，路过顺眼瞧瞧挺有意思的。'],
+    });
+    return;
+  }
+
+  if (item.kind === 'npc_lin_aunt') {
+    bridge.recordNpcTalk('npc-lin-aunt');
+    const weather = bridge.getWeather();
+    const weatherLine =
+      weather === 'sunshower'
+        ? '哎呀，真飘起太阳雨啦！我得赶紧把二楼那床刚晒的床单收进来，湿透了可麻烦。'
+        : weather === 'breezy_overcast'
+          ? '这阵风吹得晾衣绳直晃，天也暗下来了——趁没落雨，床单差不多该收啰！'
+          : '午后可别突然飘太阳雨，刚晒的床单还没收呢。这太阳晒得正好，再吹一阵就能叠起来。';
+    dialogueUI.open({
+      speaker: '林婶 · 巷口',
+      pages: [weatherLine, '东边矮砖墙头上那只橘猫天天下午就在那儿打盹，叫它也不理人，尾巴倒晃得挺欢。'],
+    });
+    return;
+  }
+
+  if (item.kind === 'npc_framer') {
+    bridge.recordNpcTalk('npc-framer');
+    dialogueUI.open({
+      speaker: '沈老匠 · 旧镜框铺',
+      pages: [
+        '修了一辈子旧镜框，最近这几面老镜子却不太安分……',
+        '偶尔擦净镜面，里面会折射出没见过的黄昏站台和高耸书库的回响。你要是做好准备，推开里面那扇木门就能进入「深层推演」。',
+      ],
+      options: [
+        {
+          label: '推门进入深层推演',
+          primary: true,
+          onSelect: () => bridge.openRoguelikePrep(),
+        },
+        {
+          label: '先在老城逛逛',
+          onSelect: () => {},
+        },
+      ],
+    });
+    return;
+  }
+
+  if (item.kind === 'north_city_frame_shop') {
+    dialogueUI.open({
+      speaker: '巷尾 · 旧镜框铺',
+      pages: ['半虚掩的旧木门缝里透出克制的青白微光，隐约听见远处电车进站与翻动书页的回响。'],
+      options: [
+        {
+          label: '推门进入深层推演',
+          primary: true,
+          onSelect: () => bridge.openRoguelikePrep(),
+        },
+        {
+          label: '暂不打扰',
+          onSelect: () => {},
+        },
+      ],
+    });
+    return;
+  }
+
+  if (item.kind === 'north_city_bulletin') {
+    dialogueUI.open({
+      speaker: '街口木制公告栏',
+      pages: [
+        '【北旧城街坊告示】\n· 街角面包房：黑麦面包每日 07:30、15:00 出炉。\n· 南口直通「晴昼河镇」，步行过砖门即可往返。',
+        '【生活提示】\n· 午后如遇太阳雨或阵风，请二楼住户及时收回晾晒床单。\n· 东巷矮墙常有橘猫打盹，轻抚即可，切勿投喂过咸小鱼干。',
+      ],
+    });
+    return;
+  }
+
+  if (item.kind === 'north_city_cat') {
+    dialogueUI.open({
+      speaker: '矮墙上的小橘猫',
+      pages: ['晒得暖烘烘的小橘猫眯着眼呼噜呼噜响，尾巴轻轻晃了两下，又把下巴搁回前爪继续打盹。'],
+    });
+    return;
+  }
+
+  if (item.kind === 'chest_north_city_street') {
+    const res = bridge.openChest(CHEST_NORTH_CITY_STREET_ID);
+    dialogueUI.open({
+      speaker: '街角旧木箱',
+      pages: [res.ok ? `打开了茶座巷边的旧木箱！${res.message}。` : res.message],
+    });
+    return;
+  }
+
+  if (item.kind === 'chest_north_city_alley') {
+    const res = bridge.openChest(CHEST_NORTH_CITY_ALLEY_ID);
+    dialogueUI.open({
+      speaker: '巷角铁皮箱',
+      pages: [res.ok ? `打开了上层窄巷里的铁皮箱！${res.message}。` : res.message],
     });
     return;
   }

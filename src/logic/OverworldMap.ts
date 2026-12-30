@@ -1,6 +1,6 @@
-export type OverworldRegionId = 'sunny_town' | 'windmill_meadow';
-export type OverworldBiomeId = 'town' | 'meadow';
-export type CardinalFacing = 'E' | 'W';
+export type OverworldRegionId = 'sunny_town' | 'windmill_meadow' | 'north_city';
+export type OverworldBiomeId = 'town' | 'meadow' | 'north_city';
+export type CardinalFacing = 'N' | 'S' | 'E' | 'W';
 
 export interface OverworldSpawn {
   x: number;
@@ -30,21 +30,25 @@ export interface OverworldRegionDef {
 export const OVERWORLD_WHITELIST: readonly OverworldRegionId[] = [
   'sunny_town',
   'windmill_meadow',
+  'north_city',
 ];
 
 export const OVERWORLD_BIOME_WHITELIST: readonly OverworldBiomeId[] = [
   'town',
   'meadow',
+  'north_city',
 ];
 
 export const OVERWORLD_TO_BIOME_ID: Record<OverworldRegionId, OverworldBiomeId> = {
   sunny_town: 'town',
   windmill_meadow: 'meadow',
+  north_city: 'north_city',
 };
 
 export const BIOME_TO_OVERWORLD_ID: Record<OverworldBiomeId, OverworldRegionId> = {
   town: 'sunny_town',
   meadow: 'windmill_meadow',
+  north_city: 'north_city',
 };
 
 export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = {
@@ -64,6 +68,15 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         exitDirection: { x: 1, z: 0 },
         targetSpawn: { x: -8.65, z: 0.6, facing: 'E' },
       },
+      {
+        id: 'town_north_to_north_city',
+        fromRegion: 'sunny_town',
+        toRegion: 'north_city',
+        label: '前往：北旧城',
+        signText: '北旧城 ↑',
+        exitDirection: { x: 0, z: -1 },
+        targetSpawn: { x: 0.0, z: 6.95, facing: 'N' },
+      },
     ],
   },
   windmill_meadow: {
@@ -81,6 +94,24 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         signText: '⬅ 晴昼河镇',
         exitDirection: { x: -1, z: 0 },
         targetSpawn: { x: 10.95, z: 4.05, facing: 'W' },
+      },
+    ],
+  },
+  north_city: {
+    id: 'north_city',
+    biomeId: 'north_city',
+    name: '北旧城',
+    subtitle: '暖阳红砖街巷与旧城烟火',
+    defaultSpawn: { x: 0.0, z: 6.95, facing: 'N' },
+    portals: [
+      {
+        id: 'north_city_south_to_town',
+        fromRegion: 'north_city',
+        toRegion: 'sunny_town',
+        label: '返回：晴昼河镇',
+        signText: '↓ 晴昼河镇',
+        exitDirection: { x: 0, z: 1 },
+        targetSpawn: { x: 2.6, z: -7.45, facing: 'S' },
       },
     ],
   },

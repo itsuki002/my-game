@@ -34,20 +34,23 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 }
 
 // 1. Overworld whitelist strictly excludes station & library
-assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow']);
-assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow']);
+assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow', 'north_city']);
+assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow', 'north_city']);
 assert.equal(isOverworldRegion('sunny_town'), true);
 assert.equal(isOverworldRegion('windmill_meadow'), true);
+assert.equal(isOverworldRegion('north_city'), true);
 assert.equal(isOverworldRegion('station'), false);
 assert.equal(isOverworldRegion('library'), false);
 assert.equal(isOverworldBiomeId('town'), true);
 assert.equal(isOverworldBiomeId('meadow'), true);
+assert.equal(isOverworldBiomeId('north_city'), true);
 assert.equal(isOverworldBiomeId('station'), false);
 assert.equal(isOverworldBiomeId('library'), false);
 assert.equal(getOverworldRegionByBiomeId('station'), null);
 assert.equal(getOverworldRegionByBiomeId('library'), null);
 assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.town], 'town');
 assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.meadow], 'meadow');
+assert.equal(OVERWORLD_TO_BIOME_ID[BIOME_TO_OVERWORLD_ID.north_city], 'north_city');
 
 // 2. Bidirectional portal topology & paired bridgehead spawn facings
 const toMeadow = resolveOverworldPortal('sunny_town', 'town_east_to_meadow');
@@ -64,7 +67,7 @@ assert.equal(toTown.exitDirection.x, -1);
 assert.equal(toTown.targetSpawn.facing, 'W');
 assert.ok(toTown.targetSpawn.x > 0, 'town arrival spawn should be at east bridgehead');
 assert.equal(resolveOverworldPortal('sunny_town', 'nonexistent'), null);
-assert.equal(OVERWORLD_REGIONS.sunny_town.portals.length, 1);
+assert.equal(OVERWORLD_REGIONS.sunny_town.portals.length, 2);
 assert.equal(OVERWORLD_REGIONS.windmill_meadow.portals.length, 1);
 
 // 3. Default profile & backward compatibility for legacy Phase 10-12 saves

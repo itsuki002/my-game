@@ -12,6 +12,7 @@ import type {
   AnomalyAnchor,
   BiomeDefinition,
   BiomeDioramaResult,
+  PortalAnchor,
   TacticalZone,
   WorldInteractable,
 } from '../BiomeTypes';
@@ -690,7 +691,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     { x: -10.8, y: 0.8, z: -8.9, scale: 0.92, kind: 'oak' },
     { x: -7.2, y: 0.8, z: -8.8, scale: 1.12, kind: 'oak' },
     { x: -1.4, y: 0.8, z: -8.8, scale: 0.95, kind: 'cypress' },
-    { x: 2.4, y: 0.8, z: -8.6, scale: 1.15, kind: 'oak' },
+    { x: 4.5, y: 0.8, z: -8.7, scale: 1.08, kind: 'oak' },
     { x: 6.8, y: 0.8, z: -8.6, scale: 1.0, kind: 'cypress' },
     { x: 11.4, y: 0.8, z: -8.2, scale: 1.1, kind: 'oak' },
     { x: 11.9, y: 0.8, z: -6.6, scale: 0.94, kind: 'cypress' },
@@ -1039,6 +1040,119 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     archRoofCapB,
     signBoard,
     signPost,
+  ];
+
+  // --- 11b. North Real-World Exit (Stone lane + boundary pillars + signpost -> 「北旧城」) ---
+  const createNorthSignTex = (): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 48;
+    const g = c.getContext('2d');
+    if (g) {
+      g.imageSmoothingEnabled = false;
+      g.fillStyle = '#243d32';
+      g.fillRect(0, 0, 96, 48);
+      g.fillStyle = '#f2ead8';
+      g.fillRect(3, 3, 90, 42);
+      g.fillStyle = '#2e5745';
+      g.fillRect(5, 5, 86, 38);
+      // Upward pixel arrow on right side
+      g.fillStyle = '#f5ecd8';
+      g.fillRect(77, 13, 4, 4);
+      g.fillRect(74, 17, 10, 4);
+      g.fillRect(71, 21, 16, 4);
+      g.fillRect(77, 25, 4, 10);
+      g.fillStyle = '#faf4e6';
+      g.font = 'bold 14px "Noto Serif SC", sans-serif';
+      g.textBaseline = 'middle';
+      g.fillText('北旧城', 13, 24);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    trackedTextures.push(tex);
+    return tex;
+  };
+
+  const northExitX = 2.6;
+  const northExitZ = -9.45;
+  const northExitGroup = new THREE.Group();
+
+  // Flagstone lane connecting plateau dirt path (z=-4.4) to north boundary (z=-10.0)
+  const northLanePbr = clonePixelPbrMaps(townTex.cobblePlaza, 0.75, 2.8, trackedTextures);
+  const northLaneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: northLanePbr.map,
+      bumpMap: northLanePbr.bumpMap,
+      bumpScale: 0.048,
+      roughnessMap: northLanePbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+  );
+  const northLane = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(1.45, 5.6)),
+    northLaneMat,
+  );
+  northLane.rotation.x = -Math.PI / 2;
+  northLane.position.set(northExitX, 0.808, -7.2);
+  northLane.userData.noCastShadow = true;
+  northExitGroup.add(northLane);
+
+  // Twin modest stone/brick boundary pillars (cutout-enabled via cottageStoneMat / cottagePlinthMat)
+  const nPillarGeo = trackGeo(new THREE.BoxGeometry(0.42, 1.35, 0.42));
+  const nCapGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.14, 0.54));
+  const nPillarL = new THREE.Mesh(nPillarGeo, cottageStoneMat);
+  nPillarL.position.set(1.78, 0.8 + 0.675, northExitZ);
+  const nCapL = new THREE.Mesh(nCapGeo, cottagePlinthMat);
+  nCapL.position.set(1.78, 0.8 + 1.42, northExitZ);
+  const nPillarR = new THREE.Mesh(nPillarGeo, cottageStoneMat);
+  nPillarR.position.set(3.42, 0.8 + 0.675, northExitZ);
+  const nCapR = new THREE.Mesh(nCapGeo, cottagePlinthMat);
+  nCapR.position.set(3.42, 0.8 + 1.42, northExitZ);
+  northExitGroup.add(nPillarL, nCapL, nPillarR, nCapR);
+  addContactShadow(northExitGroup, 1.78, 0.812, northExitZ, 0.72, 0.72);
+  addContactShadow(northExitGroup, 3.42, 0.812, northExitZ, 0.72, 0.72);
+
+  // Signpost pointing North -> 「北旧城」
+  const northSignPost = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.09, 1.05, 0.09)),
+    darkBeamMat,
+  );
+  northSignPost.position.set(3.62, 0.8 + 0.525, -8.85);
+  const northSignTex = createNorthSignTex();
+  const northSignBoardMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: northSignTex, roughness: 0.78, metalness: 0.02 }),
+  );
+  const northSignBoard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.84, 0.38, 0.07)),
+    northSignBoardMat,
+  );
+  northSignBoard.position.set(3.62, 0.8 + 0.94, -8.85);
+  northSignBoard.rotation.y = -0.16;
+  northExitGroup.add(northSignPost, northSignBoard);
+
+  // Generous invisible tap collider spanning north exit opening
+  const northHitBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 2.4, 2.2)),
+    eastHitMat,
+  );
+  northHitBox.position.set(northExitX, 1.85, northExitZ);
+  northHitBox.userData.noCastShadow = true;
+  northExitGroup.add(northHitBox);
+  group.add(northExitGroup);
+
+  const northPortalHitMeshes: THREE.Object3D[] = [
+    northHitBox,
+    nPillarL,
+    nCapL,
+    nPillarR,
+    nCapR,
+    northSignPost,
+    northSignBoard,
   ];
 
   // --- 12. Everyday Town NPCs, Shop Stall, Easel, Chest, Parcel & Rest Bench ---
@@ -1706,12 +1820,36 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     // East archway posts & signpost (leaving wide central lane z = 3.28..4.82)
     { minX: 11.6, maxX: 12.38, minZ: 2.98, maxZ: 3.28 },
     { minX: 12.12, maxX: 12.38, minZ: 4.82, maxZ: 5.14 },
+    // North exit boundary pillars & signpost (leaving x = 1.98..3.22 clear)
+    { minX: 1.56, maxX: 2.0, minZ: -9.68, maxZ: -9.22 },
+    { minX: 3.2, maxX: 3.64, minZ: -9.68, maxZ: -9.22 },
+    { minX: 3.45, maxX: 3.8, minZ: -9.0, maxZ: -8.7 },
     // Everyday RPG props outside tactical slices
     { minX: 8.2, maxX: 9.0, minZ: 4.9, maxZ: 6.1 }, // shop counter
     { minX: -2.05, maxX: -1.65, minZ: -6.1, maxZ: -5.6 }, // painter easel
     { minX: 6.45, maxX: 7.15, minZ: -7.9, maxZ: -7.3 }, // plateau chest
     { minX: -5.1, maxX: -4.1, minZ: 3.85, maxZ: 4.35 }, // riverside rest bench
   ];
+
+  const eastPortal: PortalAnchor = {
+    targetBiomeId: 'meadow',
+    portalId: 'town_east_to_meadow',
+    exitDirection: { x: 1, z: 0 },
+    label: '前往：风车草坡',
+    position: new THREE.Vector3(12.35, 0.0, exitZ),
+    interactRadius: 1.85,
+    hitMeshes: portalHitMeshes,
+  };
+
+  const northPortal: PortalAnchor = {
+    targetBiomeId: 'north_city',
+    portalId: 'town_north_to_north_city',
+    exitDirection: { x: 0, z: -1 },
+    label: '前往：北旧城',
+    position: new THREE.Vector3(northExitX, 0.8, northExitZ),
+    interactRadius: 1.65,
+    hitMeshes: northPortalHitMeshes,
+  };
 
   const gridSpec: GridSpec = {
     originX: SLICE_A_PLAZA.originX,
@@ -1730,15 +1868,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     obstacles,
     lampLightPositions,
     emissiveBulbs,
-    portal: {
-      targetBiomeId: 'meadow',
-      portalId: 'town_east_to_meadow',
-      exitDirection: { x: 1, z: 0 },
-      label: '前往：风车草坡',
-      position: new THREE.Vector3(12.35, 0.0, exitZ),
-      interactRadius: 1.85,
-      hitMeshes: portalHitMeshes,
-    },
+    portal: eastPortal,
+    portals: [eastPortal, northPortal],
     anomalyPosition: anomalyA.position.clone(),
     anomalies,
     interactables,
@@ -1803,11 +1934,12 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       }
       townFlowerInst.instanceMatrix.needsUpdate = true;
 
-      // Cloth awning, hanging shop sign, east signpost, blossoms & trailing vines share UNIFIED_WIND
+      // Cloth awning, hanging shop sign, east/north signposts, blossoms & trailing vines share UNIFIED_WIND
       shopAwningA.rotation.z = 0.28 + Math.sin(breezePhase * 2.2 + 0.3) * 0.025 * swayMul;
       shopAwningB.rotation.z = 0.28 + Math.sin(breezePhase * 2.2 + 0.7) * 0.025 * swayMul;
       shopHangSignGroup.rotation.z = Math.sin(breezePhase * 2.0 + 0.1) * 0.065 * swayMul;
       signBoard.rotation.z = Math.sin(breezePhase * 2.05 + 0.6) * 0.028 * swayMul;
+      northSignBoard.rotation.z = Math.sin(breezePhase * 2.05 + 1.4) * 0.024 * swayMul;
       blossom1.rotation.z = Math.sin(breezePhase * 2.6 + 0.2) * 0.07 * swayMul;
       blossom2.rotation.z = Math.sin(breezePhase * 2.6 + 1.5) * 0.07 * swayMul;
       vineB.rotation.z = Math.sin(breezePhase * 1.9 + 0.5) * 0.045 * swayMul;

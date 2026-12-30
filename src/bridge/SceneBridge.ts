@@ -3,6 +3,7 @@ import { getBiome } from '../biomes';
 import type {
   AnomalyAnchor,
   BiomeId,
+  PortalAnchor,
   TacticalZone,
   WorldInteractable,
 } from '../biomes/BiomeTypes';
@@ -11,9 +12,12 @@ import {
   getOverworldRegion,
   isOverworldBiomeId,
   resolveOverworldPortal,
+  type CardinalFacing,
 } from '../logic/OverworldMap';
 import {
   CHEST_MEADOW_ID,
+  CHEST_NORTH_CITY_ALLEY_ID,
+  CHEST_NORTH_CITY_STREET_ID,
   CHEST_PLATEAU_ID,
   RPG_VICTORY_GOLD,
   RpgProfileManager,
@@ -63,7 +67,7 @@ export type SceneMode = 'EXPLORE' | 'TACTICAL';
 export type AppMode = 'RPG' | 'ROGUELIKE';
 
 type ExplorePrompt =
-  | { kind: 'portal'; label: string }
+  | { kind: 'portal'; portal: PortalAnchor; label: string }
   | { kind: 'anomaly'; zoneId: string; label: string }
   | { kind: 'interactable'; interactable: WorldInteractable; label: string };
 
@@ -242,11 +246,25 @@ export function createSceneBridge(
       battleBag: p.consumables,
     };
   };
+  const facingToWorldDir = (facing: CardinalFacing): [number, number] => {
+    if (facing === 'N') return [0, -1];
+    if (facing === 'S') return [0, 1];
+    if (facing === 'W') return [-1, 0];
+    return [1, 0];
+  };
+
+  const getPortalsForDiorama = (): PortalAnchor[] =>
+    ctx.diorama.portals && ctx.diorama.portals.length > 0
+      ? ctx.diorama.portals
+      : [ctx.diorama.portal];
+
   const syncWorldInteractableVisuals = () => {
     const p = rpgProfile.getState();
     ctx.diorama.syncWorldState?.({
       chestOpened: p.openedChests.includes(CHEST_PLATEAU_ID),
       meadowChestOpened: p.openedChests.includes(CHEST_MEADOW_ID),
+      northCityStreetChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_STREET_ID),
+      northCityAlleyChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_ALLEY_ID),
       parcelVisible: p.questState === 'ACCEPTED',
     });
   };
@@ -762,7 +780,8 @@ export function createSceneBridge(
     applyPoseImmediate(initPose, aspect);
     if (isOverworldBiomeId(ctx.currentBiome.id)) {
       const def = getOverworldRegion(BIOME_TO_OVERWORLD_ID[ctx.currentBiome.id]);
-      character.setFacingWorldDir(def.defaultSpawn.facing === 'E' ? 1 : -1, 0, camera);
+      const [fx, fz] = facingToWorldDir(def.defaultSpawn.facing);
+      character.setFacingWorldDir(fx, fz, camera);
     }
     ctx.setCutoutEnabled(true);
   }
@@ -1277,9 +1296,11 @@ export function createSceneBridge(
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
-          : currentBiome.id === 'station'
-            ? '返回站台漫步'
-            : '返回书库漫步',
+          : currentBiome.id === 'north_city'
+            ? '返回北旧城漫步'
+            : currentBiome.id === 'station'
+              ? '返回站台漫步'
+              : '返回书库漫步',
     };
     lastHudState = hudState;
 
@@ -1759,7 +1780,8 @@ export function createSceneBridge(
       const aspect = Math.max(w / Math.max(h, 1), 0.1);
       const pose = computePresetPose('EXPLORE', w, h);
       applyPoseImmediate(pose, aspect);
-      character.setFacingWorldDir(spawn.facing === 'E' ? 1 : -1, 0, camera);
+      const [fx, fz] = facingToWorldDir(spawn.facing);
+      character.setFacingWorldDir(fx, fz, camera);
       controls.enabled = true;
       ctx.setCutoutEnabled(true);
 
@@ -2051,10 +2073,13 @@ export function createSceneBridge(
     return true;
   };
 
-  const pickPortal = (clientX: number, clientY: number): boolean => {
-    if (!setRayFromPointer(clientX, clientY)) return false;
-    const hits = raycaster.intersectObjects(ctx.diorama.portal.hitMeshes, false);
-    return hits.length > 0;
+  const pickPortal = (clientX: number, clientY: number): PortalAnchor | null => {
+    if (!setRayFromPointer(clientX, clientY)) return null;
+    for (const p of getPortalsForDiorama()) {
+      const hits = raycaster.intersectObjects(p.hitMeshes, false);
+      if (hits.length > 0) return p;
+    }
+    return null;
   };
 
   const pickAnomaly = (clientX: number, clientY: number): AnomalyAnchor | null => {
@@ -2384,23 +2409,29 @@ export function createSceneBridge(
               forcedPrompt = prompt;
               setExplorePrompt(prompt);
             }
-          } else if (pickPortal(e.clientX, e.clientY)) {
-            const p = ctx.diorama.portal;
-            const pos = character.getPosition();
-            const d = Math.hypot(pos.x - p.position.x, pos.z - p.position.z);
-            if (d <= p.interactRadius + 0.85) {
-              switchBiome(p.targetBiomeId, p.portalId);
-            } else {
-              character.moveTo(p.position.x, p.position.z);
-              const prompt: ExplorePrompt = { kind: 'portal', label: p.label };
-              forcedPrompt = prompt;
-              setExplorePrompt(prompt);
-            }
           } else {
-            const point = pickWalkableTop(e.clientX, e.clientY);
-            if (point) {
-              forcedPrompt = null;
-              character.moveTo(point.x, point.z);
+            const hitPortal = pickPortal(e.clientX, e.clientY);
+            if (hitPortal) {
+              const pos = character.getPosition();
+              const d = Math.hypot(pos.x - hitPortal.position.x, pos.z - hitPortal.position.z);
+              if (d <= hitPortal.interactRadius + 0.85) {
+                switchBiome(hitPortal.targetBiomeId, hitPortal.portalId);
+              } else {
+                character.moveTo(hitPortal.position.x, hitPortal.position.z);
+                const prompt: ExplorePrompt = {
+                  kind: 'portal',
+                  portal: hitPortal,
+                  label: hitPortal.label,
+                };
+                forcedPrompt = prompt;
+                setExplorePrompt(prompt);
+              }
+            } else {
+              const point = pickWalkableTop(e.clientX, e.clientY);
+              if (point) {
+                forcedPrompt = null;
+                character.moveTo(point.x, point.z);
+              }
             }
           }
         } else {
@@ -2690,11 +2721,12 @@ export function createSceneBridge(
       let bestPrompt: ExplorePrompt | null = null;
       let bestDist = Infinity;
 
-      const p = ctx.diorama.portal;
-      const dp = Math.hypot(pos.x - p.position.x, pos.z - p.position.z);
-      if (dp <= p.interactRadius && dp < bestDist) {
-        bestDist = dp;
-        bestPrompt = { kind: 'portal', label: p.label };
+      for (const p of getPortalsForDiorama()) {
+        const dp = Math.hypot(pos.x - p.position.x, pos.z - p.position.z);
+        if (dp <= p.interactRadius && dp < bestDist) {
+          bestDist = dp;
+          bestPrompt = { kind: 'portal', portal: p, label: p.label };
+        }
       }
 
       if (ctx.diorama.anomalies) {
@@ -2817,7 +2849,7 @@ export function createSceneBridge(
     activateExplorePrompt() {
       if (!activePrompt || mode !== 'EXPLORE' || appMode !== 'RPG' || isOverlayModalOpen) return;
       if (activePrompt.kind === 'portal') {
-        switchBiome(ctx.diorama.portal.targetBiomeId, ctx.diorama.portal.portalId);
+        switchBiome(activePrompt.portal.targetBiomeId, activePrompt.portal.portalId);
       } else if (activePrompt.kind === 'interactable') {
         activateInteractable(activePrompt.interactable);
       } else {

@@ -134,6 +134,14 @@ export interface DandelionPoolSpec {
   getGroundY: (x: number, z: number) => number;
 }
 
+export interface PigeonAnchor {
+  x: number;
+  y: number;
+  z: number;
+  radius?: number;
+  phase: number;
+}
+
 const BAYER_2X2 = [
   [0.0, 0.5],
   [0.75, 0.25],
@@ -1251,6 +1259,258 @@ export function createDandelionPool(spec: DandelionPoolSpec): AtmosphereEffectHa
       const wind = Math.max(0.5, weather?.windStrength ?? 1.0);
       updateBatch(fluffInst, fluffs, elapsed, dt, camera, wind);
       updateBatch(grassInst, grasses, elapsed, dt, camera, wind);
+    },
+    dispose() {
+      track.dispose();
+    },
+  };
+}
+
+/**
+ * 9. Street-corner white pixel pigeons (2-frame 12x24 vertical sprite sheet, deterministic hop/flutter).
+ */
+export function createPigeonPool(anchors: PigeonAnchor[]): AtmosphereEffectHandle {
+  const group = new THREE.Group();
+  group.name = 'AtmospherePigeons';
+  const track = createResourceTracker();
+
+  const sheetTex = track.tex(
+    makePixelCanvasTex(12, 24, (ctx) => {
+      ctx.clearRect(0, 0, 12, 24);
+      // Frame 0 (rows 0..11): perched / hopping white-grey pigeon
+      // Soft body
+      ctx.fillStyle = '#f5f6f8';
+      ctx.fillRect(3, 5, 6, 4);
+      ctx.fillRect(4, 4, 4, 1);
+      ctx.fillRect(6, 2, 3, 3); // head
+      // Grey wing & darker wingtip
+      ctx.fillStyle = '#cfd5dc';
+      ctx.fillRect(3, 6, 4, 2);
+      ctx.fillStyle = '#7c8794';
+      ctx.fillRect(2, 7, 3, 1);
+      ctx.fillRect(1, 6, 2, 1); // tail
+      // Neck sheen
+      ctx.fillStyle = '#dce8ee';
+      ctx.fillRect(6, 4, 2, 1);
+      // Orange beak & eye
+      ctx.fillStyle = '#e89548';
+      ctx.fillRect(9, 3, 2, 1);
+      ctx.fillStyle = '#252930';
+      ctx.fillRect(8, 2, 1, 1);
+      // Tiny legs
+      ctx.fillStyle = '#d47f6e';
+      ctx.fillRect(5, 9, 1, 2);
+      ctx.fillRect(7, 9, 1, 2);
+
+      // Frame 1 (rows 12..23): fluttering wings raised
+      const oy = 12;
+      ctx.fillStyle = '#f5f6f8';
+      ctx.fillRect(3, oy + 6, 6, 3);
+      ctx.fillRect(6, oy + 4, 3, 3); // head
+      // Raised white/grey wings
+      ctx.fillStyle = '#f5f6f8';
+      ctx.fillRect(2, oy + 2, 4, 4);
+      ctx.fillRect(5, oy + 1, 3, 4);
+      ctx.fillStyle = '#cfd5dc';
+      ctx.fillRect(1, oy + 3, 3, 2);
+      ctx.fillRect(4, oy + 2, 3, 2);
+      ctx.fillStyle = '#7c8794';
+      ctx.fillRect(1, oy + 2, 2, 1);
+      ctx.fillRect(5, oy + 1, 2, 1);
+      ctx.fillRect(1, oy + 7, 2, 1); // tail
+      // Beak, eye & tucked legs
+      ctx.fillStyle = '#e89548';
+      ctx.fillRect(9, oy + 5, 2, 1);
+      ctx.fillStyle = '#252930';
+      ctx.fillRect(8, oy + 4, 1, 1);
+      ctx.fillStyle = '#d47f6e';
+      ctx.fillRect(5, oy + 9, 1, 1);
+      ctx.fillRect(7, oy + 9, 1, 1);
+    }),
+  );
+  sheetTex.wrapS = THREE.ClampToEdgeWrapping;
+  sheetTex.wrapT = THREE.ClampToEdgeWrapping;
+  sheetTex.repeat.set(1, 0.5);
+  sheetTex.offset.set(0, 0.5);
+
+  const shadowTex = track.tex(
+    makePixelCanvasTex(8, 6, (ctx) => {
+      ctx.fillStyle = '#1d222b';
+      ctx.fillRect(2, 1, 4, 4);
+      ctx.fillRect(1, 2, 6, 2);
+    }),
+  );
+
+  const bodyGeo = track.geo(new THREE.PlaneGeometry(0.32, 0.32));
+  bodyGeo.translate(0, 0.16, 0);
+  const shadowGeo = track.geo(new THREE.PlaneGeometry(0.24, 0.14));
+  shadowGeo.rotateX(-Math.PI / 2);
+
+  const shadowMat = track.mat(
+    new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+
+  interface PigeonState {
+    mesh: THREE.Mesh;
+    shadow: THREE.Mesh;
+    tex: THREE.CanvasTexture;
+    anchor: PigeonAnchor;
+    radius: number;
+    state: 'idle' | 'fly';
+    timer: number;
+    duration: number;
+    startX: number;
+    startZ: number;
+    targetX: number;
+    targetZ: number;
+    curX: number;
+    curZ: number;
+    facingLeft: boolean;
+    stepIdx: number;
+    flapTimer: number;
+    flapUp: boolean;
+  }
+
+  const rand = makeSeededRand(15109);
+  const birds: PigeonState[] = anchors.map((a, idx) => {
+    const birdTex = track.tex(sheetTex.clone());
+    birdTex.magFilter = THREE.NearestFilter;
+    birdTex.minFilter = THREE.NearestFilter;
+    birdTex.generateMipmaps = false;
+    birdTex.colorSpace = THREE.SRGBColorSpace;
+    birdTex.wrapS = THREE.RepeatWrapping;
+    birdTex.wrapT = THREE.ClampToEdgeWrapping;
+    birdTex.repeat.set(1, 0.5);
+    birdTex.offset.set(0, 0.5);
+    birdTex.needsUpdate = true;
+
+    const mat = track.mat(
+      new THREE.MeshBasicMaterial({
+        map: birdTex,
+        transparent: true,
+        alphaTest: 0.3,
+        depthWrite: false,
+        fog: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const mesh = new THREE.Mesh(bodyGeo, mat);
+    mesh.position.set(a.x, a.y, a.z);
+    mesh.renderOrder = 7;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.position.set(a.x, a.y + 0.015, a.z);
+    shadow.renderOrder = 1;
+    shadow.castShadow = false;
+    shadow.receiveShadow = false;
+
+    group.add(shadow, mesh);
+
+    const idleDur = 5.0 + (idx % 3) * 1.15 + rand() * 1.4;
+    return {
+      mesh,
+      shadow,
+      tex: birdTex,
+      anchor: a,
+      radius: a.radius ?? 1.2,
+      state: 'idle',
+      timer: idx * 1.8,
+      duration: idleDur,
+      startX: a.x,
+      startZ: a.z,
+      targetX: a.x,
+      targetZ: a.z,
+      curX: a.x,
+      curZ: a.z,
+      facingLeft: idx % 2 === 1,
+      stepIdx: idx,
+      flapTimer: 0,
+      flapUp: false,
+    };
+  });
+
+  const applySpriteFrame = (b: PigeonState, flutterFrame: boolean) => {
+    const rx = b.facingLeft ? -1 : 1;
+    const ox = b.facingLeft ? 1 : 0;
+    const oy = flutterFrame ? 0.0 : 0.5;
+    if (b.tex.repeat.x !== rx || b.tex.offset.x !== ox || b.tex.offset.y !== oy) {
+      b.tex.repeat.x = rx;
+      b.tex.offset.x = ox;
+      b.tex.offset.y = oy;
+    }
+  };
+
+  return {
+    group,
+    update(elapsed: number, dt: number, camera?: THREE.Camera) {
+      const stepDt = Math.min(Math.max(dt, 0), 0.05);
+      for (const b of birds) {
+        b.timer += stepDt;
+        let liftY = 0;
+        let flutter = false;
+
+        if (b.state === 'idle') {
+          const hopWave = Math.sin(elapsed * 4.2 + b.anchor.phase);
+          const peckActive = Math.sin(elapsed * 0.9 + b.anchor.phase * 1.7) > 0.35;
+          liftY = peckActive && hopWave > 0.72 ? (hopWave - 0.72) * 0.14 : 0;
+          if (b.timer >= b.duration) {
+            b.state = 'fly';
+            b.timer = 0;
+            b.duration = 1.35;
+            b.startX = b.curX;
+            b.startZ = b.curZ;
+            b.stepIdx++;
+            const ang = (b.stepIdx * 2.399 + b.anchor.phase) % (Math.PI * 2);
+            const r = b.radius * (0.45 + 0.5 * ((b.stepIdx * 37) % 10) / 10);
+            b.targetX = b.anchor.x + Math.cos(ang) * r;
+            b.targetZ = b.anchor.z + Math.sin(ang) * r * 0.75;
+            if (Math.abs(b.targetX - b.startX) > 0.04) {
+              b.facingLeft = b.targetX < b.startX;
+            }
+            b.flapTimer = 0;
+            b.flapUp = true;
+          }
+        } else {
+          const t = Math.min(1, b.timer / b.duration);
+          const eased = t * t * (3 - 2 * t);
+          b.curX = THREE.MathUtils.lerp(b.startX, b.targetX, eased);
+          b.curZ = THREE.MathUtils.lerp(b.startZ, b.targetZ, eased);
+          liftY = Math.sin(t * Math.PI) * 0.65;
+          b.flapTimer += stepDt;
+          if (b.flapTimer >= 0.11) {
+            b.flapTimer -= 0.11;
+            b.flapUp = !b.flapUp;
+          }
+          flutter = b.flapUp;
+          if (t >= 1) {
+            b.state = 'idle';
+            b.timer = 0;
+            b.duration = 5.0 + ((b.stepIdx * 17) % 30) / 10;
+            liftY = 0;
+            flutter = false;
+          }
+        }
+
+        b.mesh.position.set(b.curX, b.anchor.y + liftY, b.curZ);
+        if (camera) {
+          b.mesh.rotation.y = Math.atan2(
+            camera.position.x - b.curX,
+            camera.position.z - b.curZ,
+          );
+        }
+        const shadowScale = Math.max(0.45, 1.0 - liftY * 0.7);
+        b.shadow.position.set(b.curX, b.anchor.y + 0.015, b.curZ);
+        b.shadow.scale.setScalar(shadowScale);
+        applySpriteFrame(b, flutter);
+      }
     },
     dispose() {
       track.dispose();

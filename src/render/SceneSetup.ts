@@ -27,7 +27,7 @@ function buildSceneFog(atm: BiomeDefinition['atmosphere']): THREE.Fog | THREE.Fo
 }
 
 function isOverworldBiome(id: BiomeDefinition['id']): boolean {
-  return id === 'town' || id === 'meadow';
+  return id === 'town' || id === 'meadow' || id === 'north_city';
 }
 
 export interface PersonaAvatarUrls {

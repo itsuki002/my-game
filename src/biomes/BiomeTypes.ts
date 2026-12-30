@@ -4,7 +4,7 @@ import type { ParticleMode } from '../render/AtmosphereParticles';
 import type { PixelTextures } from '../render/PixelTextureGen';
 import type { DioramaResult } from '../render/StationDiorama';
 
-export type BiomeId = 'town' | 'meadow' | 'station' | 'library';
+export type BiomeId = 'town' | 'meadow' | 'north_city' | 'station' | 'library';
 
 export interface ParticleBounds {
   minX: number;
@@ -79,8 +79,17 @@ export type WorldInteractableKind =
   | 'npc_fisherman'
   | 'npc_painter'
   | 'npc_chen'
+  | 'npc_zhou'
+  | 'npc_qian'
+  | 'npc_lin_aunt'
+  | 'npc_framer'
+  | 'north_city_bulletin'
+  | 'north_city_cat'
+  | 'north_city_frame_shop'
   | 'chest_plateau'
   | 'chest_meadow'
+  | 'chest_north_city_street'
+  | 'chest_north_city_alley'
   | 'quest_parcel'
   | 'bench_rest';
 
@@ -96,12 +105,15 @@ export interface WorldInteractable {
 
 export interface BiomeDioramaResult extends DioramaResult {
   portal: PortalAnchor;
+  portals?: PortalAnchor[];
   anomalyPosition: THREE.Vector3;
   anomalies?: AnomalyAnchor[];
   interactables?: WorldInteractable[];
   syncWorldState?: (state: {
     chestOpened: boolean;
     meadowChestOpened?: boolean;
+    northCityStreetChestOpened?: boolean;
+    northCityAlleyChestOpened?: boolean;
     parcelVisible: boolean;
   }) => void;
   walkableMeshes?: THREE.Object3D[];
