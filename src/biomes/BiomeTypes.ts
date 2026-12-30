@@ -106,6 +106,13 @@ export interface BiomeDioramaResult extends DioramaResult {
   }) => void;
   walkableMeshes?: THREE.Object3D[];
   getElevation?: (x: number, z: number) => number;
+  setWeatherState?: (state: {
+    windStrength: number;
+    godRayScale: number;
+    cloudOpacity: number;
+    cloudSpeedScale: number;
+    skyTintHex: string;
+  }) => void;
 }
 
 export interface BiomeDefinition {

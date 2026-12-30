@@ -48,6 +48,7 @@ import type {
   TileOverlayDesc,
   UnitVisualDesc,
 } from '../render/TacticalUnitsView';
+import type { OverworldWeather } from '../render/WeatherSystem';
 import type { EnemyInspectData, EnemyTraitInfo } from '../ui/EnemyInspector';
 import type {
   ApGainVisualEvent,
@@ -73,6 +74,8 @@ export interface SceneBridgeHandle {
   getActiveZoneName: () => string | null;
   getRoguelikeSnapshot: () => RoguelikeRunSnapshot;
   getRpgProfile: () => RpgProfileState;
+  getWeather: () => OverworldWeather;
+  cycleWeather: () => OverworldWeather;
   setMode: (nextMode: SceneMode) => void;
   toggleMode: () => void;
   enterTacticalZone: (zoneId?: string) => void;
@@ -119,6 +122,7 @@ export interface SceneBridgeHandle {
   onRoguelikeChange: (listener: (snapshot: RoguelikeRunSnapshot) => void) => () => void;
   onRpgProfileChange: (listener: (profile: RpgProfileState) => void) => () => void;
   onWorldInteract: (listener: (interactable: WorldInteractable) => void) => () => void;
+  onWeatherChange: (listener: (weather: OverworldWeather) => void) => () => void;
   dispose: () => void;
 }
 
@@ -296,6 +300,7 @@ export function createSceneBridge(
   const roguelikeListeners = new Set<(snapshot: RoguelikeRunSnapshot) => void>();
   const rpgProfileListeners = new Set<(profile: RpgProfileState) => void>();
   const worldInteractListeners = new Set<(interactable: WorldInteractable) => void>();
+  const weatherListeners = new Set<(weather: OverworldWeather) => void>();
   const projVec = new THREE.Vector3();
 
   const emitRpgProfile = () => {
@@ -1486,9 +1491,10 @@ export function createSceneBridge(
   };
 
   const syncCharacterDustState = () => {
-    character.setDustEnabled(
-      appMode === 'RPG' && mode === 'EXPLORE' && isOverworldBiomeId(ctx.currentBiome.id),
-    );
+    const inOverworldExplore =
+      appMode === 'RPG' && mode === 'EXPLORE' && isOverworldBiomeId(ctx.currentBiome.id);
+    character.setDustEnabled(inOverworldExplore);
+    ctx.setWeatherActive(inOverworldExplore);
   };
 
   const enterTacticalZone = (zoneId?: string) => {
@@ -2786,6 +2792,12 @@ export function createSceneBridge(
       (ctx.currentBiome.tacticalZones?.length ?? 0) > 1 ? activeZone.name : null,
     getRoguelikeSnapshot: () => rogueRun.getSnapshot(),
     getRpgProfile: () => rpgProfile.getState(),
+    getWeather: () => ctx.getOverworldWeather(),
+    cycleWeather() {
+      const next = ctx.cycleOverworldWeather();
+      for (const cb of weatherListeners) cb(next);
+      return next;
+    },
     setMode: applyMode,
     toggleMode() {
       if (isPlayingEnemyTurn || isOverlayModalOpen) return;
@@ -3202,6 +3214,10 @@ export function createSceneBridge(
       worldInteractListeners.add(listener);
       return () => worldInteractListeners.delete(listener);
     },
+    onWeatherChange(listener) {
+      weatherListeners.add(listener);
+      return () => weatherListeners.delete(listener);
+    },
     dispose() {
       clearRewardTimer();
       clearPlaybackTimers();
@@ -3233,6 +3249,7 @@ export function createSceneBridge(
       roguelikeListeners.clear();
       rpgProfileListeners.clear();
       worldInteractListeners.clear();
+      weatherListeners.clear();
       controls.enabled = true;
     },
   };

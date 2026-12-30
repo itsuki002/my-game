@@ -9,6 +9,7 @@ import { generatePixelTextures, textureToDataUrl } from './PixelTextureGen';
 import { createPostProcess } from './PostProcess';
 import { createTacticalGrid, type TacticalGridHandle } from './TacticalGrid';
 import { createTacticalUnitsView, type TacticalUnitsViewHandle } from './TacticalUnitsView';
+import { createWeatherSystem, type OverworldWeather } from './WeatherSystem';
 
 const BASE_FOV = 32;
 const PORTRAIT_DISTANCE_SCALE = 1.35;
@@ -23,6 +24,10 @@ function buildSceneFog(atm: BiomeDefinition['atmosphere']): THREE.Fog | THREE.Fo
     return new THREE.Fog(atm.fogColor, atm.fogNear ?? 28, atm.fogFar ?? 84);
   }
   return new THREE.FogExp2(atm.fogColor, atm.fogDensity);
+}
+
+function isOverworldBiome(id: BiomeDefinition['id']): boolean {
+  return id === 'town' || id === 'meadow';
 }
 
 export interface PersonaAvatarUrls {
@@ -48,6 +53,10 @@ export interface StationSceneContext {
   setObserverPersona: (persona: ObserverPersonaId) => void;
   getPersonaAvatars: () => PersonaAvatarUrls;
   setCutoutEnabled: (enabled: boolean) => void;
+  setOverworldWeather: (weather: OverworldWeather) => void;
+  getOverworldWeather: () => OverworldWeather;
+  cycleOverworldWeather: () => OverworldWeather;
+  setWeatherActive: (active: boolean) => void;
   requestShadowUpdate: () => void;
   triggerJuice: (hitstopSec?: number, shakeAmp?: number) => void;
   setFrameHook: (fn: ((dt: number, elapsed: number) => void) | null) => void;
@@ -209,8 +218,53 @@ export function initStationScene(
 
   const postProcess = createPostProcess(renderer, scene, camera, width, height, pixelRatio);
 
+  const weatherSystem = createWeatherSystem();
+  scene.add(weatherSystem.group);
+  let weatherActive = isOverworldBiome(initialBiome.id);
+
+  // Pre-allocated scratch colors so weather tinting produces zero per-frame garbage
+  const baseBgColor = new THREE.Color(initialBiome.atmosphere.backgroundColor);
+  const weatherTintColor = new THREE.Color('#ffffff');
+  const tmpBgColor = new THREE.Color();
+  const SUNNY_RESET_STATE = {
+    windStrength: 1.0,
+    godRayScale: 1.0,
+    cloudOpacity: 0.075,
+    cloudSpeedScale: 1.0,
+    skyTintHex: '#ffffff',
+  };
+
+  const restoreBiomeBaseLighting = () => {
+    const atm = currentBiome.atmosphere;
+    if (scene.background instanceof THREE.Color) {
+      scene.background.set(atm.backgroundColor);
+    }
+    hemiLight.color.set(atm.hemiSkyColor);
+    hemiLight.groundColor.set(atm.hemiGroundColor);
+    hemiLight.intensity = atm.hemiIntensity;
+    moonLight.color.set(atm.dirColor);
+    moonLight.intensity = atm.dirIntensity;
+    if (isOverworldBiome(currentBiome.id)) {
+      diorama.setWeatherState?.(SUNNY_RESET_STATE);
+    }
+  };
+
+  const configureWeatherForCurrentBiome = () => {
+    weatherSystem.configureForBiome(
+      currentBiome.id,
+      diorama.platformBounds,
+      diorama.getElevation,
+    );
+    const activeHere = weatherActive && isOverworldBiome(currentBiome.id);
+    weatherSystem.setActive(activeHere);
+    if (!activeHere) {
+      restoreBiomeBaseLighting();
+    }
+  };
+
   const applyAtmosphereLights = (biome: BiomeDefinition) => {
     const atm = biome.atmosphere;
+    baseBgColor.set(atm.backgroundColor);
     scene.background = new THREE.Color(atm.backgroundColor);
     scene.fog = buildSceneFog(atm);
 
@@ -288,6 +342,7 @@ export function initStationScene(
   };
 
   applyAtmosphereLights(initialBiome);
+  configureWeatherForCurrentBiome();
 
   let frameHook: ((dt: number, elapsed: number) => void) | null = null;
   let resizeHook: ((w: number, h: number) => void) | null = null;
@@ -349,6 +404,22 @@ export function initStationScene(
       if (bulb) {
         bulb.emissiveIntensity = baseBulbIntensities[i] + wave * 0.8;
       }
+    }
+
+    if (weatherActive && isOverworldBiome(currentBiome.id)) {
+      const ws = weatherSystem.update(simDt, elapsed, camera);
+      const atm = currentBiome.atmosphere;
+      hemiLight.color.copy(ws.hemiSkyColor);
+      hemiLight.groundColor.copy(ws.hemiGroundColor);
+      hemiLight.intensity = atm.hemiIntensity * ws.hemiIntensityMul;
+      moonLight.color.copy(ws.dirColor);
+      moonLight.intensity = atm.dirIntensity * ws.dirIntensityMul;
+      if (scene.background instanceof THREE.Color) {
+        weatherTintColor.set(ws.skyTintHex);
+        tmpBgColor.copy(baseBgColor).multiply(weatherTintColor);
+        scene.background.copy(tmpBgColor);
+      }
+      diorama.setWeatherState?.(ws);
     }
 
     diorama.update(elapsed, camera, simDt);
@@ -422,6 +493,7 @@ export function initStationScene(
       scene.add(diorama.group);
 
       applyAtmosphereLights(biome);
+      configureWeatherForCurrentBiome();
 
       atmosphere = createAtmosphereParticles(
         diorama.lampLightPositions,
@@ -502,6 +574,23 @@ export function initStationScene(
     setCutoutEnabled(enabled: boolean) {
       cutoutTargetEnabled = enabled ? 1.0 : 0.0;
     },
+    setOverworldWeather(weather: OverworldWeather) {
+      weatherSystem.setWeather(weather);
+    },
+    getOverworldWeather() {
+      return weatherSystem.getWeather();
+    },
+    cycleOverworldWeather() {
+      return weatherSystem.cycleWeather();
+    },
+    setWeatherActive(active: boolean) {
+      weatherActive = active;
+      const activeHere = active && isOverworldBiome(currentBiome.id);
+      weatherSystem.setActive(activeHere);
+      if (!activeHere) {
+        restoreBiomeBaseLighting();
+      }
+    },
     requestShadowUpdate() {
       shadowDirtyFrames = 2;
     },
@@ -525,6 +614,8 @@ export function initStationScene(
       window.removeEventListener('resize', onResize);
       controls.dispose();
       postProcess.dispose();
+      scene.remove(weatherSystem.group);
+      weatherSystem.dispose();
       disposeCurrentBiomeResources();
       character.dispose();
       textures.dispose();

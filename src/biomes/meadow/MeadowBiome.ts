@@ -18,6 +18,7 @@ import {
   createTerracedCloudShadow,
   createWaterDepthLayer,
 } from '../../render/AtmosphereEffects';
+import { createPixelTrees, type PixelTreePlacement } from '../../render/PixelTrees';
 import { MEADOW_SKY_TOP_HEX, createMeadowBackdrop } from './MeadowBackdrop';
 import { generateMeadowTextures } from './MeadowTextures';
 
@@ -281,15 +282,6 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       metalness: 0.02,
       side: THREE.DoubleSide,
     }),
-  );
-  const treeTrunkMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ color: '#6b4930', roughness: 0.9, metalness: 0.02 })),
-  );
-  const foliageDarkMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ color: '#417344', roughness: 0.86, metalness: 0.02 })),
-  );
-  const foliageWarmMat = applyOccluderCutout(
-    trackMat(new THREE.MeshStandardMaterial({ color: '#74a854', roughness: 0.84, metalness: 0.02 })),
   );
   const brassMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -631,45 +623,35 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
   // --- 5. Meadow Trees (InstancedMesh), Fences, Wildflowers, Bench & Cairns ---
   const dummy = new THREE.Object3D();
-  const meadowTreeCoords: Array<[number, number, number, number]> = [
-    [-9.6, 0.0, -5.8, 1.05], [-7.2, 0.0, -6.5, 0.92], [-4.4, 0.0, -5.2, 1.0],
-    [-9.5, 0.0, 5.4, 0.98], [-6.8, 0.0, 6.2, 1.08],
-    [0.6, 0.75, -6.3, 1.12], [3.1, 0.75, -5.5, 0.92],
-    [2.6, 0.75, 6.2, 1.0], [-0.1, 0.75, 6.0, 0.88], [10.0, 1.45, 5.9, 1.05],
-    [7.2, 1.45, 6.2, 0.94], [10.2, 1.45, -6.5, 0.92],
-    // Grounded West bank trees (keeping westTrail lane z=-0.6..1.8 clear)
-    [-16.8, 0.0, -5.6, 1.04], [-19.4, 0.0, -3.2, 0.96], [-17.4, 0.0, -2.0, 0.92],
-    [-17.2, 0.0, 3.6, 1.02], [-20.2, 0.0, 5.4, 1.08], [-18.6, 0.0, -6.6, 1.0],
-    // Grounded East meadow wing trees (flush on eastMeadowWing y=1.45)
-    [12.4, 1.45, -5.8, 1.06], [14.8, 1.45, -3.6, 0.96], [16.8, 1.45, -6.4, 1.1],
-    [13.2, 1.45, 2.8, 1.02], [15.8, 1.45, 5.6, 1.08], [18.2, 1.45, 0.8, 0.98],
+  const meadowTreePlacements: PixelTreePlacement[] = [
+    // Tier 1, 2 & 3 meadow trees (12)
+    { x: -9.6, y: 0.0, z: -5.8, scale: 1.05, kind: 'oak' },
+    { x: -7.2, y: 0.0, z: -6.5, scale: 0.92, kind: 'cypress' },
+    { x: -4.4, y: 0.0, z: -5.2, scale: 1.0, kind: 'blossom_shrub' },
+    { x: -9.5, y: 0.0, z: 5.4, scale: 0.98, kind: 'oak' },
+    { x: -6.8, y: 0.0, z: 6.2, scale: 1.08, kind: 'blossom_shrub' },
+    { x: 0.6, y: 0.75, z: -6.3, scale: 1.12, kind: 'oak' },
+    { x: 3.1, y: 0.75, z: -5.5, scale: 0.92, kind: 'cypress' },
+    { x: 2.6, y: 0.75, z: 6.2, scale: 1.0, kind: 'oak' },
+    { x: -0.1, y: 0.75, z: 6.0, scale: 0.88, kind: 'blossom_shrub' },
+    { x: 10.0, y: 1.45, z: 5.9, scale: 1.05, kind: 'oak' },
+    { x: 7.2, y: 1.45, z: 6.2, scale: 0.94, kind: 'blossom_shrub' },
+    { x: 10.2, y: 1.45, z: -6.5, scale: 0.92, kind: 'cypress' },
+    // Grounded West bank trees (6, keeping westTrail lane z=-0.6..1.8 clear)
+    { x: -16.8, y: 0.0, z: -5.6, scale: 1.04, kind: 'oak' },
+    { x: -19.4, y: 0.0, z: -3.2, scale: 0.96, kind: 'cypress' },
+    { x: -17.4, y: 0.0, z: -2.0, scale: 0.92, kind: 'blossom_shrub' },
+    { x: -17.2, y: 0.0, z: 3.6, scale: 1.02, kind: 'oak' },
+    { x: -20.2, y: 0.0, z: 5.4, scale: 1.08, kind: 'cypress' },
+    { x: -18.6, y: 0.0, z: -6.6, scale: 1.0, kind: 'oak' },
+    // Grounded East meadow wing trees (6, flush on eastMeadowWing y=1.45)
+    { x: 12.4, y: 1.45, z: -5.8, scale: 1.06, kind: 'oak' },
+    { x: 14.8, y: 1.45, z: -3.6, scale: 0.96, kind: 'cypress' },
+    { x: 16.8, y: 1.45, z: -6.4, scale: 1.1, kind: 'oak' },
+    { x: 13.2, y: 1.45, z: 2.8, scale: 1.02, kind: 'blossom_shrub' },
+    { x: 15.8, y: 1.45, z: 5.6, scale: 1.08, kind: 'cypress' },
+    { x: 18.2, y: 1.45, z: 0.8, scale: 0.98, kind: 'oak' },
   ];
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.74, 6));
-  const coneLowGeo = trackGeo(new THREE.ConeGeometry(0.62, 1.05, 6));
-  const coneTopGeo = trackGeo(new THREE.ConeGeometry(0.44, 0.82, 6));
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, treeTrunkMat, meadowTreeCoords.length);
-  const coneLowInst = new THREE.InstancedMesh(coneLowGeo, foliageDarkMat, meadowTreeCoords.length);
-  const coneTopInst = new THREE.InstancedMesh(coneTopGeo, foliageWarmMat, meadowTreeCoords.length);
-  meadowTreeCoords.forEach(([tx, ty, tz, s], i) => {
-    dummy.position.set(tx, ty + 0.37 * s, tz);
-    dummy.rotation.set(0, i * 0.8, 0);
-    dummy.scale.set(s, s, s);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(tx, ty + 0.98 * s, tz);
-    dummy.updateMatrix();
-    coneLowInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(tx, ty + 1.46 * s, tz);
-    dummy.rotation.set(0, i * 0.8 + 0.5, 0);
-    dummy.updateMatrix();
-    coneTopInst.setMatrixAt(i, dummy.matrix);
-  });
-  trunkInst.instanceMatrix.needsUpdate = true;
-  coneLowInst.instanceMatrix.needsUpdate = true;
-  coneTopInst.instanceMatrix.needsUpdate = true;
-  group.add(trunkInst, coneLowInst, coneTopInst);
 
   // Split-rail wooden fences along terrace edges
   const fencePts: Array<[number, number, number]> = [];
@@ -886,6 +868,19 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const backdrop = createMeadowBackdrop();
   group.add(backdrop.group);
 
+  // Stage 14.3: 2D pixel standee trees mounted after shadow traversal (castShadow = false guaranteed)
+  const pixelTrees = createPixelTrees(meadowTreePlacements);
+  group.add(pixelTrees.group);
+
+  const weatherState = {
+    windStrength: 1.0,
+    godRayScale: 1.0,
+    cloudOpacity: 0.075,
+    cloudSpeedScale: 1.0,
+    skyTintHex: '#ffffff',
+  };
+  let breezePhase = 0;
+
   // --- 7b. Stage 14.2 Atmosphere & Living Meadow (mounted after shadow traversal -> 0 castShadow) ---
   const atmosphereEffects: AtmosphereEffectHandle[] = [];
   const mountEffect = (eff: AtmosphereEffectHandle) => {
@@ -1045,44 +1040,34 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
+    setWeatherState(state) {
+      weatherState.windStrength = state.windStrength;
+      weatherState.godRayScale = state.godRayScale;
+      weatherState.cloudOpacity = state.cloudOpacity;
+      weatherState.cloudSpeedScale = state.cloudSpeedScale;
+      weatherState.skyTintHex = state.skyTintHex;
+      backdrop.setWeatherTint(state.skyTintHex);
+    },
     update(elapsed: number, camera?: THREE.Camera, dt?: number) {
-      const stepDt = dt ?? 0.016;
+      const stepDt = Math.min(Math.max(dt ?? 0.016, 0), 0.05);
+      const wind = weatherState.windStrength;
+      breezePhase += stepDt * (0.75 + 0.25 * wind);
+      const swayMul = Math.min(1.85, wind);
+
       brookTex.offset.y = (elapsed * 0.045) % 1;
       brookGlintTex.offset.y = (elapsed * 0.064) % 1;
       brookGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.2 + 0.6) * 0.14;
-      sailHub.rotation.z -= stepDt * 0.62;
-      backdrop.update(elapsed, camera);
+      sailHub.rotation.z -= stepDt * 0.62 * (0.75 + 0.25 * wind);
+      backdrop.update(elapsed, camera, wind, stepDt);
+      pixelTrees.update(elapsed, wind, stepDt);
       for (const eff of atmosphereEffects) {
-        eff.update(elapsed, stepDt, camera);
+        eff.update(elapsed, stepDt, camera, weatherState);
       }
-
-      // Unified gentle wind sway on tree crowns (preserves applyOccluderCutout materials)
-      for (let i = 0; i < meadowTreeCoords.length; i++) {
-        const [tx, ty, tz, s] = meadowTreeCoords[i];
-        const phase = i * 0.75 + tx * 0.25 + tz * 0.15;
-        const sway = Math.sin(elapsed * 1.55 + phase) * 0.032;
-        const lowX = tx + UNIFIED_WIND.dirX * sway * 0.6;
-        const lowZ = tz + UNIFIED_WIND.dirZ * sway * 0.6;
-        swayDummy.position.set(lowX, ty + 0.98 * s, lowZ);
-        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 0.8, i * 0.8, -UNIFIED_WIND.dirX * sway * 0.8);
-        swayDummy.scale.set(s, s, s);
-        swayDummy.updateMatrix();
-        coneLowInst.setMatrixAt(i, swayDummy.matrix);
-
-        const topX = tx + UNIFIED_WIND.dirX * sway * 1.35;
-        const topZ = tz + UNIFIED_WIND.dirZ * sway * 1.35;
-        swayDummy.position.set(topX, ty + 1.46 * s, topZ);
-        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 1.3, i * 0.8 + 0.5, -UNIFIED_WIND.dirX * sway * 1.3);
-        swayDummy.updateMatrix();
-        coneTopInst.setMatrixAt(i, swayDummy.matrix);
-      }
-      coneLowInst.instanceMatrix.needsUpdate = true;
-      coneTopInst.instanceMatrix.needsUpdate = true;
 
       // Gentle breeze ripple across wildflowers
       for (let i = 0; i < flowerSpots.length; i++) {
         const [fx, fy, fz] = flowerSpots[i];
-        const fSway = Math.sin(elapsed * 2.3 + i * 0.9 + fx * 0.4) * 0.08;
+        const fSway = Math.sin(breezePhase * 2.3 + i * 0.9 + fx * 0.4) * 0.08 * swayMul;
         swayDummy.position.set(fx + UNIFIED_WIND.dirX * fSway * 0.18, fy + 0.06, fz + UNIFIED_WIND.dirZ * fSway * 0.18);
         swayDummy.rotation.set(UNIFIED_WIND.dirZ * fSway, i * 0.6, -UNIFIED_WIND.dirX * fSway);
         swayDummy.scale.set(1, 1, 1);
@@ -1092,7 +1077,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       flowerInst.instanceMatrix.needsUpdate = true;
 
       // Slight signpost breeze rock
-      signBoard.rotation.z = Math.sin(elapsed * 2.1 + 0.4) * 0.028;
+      signBoard.rotation.z = Math.sin(breezePhase * 2.1 + 0.4) * 0.028 * swayMul;
 
       if (camera) {
         npcRoot.rotation.y = Math.atan2(
@@ -1113,6 +1098,8 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     dispose() {
       backdrop.dispose();
+      group.remove(pixelTrees.group);
+      pixelTrees.dispose();
       for (const eff of atmosphereEffects) eff.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();

@@ -4,7 +4,13 @@ export const MEADOW_SKY_TOP_HEX = '#74bee9';
 
 export interface MeadowBackdropHandle {
   group: THREE.Group;
-  update: (elapsed: number, camera?: THREE.Camera) => void;
+  update: (
+    elapsed: number,
+    camera?: THREE.Camera,
+    windStrength?: number,
+    dt?: number,
+  ) => void;
+  setWeatherTint: (tintHex: string) => void;
   dispose: () => void;
 }
 
@@ -665,7 +671,100 @@ function buildMeadowEdgeTexture(): THREE.CanvasTexture {
     }
   }
 
-  return makeBackdropTexture(canvas, 1);
+  // Build 3-frame vertical pixel atlas (320x216) shifting only foliage pixels by 1-2px
+  const FOLIAGE_RGB: ReadonlyArray<readonly [number, number, number]> = [
+    [0xb0, 0xd6, 0x74],
+    [0x8f, 0xc0, 0x60],
+    [0x69, 0x9c, 0x52],
+    [0x54, 0x87, 0x48],
+    [0x3a, 0x68, 0x40],
+    [0x2c, 0x52, 0x34],
+  ];
+  const isFoliage = (r: number, g: number, b: number, a: number): boolean => {
+    if (a < 200) return false;
+    for (const [fr, fg, fb] of FOLIAGE_RGB) {
+      if (Math.abs(r - fr) <= 2 && Math.abs(g - fg) <= 2 && Math.abs(b - fb) <= 2) return true;
+    }
+    return false;
+  };
+
+  const baseData = ctx.getImageData(0, 0, W, H).data;
+  const { canvas: atlas, ctx: atlasCtx } = makeCanvas(W, H * 3);
+  atlasCtx.drawImage(canvas, 0, 0);
+  atlasCtx.drawImage(canvas, 0, H);
+  atlasCtx.drawImage(canvas, 0, H * 2);
+
+  const bakeFrame = (frameIdx: 1 | 2) => {
+    const oy = frameIdx * H;
+    const frameImg = atlasCtx.getImageData(0, oy, W, H);
+    const dst = frameImg.data;
+    const readIdx = (x: number, y: number) =>
+      (y * W + Math.max(0, Math.min(W - 1, x))) * 4;
+
+    for (let x = 0; x < W; x++) {
+      const gy = groundRow[x];
+      for (let y = 12; y < gy; y++) {
+        const idx = readIdx(x, y);
+        const r = baseData[idx];
+        const g = baseData[idx + 1];
+        const b = baseData[idx + 2];
+        const a = baseData[idx + 3];
+        if (!isFoliage(r, g, b, a)) continue;
+
+        const leftIdx = readIdx(x - 1, y);
+        const topIdx = readIdx(x, Math.max(0, y - 1));
+        const rightIdx = readIdx(x + 1, y);
+        const onOuter =
+          (x > 0 && baseData[leftIdx + 3] < 128) || (y > 0 && baseData[topIdx + 3] < 128);
+        const onRightEdge = x < W - 1 && baseData[rightIdx + 3] < 128;
+        const bucket = (Math.floor(x / 6) + Math.floor(y / 5) * 3) % 3;
+
+        // Subtle outer-edge 1-2px sway (-X matching UNIFIED_WIND) without wrapping edges
+        if (onOuter && ((frameIdx === 1 && bucket !== 0) || (frameIdx === 2 && bucket !== 2))) {
+          const shift = frameIdx === 2 && x % 9 === 0 ? 2 : 1;
+          if (x - shift >= 0) {
+            const targetIdx = readIdx(x - shift, y);
+            if (baseData[targetIdx + 3] < 128) {
+              dst[targetIdx] = Math.min(255, r + 14);
+              dst[targetIdx + 1] = Math.min(255, g + 14);
+              dst[targetIdx + 2] = Math.min(255, b + 8);
+              dst[targetIdx + 3] = 255;
+            }
+          }
+        } else if (
+          onRightEdge &&
+          ((frameIdx === 1 && bucket === 1) || (frameIdx === 2 && bucket === 0))
+        ) {
+          dst[idx + 3] = 0;
+        }
+
+        // Gentle sunlit leaf highlight shimmer inside upper crowns
+        const isBright =
+          (Math.abs(r - 0xb0) <= 2 && Math.abs(g - 0xd6) <= 2) ||
+          (Math.abs(r - 0x8f) <= 2 && Math.abs(g - 0xc0) <= 2);
+        if (isBright && (x * 5 + y * 3 + frameIdx * 7) % 11 === 0) {
+          if (r > 0x9f) {
+            dst[idx] = 0x8f;
+            dst[idx + 1] = 0xc0;
+            dst[idx + 2] = 0x60;
+          } else {
+            dst[idx] = 0xb0;
+            dst[idx + 1] = 0xd6;
+            dst[idx + 2] = 0x74;
+          }
+        }
+      }
+    }
+    atlasCtx.putImageData(frameImg, 0, oy);
+  };
+
+  bakeFrame(1);
+  bakeFrame(2);
+
+  const tex = makeBackdropTexture(atlas, 1);
+  tex.repeat.set(1, 1 / 3);
+  tex.offset.set(0, 2 / 3);
+  return tex;
 }
 
 /** Build HD-2D 3-layer procedural 2D pixel parallax backdrop for Windmill Meadow. */
@@ -709,7 +808,7 @@ export function createMeadowBackdrop(): MeadowBackdropHandle {
   hillMesh.receiveShadow = false;
   group.add(hillMesh);
 
-  // Layer 3: Terrace-matched near shrub wall, fences, dandelions & trees sealing all 3 north edges
+  // Layer 3: Terrace-matched near shrub wall, fences, dandelions & trees sealing all 3 north edges (3-frame UV atlas)
   const treeGeo = new THREE.PlaneGeometry(48.0, 7.2);
   const treeTex = buildMeadowEdgeTexture();
   const treeMat = makeBackdropMaterial(treeTex, true);
@@ -720,13 +819,37 @@ export function createMeadowBackdrop(): MeadowBackdropHandle {
   treeMesh.receiveShadow = false;
   group.add(treeMesh);
 
+  // Ping-pong 3-frame sequence (flipY=true -> frame 0 at top offset.y = 2/3)
+  const frameOffsetsY = [2 / 3, 1 / 3, 0, 1 / 3] as const;
+  let frameTimer = 0;
+  let frameStep = 0;
+  let cloudOffset = 0;
+
   return {
     group,
-    update(elapsed: number, camera?: THREE.Camera) {
+    update(_elapsed: number, camera?: THREE.Camera, windStrength = 1.0, dt = 0.016) {
+      const wind = Math.max(0.5, windStrength);
+      const stepDt = Math.min(Math.max(dt, 0), 0.05);
       const camX = camera ? THREE.MathUtils.clamp(camera.position.x, -11, 11) : 0;
       skyGroup.position.x = camX * 0.8;
       hillMesh.position.x = camX * 0.62;
-      cloudTex.offset.x = (elapsed * 0.0026) % 1;
+
+      cloudOffset = (cloudOffset + stepDt * 0.0026 * wind) % 1;
+      cloudTex.offset.x = cloudOffset;
+
+      const frameInterval = THREE.MathUtils.clamp(0.38 - (wind - 1.0) * 0.213, 0.2, 0.4);
+      frameTimer += stepDt;
+      if (frameTimer >= frameInterval) {
+        frameTimer -= frameInterval;
+        frameStep = (frameStep + 1) % frameOffsetsY.length;
+        treeTex.offset.y = frameOffsetsY[frameStep];
+      }
+    },
+    setWeatherTint(tintHex: string) {
+      skyMat.color.set(tintHex);
+      cloudMat.color.set(tintHex);
+      hillMat.color.set(tintHex);
+      treeMat.color.set(tintHex);
     },
     dispose() {
       skyGeo.dispose();

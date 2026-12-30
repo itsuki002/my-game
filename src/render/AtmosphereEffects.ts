@@ -8,9 +8,16 @@ export const UNIFIED_WIND = {
   cloudScrollV: 0.0046,
 } as const;
 
+export interface AtmosphereWeatherMod {
+  windStrength?: number;
+  godRayScale?: number;
+  cloudOpacity?: number;
+  cloudSpeedScale?: number;
+}
+
 export interface AtmosphereEffectHandle {
   group: THREE.Group;
-  update: (elapsed: number, dt: number, camera?: THREE.Camera) => void;
+  update: (elapsed: number, dt: number, camera?: THREE.Camera, weather?: AtmosphereWeatherMod) => void;
   dispose: () => void;
 }
 
@@ -268,10 +275,13 @@ export function createGodRays(configs: GodRayConfig[]): AtmosphereEffectHandle {
 
   return {
     group,
-    update(elapsed: number) {
+    update(elapsed: number, _dt: number, _camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
+      const scale = Math.max(0, weather?.godRayScale ?? 1.0);
+      group.visible = scale > 0.004;
+      if (!group.visible) return;
       for (const it of items) {
         const pulse = Math.sin(elapsed * 0.55 + it.cfg.phase) * 0.014;
-        it.mat.opacity = THREE.MathUtils.clamp(it.cfg.opacity + pulse, 0.05, 0.09);
+        it.mat.opacity = THREE.MathUtils.clamp((it.cfg.opacity + pulse) * scale, 0, 0.09);
         it.mesh.position.x = it.cfg.x + Math.sin(elapsed * 0.32 + it.cfg.phase) * 0.16;
       }
     },
@@ -367,11 +377,12 @@ export function createTerracedCloudShadow(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
 
+  const baseOpacity = THREE.MathUtils.clamp(opts?.opacity ?? 0.075, 0.06, 0.09);
   const mat = track.mat(
     new THREE.MeshBasicMaterial({
       map: cloudTex,
       transparent: true,
-      opacity: THREE.MathUtils.clamp(opts?.opacity ?? 0.075, 0.06, 0.09),
+      opacity: baseOpacity,
       depthWrite: false,
       fog: false,
     }),
@@ -383,11 +394,19 @@ export function createTerracedCloudShadow(
   mesh.receiveShadow = false;
   group.add(mesh);
 
+  let scrollU = 0;
+  let scrollV = 0;
+
   return {
     group,
-    update(elapsed: number) {
-      cloudTex.offset.x = (elapsed * UNIFIED_WIND.cloudScrollU) % 1;
-      cloudTex.offset.y = (elapsed * UNIFIED_WIND.cloudScrollV) % 1;
+    update(_elapsed: number, dt = 0.016, _camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
+      const stepDt = Math.min(Math.max(dt, 0), 0.05);
+      const speedScale = weather?.cloudSpeedScale ?? 1.0;
+      scrollU = (scrollU + stepDt * UNIFIED_WIND.cloudScrollU * speedScale) % 1;
+      scrollV = (scrollV + stepDt * UNIFIED_WIND.cloudScrollV * speedScale) % 1;
+      cloudTex.offset.x = scrollU;
+      cloudTex.offset.y = scrollV;
+      mat.opacity = THREE.MathUtils.clamp(weather?.cloudOpacity ?? baseOpacity, 0.04, 0.14);
     },
     dispose() {
       track.dispose();
@@ -467,11 +486,17 @@ export function createDappledShadows(spots: DappledShadowSpec[]): AtmosphereEffe
     return { mesh, sp };
   });
 
+  let windPhase = 0;
+
   return {
     group,
-    update(elapsed: number) {
+    update(elapsed: number, dt = 0.016, _camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
+      const wind = Math.max(0.5, weather?.windStrength ?? 1.0);
+      const stepDt = Math.min(Math.max(dt, 0), 0.05);
+      windPhase += stepDt * 1.45 * (0.75 + 0.25 * wind);
+      const ampScale = Math.min(1.9, wind);
       for (const it of items) {
-        const sway = Math.sin(elapsed * 1.45 + it.sp.phase) * 0.08;
+        const sway = Math.sin(windPhase + it.sp.phase) * 0.08 * ampScale;
         it.mesh.position.x = it.sp.x + UNIFIED_WIND.dirX * sway;
         it.mesh.position.z = it.sp.z + UNIFIED_WIND.dirZ * sway;
         const b = 1.0 + Math.sin(elapsed * 1.1 + it.sp.phase * 1.3) * 0.025;
@@ -896,19 +921,21 @@ export function createChimneySmokePool(
 
   return {
     group,
-    update(elapsed: number, _dt: number, camera?: THREE.Camera) {
+    update(elapsed: number, _dt: number, camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
       if (sources.length === 0) return;
+      const wind = Math.max(0.5, weather?.windStrength ?? 1.0);
+      const driftMul = 0.85 + 0.35 * wind;
       for (let i = 0; i < puffMeta.length; i++) {
         const p = puffMeta[i];
         const t = ((elapsed / duration) + p.offset) % 1;
         const px =
           p.src.x +
-          UNIFIED_WIND.dirX * 1.35 * t +
+          UNIFIED_WIND.dirX * (1.35 * driftMul) * t +
           Math.sin(elapsed * 1.8 + p.phase) * (0.06 + 0.14 * t);
         const py = p.src.y + 1.45 * t;
         const pz =
           p.src.z +
-          UNIFIED_WIND.dirZ * 1.35 * t +
+          UNIFIED_WIND.dirZ * (1.35 * driftMul) * t +
           Math.cos(elapsed * 1.5 + p.phase) * 0.06 * t;
 
         // Smooth grow & shrink fade out at tail so single InstancedMesh fades cleanly
@@ -997,11 +1024,12 @@ export function createAmbientMotePool(spec: AmbientMoteSpec): AtmosphereEffectHa
 
   return {
     group,
-    update(elapsed: number, dt: number, camera?: THREE.Camera) {
+    update(elapsed: number, dt: number, camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
+      const wind = Math.max(0.5, weather?.windStrength ?? 1.0);
       for (let i = 0; i < motes.length; i++) {
         const m = motes[i];
-        m.x = wrapCoord(m.x + UNIFIED_WIND.dirX * speedBase * m.speedMul * dt, spec.minX, spec.maxX);
-        m.z = wrapCoord(m.z + UNIFIED_WIND.dirZ * speedBase * m.speedMul * dt, spec.minZ, spec.maxZ);
+        m.x = wrapCoord(m.x + UNIFIED_WIND.dirX * speedBase * m.speedMul * wind * dt, spec.minX, spec.maxX);
+        m.z = wrapCoord(m.z + UNIFIED_WIND.dirZ * speedBase * m.speedMul * wind * dt, spec.minZ, spec.maxZ);
         const py = m.y + Math.sin(elapsed * m.bobFreq + m.phase) * m.bobAmp;
         const twinkle = 0.78 + Math.sin(elapsed * 2.4 + m.phase) * 0.22;
 
@@ -1189,11 +1217,13 @@ export function createDandelionPool(spec: DandelionPoolSpec): AtmosphereEffectHa
     elapsed: number,
     dt: number,
     camera?: THREE.Camera,
+    wind = 1.0,
   ) => {
+    const tiltMul = Math.min(1.6, wind);
     for (let i = 0; i < items.length; i++) {
       const p = items[i];
-      p.x = wrapCoord(p.x + UNIFIED_WIND.dirX * p.speed * dt, spec.minX, spec.maxX);
-      p.z = wrapCoord(p.z + UNIFIED_WIND.dirZ * p.speed * dt, spec.minZ, spec.maxZ);
+      p.x = wrapCoord(p.x + UNIFIED_WIND.dirX * p.speed * wind * dt, spec.minX, spec.maxX);
+      p.z = wrapCoord(p.z + UNIFIED_WIND.dirZ * p.speed * wind * dt, spec.minZ, spec.maxZ);
       const groundY = spec.getGroundY(p.x, p.z);
       const wave = Math.sin(elapsed * 2.1 + p.phase) * 0.22;
       const py = THREE.MathUtils.clamp(groundY + p.yOffset + wave, groundY + 0.35, spec.maxY);
@@ -1203,7 +1233,7 @@ export function createDandelionPool(spec: DandelionPoolSpec): AtmosphereEffectHa
         dummy.rotation.set(
           0,
           Math.atan2(camera.position.x - p.x, camera.position.z - p.z),
-          Math.sin(elapsed * 1.8 + p.phase) * 0.35 + p.spin * 0.15,
+          Math.sin(elapsed * 1.8 + p.phase) * 0.35 * tiltMul + p.spin * 0.15,
         );
       } else {
         dummy.rotation.set(0, 0, elapsed * p.spin);
@@ -1217,9 +1247,10 @@ export function createDandelionPool(spec: DandelionPoolSpec): AtmosphereEffectHa
 
   return {
     group,
-    update(elapsed: number, dt: number, camera?: THREE.Camera) {
-      updateBatch(fluffInst, fluffs, elapsed, dt, camera);
-      updateBatch(grassInst, grasses, elapsed, dt, camera);
+    update(elapsed: number, dt: number, camera?: THREE.Camera, weather?: AtmosphereWeatherMod) {
+      const wind = Math.max(0.5, weather?.windStrength ?? 1.0);
+      updateBatch(fluffInst, fluffs, elapsed, dt, camera, wind);
+      updateBatch(grassInst, grasses, elapsed, dt, camera, wind);
     },
     dispose() {
       track.dispose();

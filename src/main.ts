@@ -18,6 +18,7 @@ import { mountBiomeFadeOverlay, mountPortalPrompt } from './ui/PortalPrompt';
 import { mountRoguelikeUI } from './ui/RoguelikeUI';
 import { mountShopUI } from './ui/ShopUI';
 import { mountTacticalHUD } from './ui/TacticalHUD';
+import { mountWeatherToggle } from './ui/WeatherToggle';
 
 const appRoot = document.getElementById('app');
 if (!appRoot) {
@@ -97,6 +98,10 @@ const rogueUI = mountRoguelikeUI(
   sceneCtx.getPersonaAvatars(),
 );
 
+const weatherToggle = mountWeatherToggle(topRightBar, bridge.getWeather(), () => {
+  bridge.cycleWeather();
+});
+
 syncModalBlocked = () => {
   bridge.setModalBlocked(dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen());
 };
@@ -117,6 +122,7 @@ const syncChrome = () => {
   topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
   rogueUI.setEntryVisible(showExploreTopRight);
+  weatherToggle.setVisible(showExploreTopRight);
   if (inRogueBattle && snap.currentNode) {
     label.setRoguelikeTitle(
       `N${snap.difficulty} · ${snap.nodeIndex + 1}/${snap.totalNodes} · ${snap.currentNode.shortTitle}`,
@@ -145,6 +151,7 @@ syncChrome();
 
 const unsubMode = bridge.onModeChange(() => syncChrome());
 const unsubBiome = bridge.onBiomeChange(() => syncChrome());
+const unsubWeather = bridge.onWeatherChange((weather) => weatherToggle.setWeather(weather));
 const unsubRogue = bridge.onRoguelikeChange((snap) => {
   rogueUI.render(snap);
   syncChrome();
@@ -374,6 +381,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     unsubMode();
     unsubBiome();
+    unsubWeather();
     unsubRogue();
     unsubRpgProfile();
     unsubWorldInteract();
@@ -387,6 +395,7 @@ if (import.meta.hot) {
     dialogueUI.dispose();
     shopUI.dispose();
     inventoryUI.dispose();
+    weatherToggle.dispose();
     enemyInspector.dispose();
     rogueUI.dispose();
     hud.dispose();

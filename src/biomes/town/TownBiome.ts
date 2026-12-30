@@ -26,6 +26,7 @@ import {
   createTerracedCloudShadow,
   createWaterDepthLayer,
 } from '../../render/AtmosphereEffects';
+import { createPixelTrees, type PixelTreePlacement } from '../../render/PixelTrees';
 import { TOWN_SKY_TOP_HEX, createTownBackdrop } from './TownBackdrop';
 import { generateTownTextures } from './TownTextures';
 
@@ -370,16 +371,6 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       }),
     ),
   );
-  const treeTrunkMat = applyOccluderCutout(
-    trackMat(
-      new THREE.MeshStandardMaterial({ color: '#6e4a31', roughness: 0.9, metalness: 0.02 }),
-    ),
-  );
-  const foliageDarkMat = applyOccluderCutout(
-    trackMat(
-      new THREE.MeshStandardMaterial({ color: '#3d6e43', roughness: 0.86, metalness: 0.02 }),
-    ),
-  );
   const foliageWarmMat = applyOccluderCutout(
     trackMat(
       new THREE.MeshStandardMaterial({ color: '#689950', roughness: 0.84, metalness: 0.02 }),
@@ -693,53 +684,52 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   // --- 9. InstancedMesh Batching: Trees (26), Wooden Fences (34), Bollards (16) ---
   const dummy = new THREE.Object3D();
 
-  const treeCoords: Array<[number, number, number, number]> = [
-    [-12.0, 0.8, -8.5, 1.05], [-10.8, 0.8, -8.9, 0.92], [-7.2, 0.8, -8.8, 1.12],
-    [-1.4, 0.8, -8.8, 0.95], [2.4, 0.8, -8.6, 1.15], [6.8, 0.8, -8.6, 1.0],
-    [11.4, 0.8, -8.2, 1.1], [11.9, 0.8, -6.6, 0.94], [-11.8, 0.8, -3.9, 0.92],
-    [-8.2, 0.8, -3.6, 0.84], [2.5, 0.8, -3.8, 0.86], [7.8, 0.8, -4.1, 1.0],
-    [11.8, 0.8, -3.5, 0.9], [-12.0, 0.0, 3.8, 0.96], [-11.8, 0.0, 8.6, 1.08],
-    [-9.2, 0.0, 8.8, 0.9], [-5.2, 0.0, 8.9, 0.86], [-3.2, 0.0, 4.4, 0.82],
-    [7.5, 0.0, 4.3, 0.92], [8.8, 0.0, 8.7, 1.05], [11.8, 0.0, 8.4, 0.98],
-    [12.3, 0.0, 5.85, 0.92],
-    [-7.5, 0.0, -0.4, 0.78], [7.8, 0.0, -0.4, 0.8],
-    [-2.4, 0.0, -0.45, 0.72], [2.6, 0.0, -0.45, 0.74],
-    // West flank border trees (anchored on West visual margin wings)
-    [-13.8, 0.8, -8.1, 1.1], [-15.2, 0.8, -5.6, 0.96], [-17.4, 0.8, -7.8, 1.12],
-    [-18.8, 0.8, -4.4, 0.98], [-14.2, 0.0, 5.4, 1.04], [-16.6, 0.0, 7.2, 1.08],
-    [-18.4, 0.0, 4.4, 0.95],
-    // East plateau & bank border trees (keeping eastTrail lane z=3.0..5.1 clear)
-    [14.0, 0.8, -8.2, 1.08], [16.2, 0.8, -6.4, 0.98], [18.8, 0.8, -7.6, 1.1],
-    [19.2, 0.0, 1.6, 0.96], [20.6, 0.0, 6.4, 1.05], [18.4, 0.0, 7.8, 1.0],
+  const townTreePlacements: PixelTreePlacement[] = [
+    // North plateau border & courtyard (13)
+    { x: -12.0, y: 0.8, z: -8.5, scale: 1.05, kind: 'cypress' },
+    { x: -10.8, y: 0.8, z: -8.9, scale: 0.92, kind: 'oak' },
+    { x: -7.2, y: 0.8, z: -8.8, scale: 1.12, kind: 'oak' },
+    { x: -1.4, y: 0.8, z: -8.8, scale: 0.95, kind: 'cypress' },
+    { x: 2.4, y: 0.8, z: -8.6, scale: 1.15, kind: 'oak' },
+    { x: 6.8, y: 0.8, z: -8.6, scale: 1.0, kind: 'cypress' },
+    { x: 11.4, y: 0.8, z: -8.2, scale: 1.1, kind: 'oak' },
+    { x: 11.9, y: 0.8, z: -6.6, scale: 0.94, kind: 'cypress' },
+    { x: -11.8, y: 0.8, z: -3.9, scale: 0.92, kind: 'blossom_shrub' },
+    { x: -8.2, y: 0.8, z: -3.6, scale: 0.84, kind: 'blossom_shrub' },
+    { x: 2.5, y: 0.8, z: -3.8, scale: 0.86, kind: 'blossom_shrub' },
+    { x: 7.8, y: 0.8, z: -4.1, scale: 1.0, kind: 'oak' },
+    { x: 11.8, y: 0.8, z: -3.5, scale: 0.9, kind: 'blossom_shrub' },
+    // South waterfront & plaza (9)
+    { x: -12.0, y: 0.0, z: 3.8, scale: 0.96, kind: 'oak' },
+    { x: -11.8, y: 0.0, z: 8.6, scale: 1.08, kind: 'oak' },
+    { x: -9.2, y: 0.0, z: 8.8, scale: 0.9, kind: 'blossom_shrub' },
+    { x: -5.2, y: 0.0, z: 8.9, scale: 0.86, kind: 'blossom_shrub' },
+    { x: -3.2, y: 0.0, z: 4.4, scale: 0.82, kind: 'blossom_shrub' },
+    { x: 7.5, y: 0.0, z: 4.3, scale: 0.92, kind: 'blossom_shrub' },
+    { x: 8.8, y: 0.0, z: 8.7, scale: 1.05, kind: 'oak' },
+    { x: 11.8, y: 0.0, z: 8.4, scale: 0.98, kind: 'cypress' },
+    { x: 12.3, y: 0.0, z: 5.85, scale: 0.92, kind: 'blossom_shrub' },
+    // North promenade riverside accents (4)
+    { x: -7.5, y: 0.0, z: -0.4, scale: 0.78, kind: 'blossom_shrub' },
+    { x: 7.8, y: 0.0, z: -0.4, scale: 0.8, kind: 'blossom_shrub' },
+    { x: -2.4, y: 0.0, z: -0.45, scale: 0.72, kind: 'blossom_shrub' },
+    { x: 2.6, y: 0.0, z: -0.45, scale: 0.74, kind: 'blossom_shrub' },
+    // West flank border trees (7, anchored on West visual margin wings)
+    { x: -13.8, y: 0.8, z: -8.1, scale: 1.1, kind: 'oak' },
+    { x: -15.2, y: 0.8, z: -5.6, scale: 0.96, kind: 'cypress' },
+    { x: -17.4, y: 0.8, z: -7.8, scale: 1.12, kind: 'oak' },
+    { x: -18.8, y: 0.8, z: -4.4, scale: 0.98, kind: 'cypress' },
+    { x: -14.2, y: 0.0, z: 5.4, scale: 1.04, kind: 'oak' },
+    { x: -16.6, y: 0.0, z: 7.2, scale: 1.08, kind: 'cypress' },
+    { x: -18.4, y: 0.0, z: 4.4, scale: 0.95, kind: 'blossom_shrub' },
+    // East plateau & bank border trees (6, keeping eastTrail lane z=3.0..5.1 clear)
+    { x: 14.0, y: 0.8, z: -8.2, scale: 1.08, kind: 'cypress' },
+    { x: 16.2, y: 0.8, z: -6.4, scale: 0.98, kind: 'oak' },
+    { x: 18.8, y: 0.8, z: -7.6, scale: 1.1, kind: 'cypress' },
+    { x: 19.2, y: 0.0, z: 1.6, scale: 0.96, kind: 'oak' },
+    { x: 20.6, y: 0.0, z: 6.4, scale: 1.05, kind: 'cypress' },
+    { x: 18.4, y: 0.0, z: 7.8, scale: 1.0, kind: 'blossom_shrub' },
   ];
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.72, 6));
-  const coneLowGeo = trackGeo(new THREE.ConeGeometry(0.62, 1.05, 6));
-  const coneTopGeo = trackGeo(new THREE.ConeGeometry(0.45, 0.82, 6));
-
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, treeTrunkMat, treeCoords.length);
-  const coneLowInst = new THREE.InstancedMesh(coneLowGeo, foliageDarkMat, treeCoords.length);
-  const coneTopInst = new THREE.InstancedMesh(coneTopGeo, foliageWarmMat, treeCoords.length);
-
-  treeCoords.forEach(([tx, ty, tz, s], i) => {
-    dummy.position.set(tx, ty + 0.36 * s, tz);
-    dummy.rotation.set(0, i * 0.7, 0);
-    dummy.scale.set(s, s, s);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(tx, ty + 0.96 * s, tz);
-    dummy.updateMatrix();
-    coneLowInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(tx, ty + 1.44 * s, tz);
-    dummy.rotation.set(0, i * 0.7 + 0.5, 0);
-    dummy.updateMatrix();
-    coneTopInst.setMatrixAt(i, dummy.matrix);
-  });
-  trunkInst.instanceMatrix.needsUpdate = true;
-  coneLowInst.instanceMatrix.needsUpdate = true;
-  coneTopInst.instanceMatrix.needsUpdate = true;
-  group.add(trunkInst, coneLowInst, coneTopInst);
 
   // Fence posts & rails
   const fencePts: Array<[number, number, number, number]> = [];
@@ -1553,6 +1543,19 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const backdrop = createTownBackdrop();
   group.add(backdrop.group);
 
+  // Stage 14.3: 2D pixel standee trees mounted after shadow traversal (castShadow = false guaranteed)
+  const pixelTrees = createPixelTrees(townTreePlacements);
+  group.add(pixelTrees.group);
+
+  const weatherState = {
+    windStrength: 1.0,
+    godRayScale: 1.0,
+    cloudOpacity: 0.075,
+    cloudSpeedScale: 1.0,
+    skyTintHex: '#ffffff',
+  };
+  let breezePhase = 0;
+
   // --- 13c. Stage 14.2 Atmosphere & Living Town (mounted after shadow traversal -> 0 castShadow) ---
   const atmosphereEffects: AtmosphereEffectHandle[] = [];
   const mountEffect = (eff: AtmosphereEffectHandle) => {
@@ -1756,8 +1759,20 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       platformTopY: 0.0,
       trackTopY: 0.0,
     },
+    setWeatherState(state) {
+      weatherState.windStrength = state.windStrength;
+      weatherState.godRayScale = state.godRayScale;
+      weatherState.cloudOpacity = state.cloudOpacity;
+      weatherState.cloudSpeedScale = state.cloudSpeedScale;
+      weatherState.skyTintHex = state.skyTintHex;
+      backdrop.setWeatherTint(state.skyTintHex);
+    },
     update(elapsed: number, camera?: THREE.Camera, dt?: number) {
-      const stepDt = dt ?? 0.016;
+      const stepDt = Math.min(Math.max(dt ?? 0.016, 0), 0.05);
+      const wind = weatherState.windStrength;
+      breezePhase += stepDt * (0.75 + 0.25 * wind);
+      const swayMul = Math.min(1.85, wind);
+
       waterAnimTex.offset.x = (elapsed * 0.04) % 1;
       waterAnimTex.offset.y = Math.sin(elapsed * 0.3) * 0.02;
       eastBrookTex.offset.y = (elapsed * 0.05) % 1;
@@ -1766,42 +1781,16 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       eastBrookGlintTex.offset.y = (elapsed * 0.068) % 1;
       waterGlintMat.opacity = 0.48 + Math.sin(elapsed * 2.1) * 0.14;
       eastBrookGlintMat.opacity = 0.46 + Math.sin(elapsed * 2.4 + 1.1) * 0.14;
-      backdrop.update(elapsed, camera);
+      backdrop.update(elapsed, camera, wind, stepDt);
+      pixelTrees.update(elapsed, wind, stepDt);
       for (const eff of atmosphereEffects) {
-        eff.update(elapsed, stepDt, camera);
+        eff.update(elapsed, stepDt, camera, weatherState);
       }
-
-      // Unified gentle wind sway on tree crowns (trunks rigid, applyOccluderCutout intact)
-      for (let i = 0; i < treeCoords.length; i++) {
-        const [tx, ty, tz, s] = treeCoords[i];
-        const phase = i * 0.72 + tx * 0.22 + tz * 0.18;
-        const sway = Math.sin(elapsed * 1.5 + phase) * 0.03;
-        swayDummy.position.set(
-          tx + UNIFIED_WIND.dirX * sway * 0.58,
-          ty + 0.96 * s,
-          tz + UNIFIED_WIND.dirZ * sway * 0.58,
-        );
-        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 0.75, i * 0.7, -UNIFIED_WIND.dirX * sway * 0.75);
-        swayDummy.scale.set(s, s, s);
-        swayDummy.updateMatrix();
-        coneLowInst.setMatrixAt(i, swayDummy.matrix);
-
-        swayDummy.position.set(
-          tx + UNIFIED_WIND.dirX * sway * 1.3,
-          ty + 1.44 * s,
-          tz + UNIFIED_WIND.dirZ * sway * 1.3,
-        );
-        swayDummy.rotation.set(UNIFIED_WIND.dirZ * sway * 1.25, i * 0.7 + 0.5, -UNIFIED_WIND.dirX * sway * 1.25);
-        swayDummy.updateMatrix();
-        coneTopInst.setMatrixAt(i, swayDummy.matrix);
-      }
-      coneLowInst.instanceMatrix.needsUpdate = true;
-      coneTopInst.instanceMatrix.needsUpdate = true;
 
       // Roadside pixel flowers ripple gently in unified breeze
       for (let i = 0; i < townFlowerSpots.length; i++) {
         const [fx, fy, fz] = townFlowerSpots[i];
-        const fSway = Math.sin(elapsed * 2.25 + i * 0.85 + fx * 0.35) * 0.08;
+        const fSway = Math.sin(breezePhase * 2.25 + i * 0.85 + fx * 0.35) * 0.08 * swayMul;
         swayDummy.position.set(
           fx + UNIFIED_WIND.dirX * fSway * 0.16,
           fy + 0.055,
@@ -1815,14 +1804,14 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       townFlowerInst.instanceMatrix.needsUpdate = true;
 
       // Cloth awning, hanging shop sign, east signpost, blossoms & trailing vines share UNIFIED_WIND
-      shopAwningA.rotation.z = 0.28 + Math.sin(elapsed * 2.2 + 0.3) * 0.025;
-      shopAwningB.rotation.z = 0.28 + Math.sin(elapsed * 2.2 + 0.7) * 0.025;
-      shopHangSignGroup.rotation.z = Math.sin(elapsed * 2.0 + 0.1) * 0.065;
-      signBoard.rotation.z = Math.sin(elapsed * 2.05 + 0.6) * 0.028;
-      blossom1.rotation.z = Math.sin(elapsed * 2.6 + 0.2) * 0.07;
-      blossom2.rotation.z = Math.sin(elapsed * 2.6 + 1.5) * 0.07;
-      vineB.rotation.z = Math.sin(elapsed * 1.9 + 0.5) * 0.045;
-      vineD.rotation.z = Math.sin(elapsed * 1.9 + 1.7) * 0.045;
+      shopAwningA.rotation.z = 0.28 + Math.sin(breezePhase * 2.2 + 0.3) * 0.025 * swayMul;
+      shopAwningB.rotation.z = 0.28 + Math.sin(breezePhase * 2.2 + 0.7) * 0.025 * swayMul;
+      shopHangSignGroup.rotation.z = Math.sin(breezePhase * 2.0 + 0.1) * 0.065 * swayMul;
+      signBoard.rotation.z = Math.sin(breezePhase * 2.05 + 0.6) * 0.028 * swayMul;
+      blossom1.rotation.z = Math.sin(breezePhase * 2.6 + 0.2) * 0.07 * swayMul;
+      blossom2.rotation.z = Math.sin(breezePhase * 2.6 + 1.5) * 0.07 * swayMul;
+      vineB.rotation.z = Math.sin(breezePhase * 1.9 + 0.5) * 0.045 * swayMul;
+      vineD.rotation.z = Math.sin(breezePhase * 1.9 + 1.7) * 0.045 * swayMul;
 
       for (let i = 0; i < animatedAnomalies.length; i++) {
         const a = animatedAnomalies[i];
@@ -1866,6 +1855,8 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     },
     dispose() {
       backdrop.dispose();
+      group.remove(pixelTrees.group);
+      pixelTrees.dispose();
       for (const eff of atmosphereEffects) eff.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();
