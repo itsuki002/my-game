@@ -998,6 +998,7 @@ export function createSceneBridge(
         selected:
           u.id === selectedUnitId &&
           state.status === 'PLAYING' &&
+          !isPlayingEnemyTurn &&
           !activeConsumableId &&
           !isEchoSummonMode,
         hasMoved: u.hasMoved,
@@ -1133,6 +1134,7 @@ export function createSceneBridge(
       tileDescs.push({ col: sp.x, row: sp.y, kind: 'SPRING' });
     }
 
+    tacticalUnits.setPlayerTurnActive(!isPlayingEnemyTurn && state.status === 'PLAYING');
     tacticalUnits.syncState(unitDescs, intentDescs, tileDescs);
     ctx.requestShadowUpdate();
 
@@ -1283,6 +1285,7 @@ export function createSceneBridge(
     evt: ActionFeedbackEvent,
     snapObserver = false,
     skipEndTurnBursts = false,
+    actorCell?: { col: number; row: number },
   ) => {
     const { tacticalUnits } = ctx;
     if (evt.kind !== 'INVALID' && evt.kind !== 'UNDO' && evt.kind !== 'RESET') {
@@ -1290,12 +1293,14 @@ export function createSceneBridge(
     }
 
     if (evt.kind === 'INSIGHT_RIFT' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playInsightBeam(actorCell.col, actorCell.row, evt.x, evt.y, false);
       tacticalUnits.spawnBurst(evt.x, evt.y, 'RIFT_SHATTER');
       if (evt.pulledUnitTo) {
         tacticalUnits.spawnBurst(evt.pulledUnitTo.x, evt.pulledUnitTo.y, 'UNFOCUS_MARK');
       }
       ctx.triggerJuice(0.08, 0.1);
     } else if (evt.kind === 'INSIGHT_PHANTOM' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playInsightBeam(actorCell.col, actorCell.row, evt.x, evt.y, false);
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PHANTOM_DISSOLVE');
       if (evt.splashHits) {
         for (const hit of evt.splashHits) {
@@ -1307,6 +1312,7 @@ export function createSceneBridge(
       }
       ctx.triggerJuice(0.08, 0.12);
     } else if (evt.kind === 'INSIGHT_REAL' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playInsightBeam(actorCell.col, actorCell.row, evt.x, evt.y, false);
       tacticalUnits.spawnBurst(evt.x, evt.y, evt.brokeAnchor ? 'ANCHOR_BREAK' : 'UNFOCUS_MARK');
       ctx.triggerJuice(0.06, 0.09);
     } else if (evt.kind === 'ECHO_SUMMON' && evt.x !== undefined && evt.y !== undefined) {
@@ -1314,15 +1320,18 @@ export function createSceneBridge(
       emitWorldFloat('残响借形!', evt.x, evt.y, 'shield', -18);
       ctx.triggerJuice(0.06, 0.1);
     } else if (evt.kind === 'GRAPPLE_LEAP' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playDisplacementTrail(actorCell.col, actorCell.row, evt.x, evt.y, false);
       tacticalUnits.spawnBurst(evt.x, evt.y, 'UNFOCUS_MARK');
       ctx.triggerJuice(0.05, 0.08);
     } else if (evt.kind === 'PUSH_COLLISION' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playDisplacementTrail(actorCell.col, actorCell.row, evt.x, evt.y, true);
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
       if (evt.brokeAnchor && evt.secondaryX !== undefined && evt.secondaryY !== undefined) {
         tacticalUnits.spawnBurst(evt.secondaryX, evt.secondaryY, 'ANCHOR_BREAK');
       }
       ctx.triggerJuice(0.08, 0.16);
     } else if (evt.kind === 'PUSH_HIT' && evt.x !== undefined && evt.y !== undefined) {
+      if (actorCell) tacticalUnits.playDisplacementTrail(actorCell.col, actorCell.row, evt.x, evt.y, false);
       tacticalUnits.spawnBurst(evt.x, evt.y, 'PUSH_SPARK');
       ctx.triggerJuice(0.04, 0.08);
     } else if (evt.kind === 'CONSUMABLE_USE' && evt.x !== undefined && evt.y !== undefined) {
@@ -1342,6 +1351,9 @@ export function createSceneBridge(
 
     if (evt.cascadedPhantoms) {
       for (const cp of evt.cascadedPhantoms) {
+        if (evt.x !== undefined && evt.y !== undefined) {
+          tacticalUnits.playInsightBeam(evt.x, evt.y, cp.x, cp.y, true);
+        }
         tacticalUnits.spawnBurst(cp.x, cp.y, 'PHANTOM_DISSOLVE');
       }
     }
@@ -1458,6 +1470,8 @@ export function createSceneBridge(
       return;
     }
     if (!selectedUnitId) return;
+    const actorBefore = engine.getState().units.find((u) => u.id === selectedUnitId);
+    const actorCell = actorBefore ? { col: actorBefore.x, row: actorBefore.y } : undefined;
     let evt: ActionFeedbackEvent;
     if (selectedSkill === 'MOVE') {
       evt = engine.executeMove(selectedUnitId, col, row);
@@ -1468,7 +1482,7 @@ export function createSceneBridge(
     } else {
       evt = engine.executePush(selectedUnitId, col, row);
     }
-    handleFeedback(evt, evt.kind === 'MOVE' && selectedUnitId === 'ally-observer');
+    handleFeedback(evt, evt.kind === 'MOVE' && selectedUnitId === 'ally-observer', false, actorCell);
   };
 
   const syncCharacterDustState = () => {
@@ -2969,6 +2983,7 @@ export function createSceneBridge(
       }
 
       isPlayingEnemyTurn = true;
+      ctx.tacticalUnits.setPlayerTurnActive(false);
       ctx.tacticalGrid.clearValidTargets();
       ctx.tacticalGrid.setActionPreview(null);
       ctx.tacticalGrid.setHighlightedCell(null);
