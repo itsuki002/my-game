@@ -165,7 +165,7 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         label: '进入：旧水闸暗渠',
         signText: '旧水闸暗渠 ↑',
         exitDirection: { x: 0, z: -1 },
-        targetSpawn: { x: 0.0, z: 6.0, facing: 'N' },
+        targetSpawn: { x: 0.0, z: 12.2, facing: 'N' },
       },
     ],
   },
@@ -173,8 +173,8 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
     id: 'sluice_dungeon',
     biomeId: 'sluice_dungeon',
     name: '旧水闸暗渠',
-    subtitle: '日光天井照亮的红砖采光暗渠',
-    defaultSpawn: { x: 0.0, z: 6.0, facing: 'N' },
+    subtitle: '多翼回廊与天井交织的红砖水工迷宫',
+    defaultSpawn: { x: 0.0, z: 12.2, facing: 'N' },
     portals: [
       {
         id: 'sluice_dungeon_south_to_wild_forest',

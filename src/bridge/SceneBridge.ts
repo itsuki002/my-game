@@ -33,6 +33,7 @@ import {
   DUNGEON_ENEMIES,
   RPG_VICTORY_GOLD,
   RpgProfileManager,
+  SLUICE_DUNGEON_SIDE_CHEST_ID,
   claimDeepSimRewardsToInventory,
   computeDeepSimMaterialDrop,
   createDungeonEncounterTracker,
@@ -40,6 +41,7 @@ import {
   getOverworldSpeedMultiplier,
   getOverworldTuningBonuses,
   type DungeonRewardClaimResult,
+  type DungeonSideChestClaimResult,
   type MaterialBag,
   type RpgActionResult,
   type RpgProfileState,
@@ -168,6 +170,8 @@ export interface SceneBridgeHandle {
   openRustyWindmillBox: () => RpgActionResult;
   unlockForestSluiceGate: () => SluiceValveActionResult;
   openDungeonBridgeValve: () => SluiceValveActionResult;
+  openDungeonEastShortcutValve: () => SluiceValveActionResult;
+  claimDungeonSideChest: () => DungeonSideChestClaimResult;
   claimDungeonBossReward: () => DungeonRewardClaimResult;
   setVirtualJoystickVector: (moveX: number, moveZ: number) => void;
   setModalBlocked: (blocked: boolean) => void;
@@ -350,6 +354,10 @@ export function createSceneBridge(
       parcelVisible: p.questState === 'ACCEPTED',
       forestSluiceOpened: p.sluiceDungeon.forestSluiceOpened,
       dungeonBridgeValveOpened: p.sluiceDungeon.dungeonBridgeValveOpened,
+      dungeonEastShortcutOpened: p.sluiceDungeon.dungeonEastShortcutOpened,
+      dungeonSideChestOpened:
+        p.sluiceDungeon.dungeonSideChestOpened ||
+        p.openedChests.includes(SLUICE_DUNGEON_SIDE_CHEST_ID),
       dungeonBossDefeated: p.sluiceDungeon.dungeonBossDefeated,
       dungeonRewardClaimed: p.sluiceDungeon.dungeonRewardClaimed,
     });
@@ -3359,6 +3367,16 @@ export function createSceneBridge(
     },
     openDungeonBridgeValve() {
       const res = rpgProfile.openDungeonBridgeValve();
+      emitRpgProfile();
+      return res;
+    },
+    openDungeonEastShortcutValve() {
+      const res = rpgProfile.openDungeonEastShortcutValve();
+      emitRpgProfile();
+      return res;
+    },
+    claimDungeonSideChest() {
+      const res = rpgProfile.claimDungeonSideChest();
       emitRpgProfile();
       return res;
     },

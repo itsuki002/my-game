@@ -161,7 +161,7 @@ runTest('5-map overworld topology connects wild_forest <-> sluice_dungeon with a
 });
 
 runTest('elite sluice_crab and mini-boss bronze_automaton resolve full combat and honor brass_pressure_charm', () => {
-  assert.equal(DUNGEON_ENEMIES.length, 2);
+  assert.equal(DUNGEON_ENEMIES.length, 5);
   const crabTpl = OVERWORLD_ENEMY_TEMPLATES.sluice_crab;
   const bossTpl = OVERWORLD_ENEMY_TEMPLATES.bronze_automaton;
   assert.ok(crabTpl.defenseBonus && crabTpl.defenseBonus >= 1);
@@ -279,6 +279,8 @@ runTest('Stage 17B legacy save compatibility and zero coupling with RoguelikeRun
   assert.deepEqual(s.sluiceDungeon, {
     forestSluiceOpened: false,
     dungeonBridgeValveOpened: false,
+    dungeonEastShortcutOpened: false,
+    dungeonSideChestOpened: false,
     dungeonBossDefeated: false,
     dungeonRewardClaimed: false,
   });

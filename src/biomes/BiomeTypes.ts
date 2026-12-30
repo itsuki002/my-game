@@ -99,7 +99,10 @@ export type WorldInteractableKind =
   | 'town_sack_pile'
   | 'forest_sluice_gate'
   | 'forest_enemy'
+  | 'dungeon_guide_plaque'
   | 'dungeon_bridge_valve'
+  | 'dungeon_east_shortcut_valve'
+  | 'dungeon_side_chest'
   | 'dungeon_boss_chest'
   | 'dungeon_enemy'
   | 'chest_plateau'
@@ -150,6 +153,8 @@ export interface BiomeDioramaResult extends DioramaResult {
     parcelVisible: boolean;
     forestSluiceOpened?: boolean;
     dungeonBridgeValveOpened?: boolean;
+    dungeonEastShortcutOpened?: boolean;
+    dungeonSideChestOpened?: boolean;
     dungeonBossDefeated?: boolean;
     dungeonRewardClaimed?: boolean;
   }) => void;

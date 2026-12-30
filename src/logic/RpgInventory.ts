@@ -52,24 +52,40 @@ import {
   BRASS_PRESSURE_CHARM_ID,
   BRASS_PRESSURE_CHARM_MORALE_BONUS,
   DUNGEON_BOSS_CHEST_POS,
+  DUNGEON_BOSS_HALL_ELEVATION,
   DUNGEON_BRIDGE_VALVE_POS,
+  DUNGEON_EAST_VALVE_POS,
   DUNGEON_ENEMIES,
+  DUNGEON_GUIDE_PLAQUE_POS,
+  DUNGEON_MIN_CORRIDOR_WIDTH,
+  DUNGEON_SIDE_CHEST_POS,
   DUNGEON_SOUTH_PORTAL_POS,
   DUNGEON_SOUTH_PORTAL_RADIUS,
+  DUNGEON_WALK_BOUNDS,
+  DUNGEON_WEST_GALLERY_ELEVATION,
+  DUNGEON_WORLD_DEPTH,
+  DUNGEON_WORLD_WIDTH,
   FOREST_SLUICE_PORTAL_POS,
   FOREST_SLUICE_PORTAL_RADIUS,
   SLUICE_DUNGEON_BOSS_CHEST_ID,
   SLUICE_DUNGEON_CHEST_MATERIALS,
+  SLUICE_DUNGEON_SIDE_CHEST_ID,
+  SLUICE_DUNGEON_SIDE_CHEST_MATERIALS,
   createDungeonEncounterTracker,
   createInitialSluiceDungeonProgress,
+  getDungeonElevation,
   getOverworldCharmMoraleBonus,
   isDungeonBridgePassable,
+  isDungeonEastShortcutPassable,
   markDungeonBossDefeatedInState,
   sanitizeSluiceDungeonProgress,
   tryClaimDungeonBossReward,
+  tryClaimDungeonSideChest,
   tryOpenDungeonBridgeValve,
+  tryOpenDungeonEastShortcutValve,
   tryUnlockForestSluice,
   type DungeonRewardClaimResult,
+  type DungeonSideChestClaimResult,
   type SluiceDungeonMutableState,
   type SluiceDungeonProgress,
   type SluiceValveActionResult,
@@ -123,22 +139,37 @@ export {
   BRASS_PRESSURE_CHARM_ID,
   BRASS_PRESSURE_CHARM_MORALE_BONUS,
   DUNGEON_BOSS_CHEST_POS,
+  DUNGEON_BOSS_HALL_ELEVATION,
   DUNGEON_BRIDGE_VALVE_POS,
+  DUNGEON_EAST_VALVE_POS,
   DUNGEON_ENEMIES,
+  DUNGEON_GUIDE_PLAQUE_POS,
+  DUNGEON_MIN_CORRIDOR_WIDTH,
+  DUNGEON_SIDE_CHEST_POS,
   DUNGEON_SOUTH_PORTAL_POS,
   DUNGEON_SOUTH_PORTAL_RADIUS,
+  DUNGEON_WALK_BOUNDS,
+  DUNGEON_WEST_GALLERY_ELEVATION,
+  DUNGEON_WORLD_DEPTH,
+  DUNGEON_WORLD_WIDTH,
   FOREST_SLUICE_PORTAL_POS,
   FOREST_SLUICE_PORTAL_RADIUS,
   SLUICE_DUNGEON_BOSS_CHEST_ID,
   SLUICE_DUNGEON_CHEST_MATERIALS,
+  SLUICE_DUNGEON_SIDE_CHEST_ID,
+  SLUICE_DUNGEON_SIDE_CHEST_MATERIALS,
   createDungeonEncounterTracker,
   createInitialSluiceDungeonProgress,
+  getDungeonElevation,
   getOverworldCharmMoraleBonus,
   isDungeonBridgePassable,
+  isDungeonEastShortcutPassable,
   markDungeonBossDefeatedInState,
   sanitizeSluiceDungeonProgress,
   tryClaimDungeonBossReward,
+  tryClaimDungeonSideChest,
   tryOpenDungeonBridgeValve,
+  tryOpenDungeonEastShortcutValve,
   tryUnlockForestSluice,
   CHEST_FOREST_HIDDEN_ID,
   FOREST_HIDDEN_CHEST_MATERIALS,
@@ -159,6 +190,7 @@ export {
   type RustyBoxQuestPhase,
   type RustyBoxQuestState,
   type DungeonRewardClaimResult,
+  type DungeonSideChestClaimResult,
   type SluiceDungeonMutableState,
   type SluiceDungeonProgress,
   type SluiceValveActionResult,
@@ -466,6 +498,11 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
   base.claimedDeepSimRunIds = sanitizeClaimedRunIds(obj.claimedDeepSimRunIds);
   base.appliedTunings = sanitizeAppliedTunings(obj.appliedTunings);
   base.sluiceDungeon = sanitizeSluiceDungeonProgress(obj.sluiceDungeon);
+  if (base.openedChests.includes(SLUICE_DUNGEON_SIDE_CHEST_ID)) {
+    base.sluiceDungeon.dungeonSideChestOpened = true;
+  } else if (base.sluiceDungeon.dungeonSideChestOpened) {
+    base.openedChests.push(SLUICE_DUNGEON_SIDE_CHEST_ID);
+  }
   return base;
 }
 
@@ -594,6 +631,17 @@ export class RpgProfileManager {
   public openChest(chestId: string): RpgActionResult {
     if (chestId === CHEST_FOREST_HIDDEN_ID) {
       const res = tryClaimForestHiddenChest(this.state);
+      if (res.ok) {
+        this.persist();
+      }
+      return {
+        ok: res.ok,
+        message: res.message,
+        materialsGained: res.materialsGained,
+      };
+    }
+    if (chestId === SLUICE_DUNGEON_SIDE_CHEST_ID) {
+      const res = tryClaimDungeonSideChest(this.state);
       if (res.ok) {
         this.persist();
       }
@@ -929,6 +977,22 @@ export class RpgProfileManager {
 
   public openDungeonBridgeValve(): SluiceValveActionResult {
     const res = tryOpenDungeonBridgeValve(this.state);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public openDungeonEastShortcutValve(): SluiceValveActionResult {
+    const res = tryOpenDungeonEastShortcutValve(this.state);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public claimDungeonSideChest(): DungeonSideChestClaimResult {
+    const res = tryClaimDungeonSideChest(this.state);
     if (res.ok) {
       this.persist();
     }

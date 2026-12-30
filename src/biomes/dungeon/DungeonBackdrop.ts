@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const DUNGEON_BG_TOP_HEX = '#56758c';
+export const DUNGEON_BG_TOP_HEX = '#4e6e85';
 
 export interface DungeonBackdropHandle {
   group: THREE.Group;
@@ -60,25 +60,24 @@ function makeMat(map: THREE.CanvasTexture, transparent: boolean): THREE.MeshBasi
   });
 }
 
-/** Layer 1: Bright skylight-lit slate vault bands + distant brick arch silhouettes (320x128). */
+/** Layer 1: Daylight skylight shafts illuminating deep vaulted waterworks aqueducts (420x136). */
 function buildFarVaultLayer(): THREE.CanvasTexture {
-  const W = 320;
-  const H = 128;
+  const W = 420;
+  const H = 136;
   const { canvas, ctx } = makeCanvas(W, H);
 
   const bands: Array<[number, string]> = [
-    [0, '#56758c'],
-    [28, '#6588a1'],
-    [54, '#79a0b8'],
-    [78, '#95b9c9'],
-    [102, '#b0cfd6'],
+    [0, DUNGEON_BG_TOP_HEX],
+    [28, '#5f839c'],
+    [56, '#769db5'],
+    [82, '#93b9c9'],
+    [106, '#b0d2d9'],
   ];
   for (let i = 0; i < bands.length; i++) {
     const y0 = bands[i][0];
     const y1 = i + 1 < bands.length ? bands[i + 1][0] : H;
     rectPx(ctx, 0, y0, W, y1 - y0, bands[i][1]);
   }
-  // 1px checkerboard dithering across horizon bands
   for (let i = 1; i < bands.length; i++) {
     const y = bands[i][0];
     for (let x = 0; x < W; x++) {
@@ -87,67 +86,73 @@ function buildFarVaultLayer(): THREE.CanvasTexture {
     }
   }
 
-  // Soft sunlit skylight shaft rectangles descending into far vault
-  for (const sx of [56, 152, 248]) {
-    rectPx(ctx, sx, 0, 22, 92, '#c8e4ea');
-    rectPx(ctx, sx + 4, 0, 14, 108, '#daf0f2');
+  // Five tall skylight shafts descending from ceiling wells into the far subterranean hall
+  for (const sx of [38, 118, 198, 278, 358]) {
+    rectPx(ctx, sx, 0, 24, 98, '#c7e5eb');
+    rectPx(ctx, sx + 5, 0, 14, 116, '#dff3f5');
   }
 
-  // Distant stone vaulted silhouettes
-  for (let i = 0; i < 5; i++) {
-    const ax = i * 64;
-    rectPx(ctx, ax, 48, 12, 80, '#495a69');
-    rectPx(ctx, ax + 52, 48, 12, 80, '#495a69');
-    rectPx(ctx, ax, 36, 64, 14, '#495a69');
-    rectPx(ctx, ax + 12, 50, 40, 8, '#4f6272');
+  // Multi-bay vaulted stone aqueduct silhouettes receding in mist
+  for (let i = 0; i < 7; i++) {
+    const ax = i * 60;
+    rectPx(ctx, ax, 44, 11, 92, '#415362');
+    rectPx(ctx, ax + 49, 44, 11, 92, '#415362');
+    rectPx(ctx, ax, 32, 60, 13, '#3b4c5a');
+    rectPx(ctx, ax + 11, 45, 38, 7, '#495d6d');
+    rectPx(ctx, ax + 11, 52, 6, 5, '#495d6d');
+    rectPx(ctx, ax + 43, 52, 6, 5, '#495d6d');
   }
+
   return makeTex(canvas, 1);
 }
 
-/** Layer 2: Mid-ground red-brick arches, copper pressure pipes & waterfall mist (320x128). */
+/** Layer 2: Mid-ground red-ochre brick arcades, copper manifolds & cascading spillways (420x136). */
 function buildMidArcadeLayer(): THREE.CanvasTexture {
-  const W = 320;
-  const H = 128;
+  const W = 420;
+  const H = 136;
   const { canvas, ctx } = makeCanvas(W, H);
   ctx.clearRect(0, 0, W, H);
 
-  // Repeating mid-ground red-brick piers & arch spandrels
-  for (let i = 0; i < 4; i++) {
-    const px = i * 80;
-    rectPx(ctx, px, 22, 16, 106, '#7a4a3f');
-    rectPx(ctx, px + 2, 24, 4, 104, '#945b4c');
-    rectPx(ctx, px + 64, 22, 16, 106, '#7a4a3f');
-    rectPx(ctx, px, 14, 80, 14, '#6e4238');
-    rectPx(ctx, px + 16, 28, 48, 6, '#5c362e');
+  for (let i = 0; i < 6; i++) {
+    const px = i * 70;
+    rectPx(ctx, px, 20, 14, 116, '#78473c');
+    rectPx(ctx, px + 2, 22, 4, 114, '#965c4d');
+    rectPx(ctx, px + 56, 20, 14, 116, '#78473c');
+    rectPx(ctx, px, 12, 70, 13, '#6b3e34');
+    rectPx(ctx, px + 14, 25, 42, 6, '#59332b');
 
-    // Arched stepped pixel spandrel
-    rectPx(ctx, px + 16, 34, 8, 6, '#6e4238');
-    rectPx(ctx, px + 56, 34, 8, 6, '#6e4238');
-    rectPx(ctx, px + 16, 40, 4, 6, '#6e4238');
-    rectPx(ctx, px + 60, 40, 4, 6, '#6e4238');
+    // Stepped brick arch spandrels
+    rectPx(ctx, px + 14, 31, 8, 6, '#6b3e34');
+    rectPx(ctx, px + 48, 31, 8, 6, '#6b3e34');
+    rectPx(ctx, px + 14, 37, 4, 6, '#6b3e34');
+    rectPx(ctx, px + 52, 37, 4, 6, '#6b3e34');
 
-    // Distant spillway stream under alternate arches
+    // Mossy damp skirt on lower piers
+    rectPx(ctx, px, 108, 14, 28, '#3f634b');
+    rectPx(ctx, px + 56, 108, 14, 28, '#3f634b');
+
+    // Cascading spillway outfall stream under alternate arches
     if (i % 2 === 1) {
-      rectPx(ctx, px + 34, 58, 12, 70, '#72b8c9');
-      rectPx(ctx, px + 37, 58, 4, 70, '#a6e4ee');
-      rectPx(ctx, px + 28, 118, 24, 10, '#c8f0f4');
+      rectPx(ctx, px + 28, 56, 14, 80, '#5eaec0');
+      rectPx(ctx, px + 32, 56, 5, 80, '#a6e7f0');
+      rectPx(ctx, px + 22, 124, 26, 12, '#d4f6fa');
     }
   }
 
-  // Horizontal weathered copper pipes & brass brackets
-  rectPx(ctx, 0, 52, W, 5, '#8c6b3d');
-  rectPx(ctx, 0, 53, W, 2, '#b89052');
-  rectPx(ctx, 0, 62, W, 4, '#5a6e6a');
-  rectPx(ctx, 0, 63, W, 1, '#7ea098');
-  for (let gx = 40; gx < W; gx += 80) {
-    rectPx(ctx, gx - 3, 49, 6, 19, '#5e4d3a');
-    rectPx(ctx, gx - 2, 50, 4, 4, '#e0c06c');
+  // Overhead weathered copper pressure mains & brass pressure gauges
+  rectPx(ctx, 0, 50, W, 5, '#8c6a3c');
+  rectPx(ctx, 0, 51, W, 2, '#ba9154');
+  rectPx(ctx, 0, 61, W, 4, '#526b68');
+  rectPx(ctx, 0, 62, W, 1, '#7ea39c');
+  for (let gx = 35; gx < W; gx += 70) {
+    rectPx(ctx, gx - 3, 47, 6, 20, '#574636');
+    rectPx(ctx, gx - 2, 48, 4, 4, '#e6c670');
   }
 
   return makeTex(canvas, 1);
 }
 
-/** Layer 3: 3-frame vertical 320x216 ping-pong UV atlas (320x72/frame) with hanging moss & skylight droplets. */
+/** Layer 3: 320x216 vertical 3-frame ping-pong UV atlas (320x72/frame) with swaying vines & water glints. */
 function buildNearRimAtlas(): THREE.CanvasTexture {
   const W = 320;
   const frameH = 72;
@@ -155,37 +160,39 @@ function buildNearRimAtlas(): THREE.CanvasTexture {
   const { canvas, ctx } = makeCanvas(W, frameH * frames);
   ctx.clearRect(0, 0, W, frameH * frames);
 
-  const vineAnchors = [14, 38, 72, 108, 134, 176, 206, 248, 282, 304];
+  const vineAnchors = [12, 34, 62, 92, 122, 148, 178, 206, 236, 266, 294, 310];
 
   for (let f = 0; f < frames; f++) {
     const oy = f * frameH;
     // Upper red-brick cornice rim
-    rectPx(ctx, 0, oy, W, 8, '#693c33');
-    rectPx(ctx, 0, oy + 8, W, 4, '#8a5346');
+    rectPx(ctx, 0, oy, W, 8, '#663a31');
+    rectPx(ctx, 0, oy + 8, W, 4, '#8a5245');
     for (let x = 0; x < W; x += 16) {
-      rectPx(ctx, x, oy + 10, 8, 2, '#532f28');
+      rectPx(ctx, x, oy + 10, 8, 2, '#4f2c25');
     }
 
-    // Hanging moss vines swaying gently across 3 frames
+    // Hanging moss vines swaying gently across 3 ping-pong frames
     const shift = f === 0 ? 0 : f === 1 ? 1 : -1;
     vineAnchors.forEach((vx, idx) => {
-      const len = 14 + ((idx * 7) % 18);
+      const len = 14 + ((idx * 7) % 20);
       for (let y = 0; y < len; y++) {
         const sway = y > 6 ? shift : 0;
-        const col = y % 3 === 0 ? '#5c8c50' : '#436b3c';
+        const col = y % 3 === 0 ? '#5e9052' : '#40693a';
         rectPx(ctx, vx + sway, oy + 11 + y, 3, 2, col);
         if (y === len - 1 && (idx + f) % 3 === 0) {
-          // Tiny sunlit water droplet glint at vine tip
-          rectPx(ctx, vx + sway + 1, oy + 13 + y, 2, 2, '#b8f2fa');
+          rectPx(ctx, vx + sway + 1, oy + 13 + y, 2, 2, '#c2f5fc');
         }
       }
     });
 
-    // Descending skylight droplets
-    for (let d = 0; d < 6; d++) {
-      const dx = 28 + d * 48;
-      const dy = oy + 18 + ((f * 14 + d * 9) % 36);
-      rectPx(ctx, dx, dy, 1, 3, '#c8f2fa');
+    // Shimmering skylight droplets & reflected water glints
+    for (let d = 0; d < 8; d++) {
+      const dx = 20 + d * 38;
+      const dy = oy + 16 + ((f * 15 + d * 11) % 42);
+      rectPx(ctx, dx, dy, 1, 3, '#cef6fc');
+      if ((d + f) % 2 === 0) {
+        rectPx(ctx, dx + 14, oy + 62 + ((d + f) % 6), 4, 1, '#9de8f2');
+      }
     }
   }
 
@@ -208,9 +215,9 @@ export function createDungeonBackdrop(): DungeonBackdropHandle {
   const nearTex = buildNearRimAtlas();
   textures.push(farTex, midTex, nearTex);
 
-  const farGeo = new THREE.PlaneGeometry(54, 19);
-  const midGeo = new THREE.PlaneGeometry(46, 15.5);
-  const nearGeo = new THREE.PlaneGeometry(36, 9.2);
+  const farGeo = new THREE.PlaneGeometry(114, 22.5);
+  const midGeo = new THREE.PlaneGeometry(92, 17.8);
+  const nearGeo = new THREE.PlaneGeometry(74, 10.4);
   geometries.push(farGeo, midGeo, nearGeo);
 
   const farMat = makeMat(farTex, false);
@@ -219,40 +226,41 @@ export function createDungeonBackdrop(): DungeonBackdropHandle {
   materials.push(farMat, midMat, nearMat);
 
   const farMesh = new THREE.Mesh(farGeo, farMat);
-  farMesh.position.set(0, 6.2, -18.5);
+  farMesh.position.set(0, 6.8, -28.5);
   farMesh.renderOrder = -30;
-  farMesh.userData.noCastShadow = true;
+  farMesh.castShadow = false;
+  farMesh.receiveShadow = false;
 
   const midMesh = new THREE.Mesh(midGeo, midMat);
-  midMesh.position.set(0, 4.4, -14.2);
+  midMesh.position.set(0, 5.0, -22.5);
   midMesh.renderOrder = -20;
-  midMesh.userData.noCastShadow = true;
+  midMesh.castShadow = false;
+  midMesh.receiveShadow = false;
 
   const nearMesh = new THREE.Mesh(nearGeo, nearMat);
-  nearMesh.position.set(0, 5.2, -10.4);
+  nearMesh.position.set(0, 5.6, -17.3);
   nearMesh.renderOrder = -10;
-  nearMesh.userData.noCastShadow = true;
+  nearMesh.castShadow = false;
+  nearMesh.receiveShadow = false;
 
   group.add(farMesh, midMesh, nearMesh);
 
-  // Ping-pong 3-frame sequence: 0 -> 1 -> 2 -> 1
-  const frameSeq = [0, 1, 2, 1];
+  const frameSeq = [0, 1, 2, 1] as const;
   let seqAccum = 0;
 
   return {
     group,
     update(_elapsed, camera, dt = 0.016) {
       seqAccum += Math.min(Math.max(dt, 0), 0.05);
-      const seqIdx = Math.floor(seqAccum / 0.55) % frameSeq.length;
+      const seqIdx = Math.floor(seqAccum / 0.52) % frameSeq.length;
       const frame = frameSeq[seqIdx];
-      // Top frame is V = 2/3, bottom frame is V = 0
       nearTex.offset.y = (2 - frame) / 3;
 
       if (camera) {
-        const cx = camera.position.x;
-        farMesh.position.x = cx * 0.14;
-        midMesh.position.x = cx * 0.08;
-        nearMesh.position.x = cx * 0.03;
+        const cx = THREE.MathUtils.clamp(camera.position.x, -21, 21);
+        farMesh.position.x = cx * 0.24;
+        midMesh.position.x = cx * 0.14;
+        nearMesh.position.x = cx * 0.05;
       }
     },
     dispose() {

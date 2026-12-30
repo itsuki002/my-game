@@ -746,27 +746,42 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     return;
   }
 
+  if (item.kind === 'dungeon_guide_plaque') {
+    const sd = profile.sluiceDungeon;
+    const v1Status = sd.dungeonBridgeValveOpened ? '【已开启】' : '【未开启】';
+    const v2Status = sd.dungeonEastShortcutOpened ? '【已开启】' : '【未开启】';
+    dialogueUI.open({
+      speaker: '水工区铜框导览铭牌',
+      pages: [
+        '黄铜边框内嵌着褪色的珐琅蓝图，标明了旧水闸暗渠的五区立体结构：',
+        `【西翼蓄水回廊】绕过红砖隔墙登上西侧高台，拧动「1 号主泄水阀」${v1Status} 即可降下中央分格主水池的北向铁闸主桥。`,
+        `【东翼泵房暗道】穿过铜管泵组，拧开「2 号侧翼检修阀」${v2Status} 可放通东翼直登【北翼圆拱水压大厅】的回环捷径；东翼隐蔽维修室里还留着早年的工具箱。`,
+      ],
+    });
+    return;
+  }
+
   if (item.kind === 'dungeon_bridge_valve') {
     const hasWrench = profile.keyItems.includes('brass_wrench');
     if (profile.sluiceDungeon.dungeonBridgeValveOpened) {
       dialogueUI.open({
-        speaker: '泄水阀门手轮',
-        pages: ['泄水阀门已经完全开启，通往东北深处石台的铁闸桥已经畅通。'],
+        speaker: '1 号主泄水阀门',
+        pages: ['1 号主泄水阀门已经完全开启，中央主水池通往北翼圆拱大厅的主铁闸桥已经放下。'],
       });
       return;
     }
     if (hasWrench) {
       dialogueUI.open({
-        speaker: '泄水阀门手轮',
-        pages: ['铜管旁的六角阀芯有些锈涩，正好能用「六角黄铜扳手」加力拧动。'],
+        speaker: '1 号主泄水阀门',
+        pages: ['西翼高台铜管旁的六角阀芯连着中央主水池的升降铁闸，正好能用「六角黄铜扳手」加力拧动。'],
         options: [
           {
-            label: '使用【六角黄铜扳手】拧动泄水阀',
+            label: '使用【六角黄铜扳手】拧动 1 号主泄水阀',
             primary: true,
             onSelect: () => {
               const res = bridge.openDungeonBridgeValve();
               dialogueUI.open({
-                speaker: '泄水阀门手轮',
+                speaker: '1 号主泄水阀门',
                 pages: [res.message],
               });
             },
@@ -779,10 +794,59 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       });
     } else {
       dialogueUI.open({
-        speaker: '泄水阀门手轮',
-        pages: ['暗渠泄水阀卡得很死，需要北旧城面包房周叔那把「六角黄铜扳手」才能拧动。'],
+        speaker: '1 号主泄水阀门',
+        pages: ['1 号主泄水阀卡得很死，需要北旧城面包房周叔那把「六角黄铜扳手」才能拧动。'],
       });
     }
+    return;
+  }
+
+  if (item.kind === 'dungeon_east_shortcut_valve') {
+    const hasWrench = profile.keyItems.includes('brass_wrench');
+    if (profile.sluiceDungeon.dungeonEastShortcutOpened) {
+      dialogueUI.open({
+        speaker: '2 号侧翼检修阀门',
+        pages: ['2 号侧翼检修阀门已完全开启，东翼北口铁栅已经沉入地槽，可直登北翼圆拱大厅。'],
+      });
+      return;
+    }
+    if (hasWrench) {
+      dialogueUI.open({
+        speaker: '2 号侧翼检修阀门',
+        pages: ['泵房旁路铜管上的六角阀芯控制着东翼北口的检修铁栅，用「六角黄铜扳手」即可拧开回环捷径。'],
+        options: [
+          {
+            label: '使用【六角黄铜扳手】拧开 2 号检修阀',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.openDungeonEastShortcutValve();
+              dialogueUI.open({
+                speaker: '2 号侧翼检修阀门',
+                pages: [res.message],
+              });
+            },
+          },
+          {
+            label: '稍后再拧',
+            onSelect: () => {},
+          },
+        ],
+      });
+    } else {
+      dialogueUI.open({
+        speaker: '2 号侧翼检修阀门',
+        pages: ['2 号侧翼检修阀锈蚀严重，需要北旧城面包房周叔那把「六角黄铜扳手」才能拧动。'],
+      });
+    }
+    return;
+  }
+
+  if (item.kind === 'dungeon_side_chest') {
+    const res = bridge.claimDungeonSideChest();
+    dialogueUI.open({
+      speaker: '暗渠维修箱',
+      pages: [res.ok ? `${res.message}。` : res.message],
+    });
     return;
   }
 
