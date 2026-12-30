@@ -1,4 +1,32 @@
 import {
+  MATERIALS_LIST,
+  MATERIAL_MAP,
+  MATERIAL_MAX_STACK,
+  MAX_CLAIMED_DEEP_SIM_RUN_IDS,
+  OVERWORLD_TUNING_RECIPES,
+  OVERWORLD_TUNING_RECIPE_MAP,
+  applyTuningRecipe,
+  canCraftTuningRecipe,
+  claimDeepSimRewardsToInventory,
+  computeDeepSimMaterialDrop,
+  createEmptyMaterialBag,
+  getOverworldTuningBonuses,
+  isMaterialId,
+  isTuningRecipeId,
+  sanitizeAppliedTunings,
+  sanitizeClaimedRunIds,
+  sanitizeMaterialBag,
+  type ApplyTuningResult,
+  type ClaimDeepSimRewardResult,
+  type DeepSimDropParams,
+  type MaterialBag,
+  type MaterialId,
+  type MaterialMeta,
+  type OverworldTuningBonus,
+  type OverworldTuningRecipe,
+  type TuningRecipeId,
+} from './DeepSimRewards.ts';
+import {
   KEY_ITEMS_LIST,
   KEY_ITEM_MAP,
   OVERWORLD_BREEZE_BOOTS_MULTIPLIER,
@@ -31,6 +59,23 @@ import type {
 } from './types';
 
 export {
+  MATERIALS_LIST,
+  MATERIAL_MAP,
+  MATERIAL_MAX_STACK,
+  MAX_CLAIMED_DEEP_SIM_RUN_IDS,
+  OVERWORLD_TUNING_RECIPES,
+  OVERWORLD_TUNING_RECIPE_MAP,
+  applyTuningRecipe,
+  canCraftTuningRecipe,
+  claimDeepSimRewardsToInventory,
+  computeDeepSimMaterialDrop,
+  createEmptyMaterialBag,
+  getOverworldTuningBonuses,
+  isMaterialId,
+  isTuningRecipeId,
+  sanitizeAppliedTunings,
+  sanitizeClaimedRunIds,
+  sanitizeMaterialBag,
   KEY_ITEMS_LIST,
   KEY_ITEM_MAP,
   OVERWORLD_BREEZE_BOOTS_MULTIPLIER,
@@ -42,6 +87,15 @@ export {
   getRustyBoxQuestPhase,
   isKeyItemId,
   sanitizeRustyBoxQuest,
+  type ApplyTuningResult,
+  type ClaimDeepSimRewardResult,
+  type DeepSimDropParams,
+  type MaterialBag,
+  type MaterialId,
+  type MaterialMeta,
+  type OverworldTuningBonus,
+  type OverworldTuningRecipe,
+  type TuningRecipeId,
   type ExplorationQuestsState,
   type KeyItemId,
   type KeyItemMeta,
@@ -94,6 +148,9 @@ export interface RpgProfileState {
   npcDialogueProgress: Record<string, number>;
   keyItems: KeyItemId[];
   quests: ExplorationQuestsState;
+  materials: MaterialBag;
+  claimedDeepSimRunIds: string[];
+  appliedTunings: TuningRecipeId[];
 }
 
 export interface StorageLike {
@@ -232,6 +289,9 @@ export function createInitialRpgProfile(): RpgProfileState {
     quests: {
       rusty_box_quest: createInitialRustyBoxQuest(),
     },
+    materials: createEmptyMaterialBag(),
+    claimedDeepSimRunIds: [],
+    appliedTunings: [],
   };
 }
 
@@ -338,6 +398,9 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
       rusty_box_quest: sanitizeRustyBoxQuest(qRaw),
     };
   }
+  base.materials = sanitizeMaterialBag(obj.materials);
+  base.claimedDeepSimRunIds = sanitizeClaimedRunIds(obj.claimedDeepSimRunIds);
+  base.appliedTunings = sanitizeAppliedTunings(obj.appliedTunings);
   return base;
 }
 
@@ -777,6 +840,30 @@ export class RpgProfileManager {
 
   public getExplorationMemo(): string | null {
     return getExplorationMemo(this.state.quests.rusty_box_quest, this.state.keyItems);
+  }
+
+  public getMaterialCount(id: MaterialId): number {
+    return this.state.materials[id] ?? 0;
+  }
+
+  public claimDeepSimRewards(runId: string, drop: Partial<MaterialBag>): ClaimDeepSimRewardResult {
+    const res = claimDeepSimRewardsToInventory(this.state, runId, drop);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public canCraftTuningRecipe(recipeId: TuningRecipeId): { ok: boolean; reason?: string } {
+    return canCraftTuningRecipe(this.state, recipeId);
+  }
+
+  public applyTuningRecipe(recipeId: TuningRecipeId): ApplyTuningResult {
+    const res = applyTuningRecipe(this.state, recipeId);
+    if (res.ok) {
+      this.persist();
+    }
+    return res;
   }
 
   public commitBattleVictory(remainingBag: ConsumableBag, goldReward = RPG_VICTORY_GOLD): void {
