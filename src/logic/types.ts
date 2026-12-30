@@ -130,6 +130,7 @@ export type EquipmentId =
   | 'BOOT_LIGHT'
   | 'BOOT_CLEATS'
   | 'BOOT_WADING'
+  | 'breeze_boots'
   | 'KEEP_WATCH'
   | 'KEEP_KNUCKLE'
   | 'KEEP_WHISTLE';

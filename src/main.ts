@@ -168,13 +168,23 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
   const profile = bridge.getRpgProfile();
 
   if (item.kind === 'npc_lin') {
+    const q = profile.quests.rusty_box_quest;
+    const showSlipHint = !q.slipTaken && (q.boxInspected || q.chenAsked || q.zhouAsked);
+    const slipHintPage =
+      '对了，要是替北旧城周叔找那张面粉提货单——前两天卸货时风大，多半压在铺子外头那堆旧麻袋底下啦，你尽管去翻找。';
+    if (showSlipHint) {
+      bridge.markRustyBoxNpcAsked('shopkeeper');
+    }
+    const withHint = (pages: string[]): string[] =>
+      showSlipHint ? [...pages, slipHintPage] : pages;
+
     if (profile.questState === 'NOT_STARTED') {
       dialogueUI.open({
         speaker: '林伯 · 广场杂货铺',
-        pages: [
+        pages: withHint([
           '哟，今天晴昼河镇阳光真好。出门推演前要带点热可可或者便携弹簧吗？',
           '对了，我刚才上北边高台送货，不小心把一只「黄铜包裹」落在东边木屋旁的草地上了，方便帮我找回来吗？',
-        ],
+        ]),
         options: [
           {
             label: '看看商品',
@@ -196,7 +206,9 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     } else if (profile.questState === 'ACCEPTED') {
       dialogueUI.open({
         speaker: '林伯 · 广场杂货铺',
-        pages: ['黄铜包裹大概落在北侧高台东边木屋旁的草丛边上，麻烦你多留意一下啦。需要补给随时挑！'],
+        pages: withHint([
+          '黄铜包裹大概落在北侧高台东边木屋旁的草丛边上，麻烦你多留意一下啦。需要补给随时挑！',
+        ]),
         options: [
           {
             label: '看看商品',
@@ -212,7 +224,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     } else if (profile.questState === 'PARCEL_FOUND') {
       dialogueUI.open({
         speaker: '林伯 · 广场杂货铺',
-        pages: ['哎呀，你真把我的黄铜包裹找回来啦！里面是我祖父留下的老物件。'],
+        pages: withHint(['哎呀，你真把我的黄铜包裹找回来啦！里面是我祖父留下的老物件。']),
         options: [
           {
             label: '交付包裹',
@@ -237,7 +249,9 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     } else {
       dialogueUI.open({
         speaker: '林伯 · 广场杂货铺',
-        pages: ['多亏有你帮我找回包裹。小店随时备着热可可、绷带和烟雾弹，挑点需要的吧！'],
+        pages: withHint([
+          '多亏有你帮我找回包裹。小店随时备着热可可、绷带和烟雾弹，挑点需要的吧！',
+        ]),
         options: [
           {
             label: '看看商品',
@@ -279,12 +293,40 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
   if (item.kind === 'npc_chen') {
     const count = bridge.recordNpcTalk('npc-chen');
     const meadowOpened = profile.openedChests.includes(CHEST_MEADOW_ID);
-    if (count === 1) {
+    const q = profile.quests.rusty_box_quest;
+    const hasWrench = profile.keyItems.includes('brass_wrench');
+    if (q.boxOpened) {
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '哟，多亏你帮我把那只锈死的旧检修箱拧松了，螺母涂上新机油后往后都好开啦！',
+          meadowOpened
+            ? '箱里那双「顺风轻皮靴」穿上走三处镇子轻快得多，记得在「整备」里换上试试。'
+            : '箱里那双「顺风轻皮靴」穿上走三处镇子轻快得多。对了，风车后头的旧木箱也别忘了瞧瞧。',
+        ],
+      });
+    } else if (hasWrench || q.wrenchObtained) {
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '哎呀，你把那把「六角黄铜扳手」从周叔那儿拿回来啦！快去大风车石基旁试试拧开那只锈死的铁皮检修箱吧。',
+        ],
+      });
+    } else if (q.boxInspected || q.zhouAsked || q.slipTaken) {
+      bridge.markRustyBoxNpcAsked('chen');
+      dialogueUI.open({
+        speaker: '守风车的陈伯',
+        pages: [
+          '你是说大风车石基旁那只生锈的铁皮检修箱？前两天上油时我把专用的「六角黄铜扳手」借给北旧城面包房的周叔了。',
+          '周叔这阵子正等晴昼河镇林伯杂货铺的面粉提货单呢——你方便的话顺道去问问林伯，再去北旧城找周叔要回扳手吧。',
+        ],
+      });
+    } else if (count === 1) {
       dialogueUI.open({
         speaker: '守风车的陈伯',
         pages: [
           '呀，是从晴昼河镇走石桥上来的客人吧！今天坡上吹的南风正舒坦，风车转得不急不缓。',
-          '平日里我替镇上林伯磨些面粉，顺便照看这架老风车。从坡边往西瞧，还能望见河镇那一排红瓦屋顶呢。',
+          '平日里我替镇上林伯磨些面粉，顺便照看这架老风车。大风车石基旁那只铁皮检修箱最近也锈死了，等有空再找扳手拧开。',
           '对了，风车后头的草坪边留着一只旧木箱，旁边那几堆石叠路标也有些年头了——你有空绕过去歇歇脚、看看里头吧。',
         ],
       });
@@ -292,14 +334,14 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
       dialogueUI.open({
         speaker: '守风车的陈伯',
         pages: [
-          '顺着风车旁边的草坪绕到后头，就能看见那只旧木箱啦，里面的小玩意儿兴许用得上。',
+          '顺着风车旁边的草坪绕到后头，就能看见那只旧木箱啦；石基旁边还有只锈死的铁皮检修箱，过阵子还得想办法打开。',
         ],
       });
     } else {
       dialogueUI.open({
         speaker: '守风车的陈伯',
         pages: [
-          '风车转轴上完油，下午就能安静转到日落啦。下回从晴昼镇上来吹风，随时找我聊天！',
+          '风车转轴上完油，下午就能安静转到日落啦。就是石基旁那只旧铁皮检修箱还卡着没开，下回从晴昼镇上来随时找我聊天！',
         ],
       });
     }
@@ -332,18 +374,152 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     return;
   }
 
+  if (item.kind === 'rusty_windmill_box') {
+    const q = profile.quests.rusty_box_quest;
+    const hasWrench = profile.keyItems.includes('brass_wrench');
+    if (q.boxOpened) {
+      dialogueUI.open({
+        speaker: '铁皮检修箱',
+        pages: ['箱内已空，螺母涂上了新机油，再不会卡死了。'],
+      });
+    } else if (hasWrench) {
+      dialogueUI.open({
+        speaker: '生锈的铁皮检修箱',
+        pages: ['六角螺母锈迹斑斑，正好和你怀里的「六角黄铜扳手」严丝合缝。'],
+        options: [
+          {
+            label: '使用【六角黄铜扳手】拧开',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.openRustyWindmillBox();
+              dialogueUI.open({
+                speaker: '生锈的铁皮检修箱',
+                pages: [
+                  res.ok
+                    ? `咔哒一声，锈死的铁皮箱盖向后掀开了！${res.message}。`
+                    : res.message,
+                  res.ok
+                    ? '「顺风轻皮靴」可在右上角「整备」穿戴，仅提升表世界漫步移速 +15%；「六角黄铜扳手」则作为永久工具保留在「物件」栏里。'
+                    : '去看看周围的线索吧。',
+                ].filter(Boolean),
+              });
+            },
+          },
+          {
+            label: '稍后再开',
+            onSelect: () => {},
+          },
+        ],
+      });
+    } else {
+      bridge.inspectRustyBox();
+      dialogueUI.open({
+        speaker: '生锈的铁皮检修箱',
+        pages: ['箱扣上的六角螺母已经彻底锈死，徒手怎么也拧不动。去问问守风车的陈伯有没有趁手工具吧。'],
+      });
+    }
+    return;
+  }
+
+  if (item.kind === 'town_sack_pile') {
+    const q = profile.quests.rusty_box_quest;
+    if (q.slipTaken) {
+      dialogueUI.open({
+        speaker: '旧麻袋货堆',
+        pages: ['几只扎紧口的粗麻袋安静地堆在墙边，底下的单据已经翻出来收好了。'],
+      });
+    } else {
+      dialogueUI.open({
+        speaker: '旧麻袋货堆',
+        pages: ['几只粗麻袋叠在杂货铺外头，麻袋底下的缝隙里好像露出一角压皱的白纸。'],
+        options: [
+          {
+            label: '翻找旧麻袋堆',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.searchTownSackPile();
+              dialogueUI.open({
+                speaker: '旧麻袋货堆',
+                pages: [
+                  res.ok
+                    ? `${res.message} 落款写着北旧城面包房周叔，顺道去交给周叔吧。`
+                    : res.message,
+                ],
+              });
+            },
+          },
+          {
+            label: '先不管它',
+            onSelect: () => {},
+          },
+        ],
+      });
+    }
+    return;
+  }
+
   if (item.kind === 'npc_zhou') {
     const count = bridge.recordNpcTalk('npc-zhou');
-    dialogueUI.open({
-      speaker: '周叔 · 街角面包房',
-      pages:
-        count === 1
-          ? [
-              '刚出炉的黑麦面包！隔半条砖街都能闻到这股焦香吧？',
-              '唉，最近南边拉来的面粉又涨了一点，可街坊们早上就认这一口热乎的，我也实在不好意思涨价。',
-            ]
-          : ['想歇脚就去东头街角茶座坐坐，配口热茶最舒服。要是听见巷尾那家镜框铺动静古怪，可别一个人贸然推门。'],
-    });
+    const q = profile.quests.rusty_box_quest;
+    const hasSlip = profile.keyItems.includes('flour_slip');
+    if (hasSlip && !q.wrenchObtained) {
+      dialogueUI.open({
+        speaker: '周叔 · 街角面包房',
+        pages: ['哎？你手里那张压皱的纸……看着倒像晴昼河镇那边一直没送来的面粉提货单！'],
+        options: [
+          {
+            label: '递交【压皱的面粉提货单】',
+            primary: true,
+            onSelect: () => {
+              const res = bridge.handOverFlourSlipToZhou();
+              dialogueUI.open({
+                speaker: '周叔 · 街角面包房',
+                pages: [
+                  res.ok
+                    ? `可算找着这张单子啦，多谢你跑这一趟！${res.message}`
+                    : res.message,
+                  res.ok
+                    ? '这把从风车草坡陈伯那儿借来的旧黄铜扳手我刚用完，劳你顺路还回去——要是坡上那只锈死的检修箱还没开，正巧拿它拧开！'
+                    : '有空常来闻闻刚出炉的黑麦面包香。',
+                ],
+              });
+            },
+          },
+          {
+            label: '稍后再交',
+            onSelect: () => {},
+          },
+        ],
+      });
+    } else if (q.boxOpened) {
+      dialogueUI.open({
+        speaker: '周叔 · 街角面包房',
+        pages: [
+          '听说你顺手把风车草坡的旧检修箱也拧开了？那可帮了陈伯大忙！下回出炉给你留一块刚烤好的黑麦面包。',
+        ],
+      });
+    } else if (q.wrenchObtained) {
+      dialogueUI.open({
+        speaker: '周叔 · 街角面包房',
+        pages: ['那把「六角黄铜扳手」厚实得很，正好能拧开风车草坡大风车旁锈死的铁皮检修箱，回去试试吧！'],
+      });
+    } else {
+      bridge.markRustyBoxNpcAsked('zhou');
+      dialogueUI.open({
+        speaker: '周叔 · 街角面包房',
+        pages:
+          count === 1
+            ? [
+                '刚出炉的黑麦面包！隔半条砖街都能闻到这股焦香吧？',
+                '唉，最近南边拉来的面粉又涨了一点，可街坊们早上就认这一口热乎的，我也实在不好意思涨价。',
+                '对了，晴昼河镇杂货铺那边的面粉提货单还没送来，手头这把从风车草坡借来的旧黄铜扳手用完正想还回草坡呢。',
+              ]
+            : [
+                '想歇脚就去东头街角茶座坐坐，配口热茶最舒服。',
+                '对了，晴昼河镇杂货铺那边的面粉提货单还没送来，手头这把从风车草坡借来的旧黄铜扳手用完正想还回草坡呢。',
+              ],
+      });
+    }
     return;
   }
 

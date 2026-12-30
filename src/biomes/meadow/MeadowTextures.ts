@@ -23,6 +23,8 @@ export interface MeadowTextures {
   signpostToTown: THREE.CanvasTexture;
   interactBubbleTex: THREE.CanvasTexture;
   npcChenSprite: THREE.CanvasTexture;
+  rustyBoxMetal: THREE.CanvasTexture;
+  rustyBoxInterior: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -665,6 +667,77 @@ function buildInteractBubbleTex(): THREE.CanvasTexture {
   return createCrispPixelTexture(canvas, false);
 }
 
+/** Weathered dark iron-olive maintenance box with pixel rust patches & rivets (32x32). */
+function buildRustyBoxMetal(): THREE.CanvasTexture {
+  const size = 32;
+  const { canvas, ctx } = makeCanvas(size);
+  const rand = createRng(160101);
+
+  ctx.fillStyle = '#4d575e';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle metallic panel grain & edge bevels
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = rand();
+      if (x === 0 || y === 0 || x === size - 1 || y === size - 1) {
+        px(ctx, x, y, '#2f363b');
+      } else if (x === 1 || y === 1) {
+        px(ctx, x, y, '#6a757d');
+      } else if (x === size - 2 || y === size - 2) {
+        px(ctx, x, y, '#3c444a');
+      } else if (r < 0.16) {
+        px(ctx, x, y, '#3c444a');
+      } else if (r > 0.88) {
+        px(ctx, x, y, '#5f6a73');
+      }
+    }
+  }
+
+  // Crisp pixel rust patches near seams & corners
+  const rustClusters: Array<[number, number, number]> = [
+    [5, 6, 4], [24, 9, 4], [8, 25, 5], [22, 23, 4], [15, 27, 3],
+  ];
+  for (const [cx, cy, rad] of rustClusters) {
+    for (let y = Math.max(1, cy - rad); y < Math.min(size - 1, cy + rad); y++) {
+      for (let x = Math.max(1, cx - rad); x < Math.min(size - 1, cx + rad); x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        if (d <= rad - (rand() * 1.4)) {
+          px(ctx, x, y, rand() < 0.48 ? '#8f4a2e' : rand() < 0.8 ? '#a85c37' : '#6e3722');
+        }
+      }
+    }
+  }
+
+  // Corner iron rivets
+  for (const [rx, ry] of [[3, 3], [27, 3], [3, 27], [27, 27]]) {
+    ctx.fillStyle = '#2d3338';
+    ctx.fillRect(rx, ry, 2, 2);
+    px(ctx, rx, ry, '#7c8791');
+  }
+
+  // Central horizontal seam bar
+  ctx.fillStyle = '#333a40';
+  ctx.fillRect(2, 15, size - 4, 2);
+  return createCrispPixelTexture(canvas, false);
+}
+
+/** Dark oiled steel interior floor visible once the rusty box lid swings open (16x16). */
+function buildRustyBoxInterior(): THREE.CanvasTexture {
+  const size = 16;
+  const { canvas, ctx } = makeCanvas(size);
+  ctx.fillStyle = '#202429';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#2b3036';
+  ctx.fillRect(2, 2, 12, 12);
+  // Empty boot impression recess & subtle brass oil sheen dots
+  ctx.fillStyle = '#181b1f';
+  ctx.fillRect(4, 5, 8, 6);
+  px(ctx, 3, 3, '#4c545c');
+  px(ctx, 12, 12, '#694e32');
+  return createCrispPixelTexture(canvas, false);
+}
+
 export function generateMeadowTextures(): MeadowTextures {
   const meadowGrass = buildMeadowGrass();
   const meadowPath = buildMeadowPath();
@@ -681,6 +754,8 @@ export function generateMeadowTextures(): MeadowTextures {
   const signpostToTown = buildSignpostToTown();
   const interactBubbleTex = buildInteractBubbleTex();
   const npcChenSprite = renderGridSprite(NPC_CHEN_SPRITE_ROWS, NPC_CHEN_SPRITE_PALETTE);
+  const rustyBoxMetal = buildRustyBoxMetal();
+  const rustyBoxInterior = buildRustyBoxInterior();
 
   return {
     meadowGrass,
@@ -698,6 +773,8 @@ export function generateMeadowTextures(): MeadowTextures {
     signpostToTown,
     interactBubbleTex,
     npcChenSprite,
+    rustyBoxMetal,
+    rustyBoxInterior,
     dispose() {
       meadowGrass.dispose();
       meadowPath.dispose();
@@ -714,6 +791,8 @@ export function generateMeadowTextures(): MeadowTextures {
       signpostToTown.dispose();
       interactBubbleTex.dispose();
       npcChenSprite.dispose();
+      rustyBoxMetal.dispose();
+      rustyBoxInterior.dispose();
     },
   };
 }

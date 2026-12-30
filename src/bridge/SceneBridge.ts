@@ -22,6 +22,7 @@ import {
   RPG_VICTORY_GOLD,
   RpgProfileManager,
   createEmptyBag,
+  getOverworldSpeedMultiplier,
   type RpgActionResult,
   type RpgProfileState,
 } from '../logic/RpgInventory';
@@ -106,6 +107,11 @@ export interface SceneBridgeHandle {
   acceptParcelQuest: () => RpgActionResult;
   collectParcel: () => RpgActionResult;
   completeParcelQuest: () => RpgActionResult;
+  inspectRustyBox: () => RpgActionResult;
+  markRustyBoxNpcAsked: (npc: 'chen' | 'shopkeeper' | 'zhou') => void;
+  searchTownSackPile: () => RpgActionResult;
+  handOverFlourSlipToZhou: () => RpgActionResult;
+  openRustyWindmillBox: () => RpgActionResult;
   setModalBlocked: (blocked: boolean) => void;
   selectUnit: (unitId: string) => void;
   selectSkill: (skill: SkillType) => void;
@@ -265,6 +271,8 @@ export function createSceneBridge(
       meadowChestOpened: p.openedChests.includes(CHEST_MEADOW_ID),
       northCityStreetChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_STREET_ID),
       northCityAlleyChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_ALLEY_ID),
+      rustyBoxOpened: p.quests.rusty_box_quest.boxOpened,
+      sackSlipTaken: p.quests.rusty_box_quest.slipTaken,
       parcelVisible: p.questState === 'ACCEPTED',
     });
   };
@@ -321,8 +329,17 @@ export function createSceneBridge(
   const weatherListeners = new Set<(weather: OverworldWeather) => void>();
   const projVec = new THREE.Vector3();
 
+  const syncOverworldWalkSpeed = () => {
+    const inOverworldExplore =
+      appMode === 'RPG' && mode === 'EXPLORE' && isOverworldBiomeId(ctx.currentBiome.id);
+    character.setSpeedMultiplier(
+      inOverworldExplore ? getOverworldSpeedMultiplier(rpgProfile.getState()) : 1.0,
+    );
+  };
+
   const emitRpgProfile = () => {
     syncWorldInteractableVisuals();
+    syncOverworldWalkSpeed();
     const p = rpgProfile.getState();
     for (const cb of rpgProfileListeners) cb(p);
   };
@@ -1516,6 +1533,7 @@ export function createSceneBridge(
       appMode === 'RPG' && mode === 'EXPLORE' && isOverworldBiomeId(ctx.currentBiome.id);
     character.setDustEnabled(inOverworldExplore);
     ctx.setWeatherActive(inOverworldExplore);
+    syncOverworldWalkSpeed();
   };
 
   const enterTacticalZone = (zoneId?: string) => {
@@ -2929,6 +2947,36 @@ export function createSceneBridge(
       const res = rpgProfile.completeParcelQuest();
       if (res.ok) {
         rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    inspectRustyBox() {
+      const res = rpgProfile.inspectRustyBox();
+      emitRpgProfile();
+      return res;
+    },
+    markRustyBoxNpcAsked(npc: 'chen' | 'shopkeeper' | 'zhou') {
+      rpgProfile.markRustyBoxNpcAsked(npc);
+      emitRpgProfile();
+    },
+    searchTownSackPile() {
+      const res = rpgProfile.searchTownSackPile();
+      if (res.ok) {
+        emitRpgProfile();
+      }
+      return res;
+    },
+    handOverFlourSlipToZhou() {
+      const res = rpgProfile.handOverFlourSlipToZhou();
+      if (res.ok) {
+        emitRpgProfile();
+      }
+      return res;
+    },
+    openRustyWindmillBox() {
+      const res = rpgProfile.openRustyWindmillBox();
+      if (res.ok) {
         emitRpgProfile();
       }
       return res;

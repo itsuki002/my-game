@@ -1360,6 +1360,60 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   group.add(restBenchGroup);
   addContactShadow(group, -4.6, 0.012, 4.1, 1.35, 0.72);
 
+  // 6b) Old Burlap Sack Pile beside Lin Bo's Shop (Stage 16 quest contraption)
+  const sackPileGroup = new THREE.Group();
+  sackPileGroup.position.set(7.35, 0.0, 7.55);
+  const burlapMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: townTex.burlapSackTex,
+      roughness: 0.94,
+      metalness: 0.0,
+    }),
+  );
+  const sackTwineMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#5e3c1f', roughness: 0.92, metalness: 0.0 }),
+  );
+  const sackA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.34, 0.38)), burlapMat);
+  sackA.position.set(-0.18, 0.17, 0.05);
+  sackA.rotation.y = 0.24;
+  sackA.userData.noCastShadow = true;
+
+  const sackB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.32, 0.38)), burlapMat);
+  sackB.position.set(0.22, 0.16, -0.06);
+  sackB.rotation.y = -0.3;
+  sackB.userData.noCastShadow = true;
+
+  const sackC = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 0.28, 0.34)), burlapMat);
+  sackC.position.set(0.02, 0.44, -0.02);
+  sackC.rotation.set(0.06, 0.18, -0.08);
+  sackC.userData.noCastShadow = true;
+
+  const sackTopKnot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 0.08, 6)), sackTwineMat);
+  sackTopKnot.position.set(0.02, 0.6, -0.02);
+  sackTopKnot.userData.noCastShadow = true;
+
+  const slipMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: townTex.paperSlipCornerTex,
+      roughness: 0.9,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const slipCornerMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.22, 0.16)), slipMat);
+  slipCornerMesh.position.set(-0.08, 0.09, 0.27);
+  slipCornerMesh.rotation.set(-0.52, 0.28, 0.22);
+  slipCornerMesh.userData.noCastShadow = true;
+
+  const slipShimmer = new THREE.Mesh(shimmerGeo, shimmerMat);
+  slipShimmer.position.set(-0.04, 0.42, 0.28);
+  slipShimmer.scale.setScalar(0.62);
+  slipShimmer.userData.noCastShadow = true;
+
+  sackPileGroup.add(sackA, sackB, sackC, sackTopKnot, slipCornerMesh, slipShimmer);
+  group.add(sackPileGroup);
+  addContactShadow(group, 7.35, 0.012, 7.55, 1.25, 1.05);
+
   let chestOpenedState = false;
   let parcelVisibleState = false;
 
@@ -1413,6 +1467,14 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       position: new THREE.Vector3(-4.6, 0.0, 4.1),
       interactRadius: 1.9,
       hitMeshes: [benchSeat, benchBack, benchMote],
+    },
+    {
+      id: 'town-sack-pile',
+      kind: 'town_sack_pile',
+      label: '查看：旧麻袋货堆',
+      position: new THREE.Vector3(7.35, 0.0, 7.55),
+      interactRadius: 1.75,
+      hitMeshes: [sackA, sackB, sackC, slipCornerMesh, slipShimmer],
     },
   ];
 
@@ -1498,6 +1560,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     npcPainter.bubble,
     chestShimmer,
     parcelShimmer,
+    slipShimmer,
     benchMote,
     ...contactShadowMeshes,
   ]);
@@ -1829,6 +1892,7 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     { minX: -2.05, maxX: -1.65, minZ: -6.1, maxZ: -5.6 }, // painter easel
     { minX: 6.45, maxX: 7.15, minZ: -7.9, maxZ: -7.3 }, // plateau chest
     { minX: -5.1, maxX: -4.1, minZ: 3.85, maxZ: 4.35 }, // riverside rest bench
+    { minX: 6.9, maxX: 7.8, minZ: 7.18, maxZ: 7.92 }, // old burlap sack pile
   ];
 
   const eastPortal: PortalAnchor = {
@@ -1873,12 +1937,16 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     anomalyPosition: anomalyA.position.clone(),
     anomalies,
     interactables,
-    syncWorldState({ chestOpened, parcelVisible }) {
+    syncWorldState({ chestOpened, sackSlipTaken, parcelVisible }) {
       chestOpenedState = chestOpened;
       parcelVisibleState = parcelVisible;
       chestLidGroup.rotation.x = chestOpened ? -1.15 : 0;
       chestShimmer.visible = !chestOpened;
       parcelGroup.visible = parcelVisible;
+
+      const slipTaken = Boolean(sackSlipTaken);
+      slipCornerMesh.visible = !slipTaken;
+      slipShimmer.visible = !slipTaken;
     },
     getElevation: getTownElevation,
     platformBounds: {
@@ -1981,6 +2049,10 @@ function buildTownDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       if (parcelGroup.visible) {
         parcelShimmer.position.y = 0.56 + Math.sin(elapsed * 3.1 + 0.8) * 0.05;
         parcelShimmer.rotation.y = elapsed * 1.4;
+      }
+      if (slipShimmer.visible) {
+        slipShimmer.position.y = 0.42 + Math.sin(elapsed * 3.0 + 0.4) * 0.04;
+        slipShimmer.rotation.y = elapsed * 1.3;
       }
       benchMote.position.y = 0.88 + Math.sin(elapsed * 1.9 + 0.5) * 0.06;
       benchMote.rotation.y = elapsed * 0.8;

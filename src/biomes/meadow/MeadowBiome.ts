@@ -794,7 +794,70 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   group.add(chestGroup);
   addContactShadow(group, 8.25, 1.462, -5.9, 1.05, 0.85);
 
+  // Meadow Rusty Maintenance Box beside the big windmill stone base (Stage 16 quest contraption)
+  const rustyBoxGroup = new THREE.Group();
+  rustyBoxGroup.position.set(9.05, 1.45, -1.65);
+  const rustyMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: meadowTex.rustyBoxMetal,
+      roughness: 0.84,
+      metalness: 0.35,
+    }),
+  );
+  const rustyInteriorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: meadowTex.rustyBoxInterior,
+      roughness: 0.9,
+      metalness: 0.15,
+    }),
+  );
+  const rustyBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.34, 0.44)), rustyMetalMat);
+  rustyBody.position.y = 0.17;
+  rustyBody.userData.noCastShadow = true;
+
+  const rustyInterior = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.54, 0.34)), rustyInteriorMat);
+  rustyInterior.rotation.x = -Math.PI / 2;
+  rustyInterior.position.y = 0.342;
+  rustyInterior.userData.noCastShadow = true;
+
+  const rustyHexNut = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 6)), brassMat);
+  rustyHexNut.rotation.x = Math.PI / 2;
+  rustyHexNut.position.set(0, 0.22, 0.235);
+  rustyHexNut.userData.noCastShadow = true;
+
+  // Hinged lid pivoting along rear top edge (0, 0.34, -0.22)
+  const rustyLidPivot = new THREE.Group();
+  rustyLidPivot.position.set(0, 0.34, -0.22);
+  const rustyLidMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.66, 0.08, 0.46)), rustyMetalMat);
+  rustyLidMesh.position.set(0, 0.04, 0.22);
+  rustyLidMesh.userData.noCastShadow = true;
+  const rustyLatch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.09, 0.04)), brassMat);
+  rustyLatch.position.set(0, 0.01, 0.455);
+  rustyLatch.userData.noCastShadow = true;
+  rustyLidPivot.add(rustyLidMesh, rustyLatch);
+
+  const rustyBoxHintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffce7a',
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    }),
+  );
+  const rustyBoxHint = new THREE.Mesh(shimmerGeo, rustyBoxHintMat);
+  rustyBoxHint.position.y = 0.72;
+  rustyBoxHint.scale.setScalar(0.85);
+  rustyBoxHint.userData.noCastShadow = true;
+
+  rustyBoxGroup.add(rustyBody, rustyInterior, rustyHexNut, rustyLidPivot, rustyBoxHint);
+  group.add(rustyBoxGroup);
+  addContactShadow(group, 9.05, 1.462, -1.65, 1.02, 0.8);
+
   let meadowChestOpenedState = false;
+  let rustyLidAngle = 0;
+  let rustyLidTarget = 0;
+  let rustyBoxSyncedOnce = false;
+
   const interactables: WorldInteractable[] = [
     {
       id: 'npc-chen',
@@ -813,6 +876,14 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       hitMeshes: [chestBase, chestLid, chestShimmer],
       isAvailable: () => !meadowChestOpenedState,
     },
+    {
+      id: 'rusty-windmill-box',
+      kind: 'rusty_windmill_box',
+      label: '检查：生锈的检修箱',
+      position: new THREE.Vector3(9.05, 1.45, -1.65),
+      interactRadius: 1.9,
+      hitMeshes: [rustyBody, rustyLidMesh, rustyHexNut, rustyBoxHint],
+    },
   ];
 
   // Enforce shadows on foreground diorama meshes
@@ -821,6 +892,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     westHitBox,
     npcBubble,
     chestShimmer,
+    rustyBoxHint,
     ...contactShadowMeshes,
   ]);
   group.traverse((obj) => {
@@ -992,6 +1064,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     // Decorative stone cairns
     { minX: 0.48, maxX: 1.12, minZ: 3.88, maxZ: 4.52 },
     { minX: 7.48, maxX: 8.12, minZ: 3.28, maxZ: 3.92 },
+    { minX: 8.68, maxX: 9.42, minZ: -1.92, maxZ: -1.38 }, // rusty maintenance box
   ];
 
   // Fallback GridSpec (unused since Windmill Meadow is peaceful with hasTacticalMode = false)
@@ -1024,11 +1097,20 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     anomalyPosition: new THREE.Vector3(0, 0, 0),
     anomalies: [],
     interactables,
-    syncWorldState({ meadowChestOpened }) {
+    syncWorldState({ meadowChestOpened, rustyBoxOpened }) {
       const opened = Boolean(meadowChestOpened);
       meadowChestOpenedState = opened;
       chestLidGroup.rotation.x = opened ? -1.15 : 0;
       chestShimmer.visible = !opened;
+
+      const boxOpen = Boolean(rustyBoxOpened);
+      rustyLidTarget = boxOpen ? -THREE.MathUtils.degToRad(105) : 0;
+      if (!rustyBoxSyncedOnce) {
+        rustyBoxSyncedOnce = true;
+        rustyLidAngle = rustyLidTarget;
+        rustyLidPivot.rotation.x = rustyLidAngle;
+      }
+      rustyBoxHint.visible = !boxOpen;
     },
     getElevation: getMeadowElevation,
     platformBounds: {
@@ -1094,6 +1176,17 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
       if (chestShimmer.visible) {
         chestShimmer.position.y = 0.7 + Math.sin(elapsed * 2.8) * 0.05;
         chestShimmer.rotation.y = elapsed * 1.2;
+      }
+      const lidDiff = rustyLidTarget - rustyLidAngle;
+      if (Math.abs(lidDiff) > 0.002) {
+        rustyLidAngle += lidDiff * Math.min(1, stepDt * 8.0);
+      } else {
+        rustyLidAngle = rustyLidTarget;
+      }
+      rustyLidPivot.rotation.x = rustyLidAngle;
+      if (rustyBoxHint.visible) {
+        rustyBoxHint.position.y = 0.72 + Math.sin(elapsed * 2.6 + 1.1) * 0.045;
+        rustyBoxHint.rotation.y = elapsed * 1.1;
       }
     },
     dispose() {

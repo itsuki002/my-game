@@ -1,4 +1,22 @@
 import {
+  KEY_ITEMS_LIST,
+  KEY_ITEM_MAP,
+  OVERWORLD_BREEZE_BOOTS_MULTIPLIER,
+  RUSTY_BOX_REWARD_EQUIPMENT,
+  RUSTY_BOX_REWARD_GOLD,
+  createInitialRustyBoxQuest,
+  getExplorationMemo,
+  getOverworldSpeedMultiplier,
+  getRustyBoxQuestPhase,
+  isKeyItemId,
+  sanitizeRustyBoxQuest,
+  type ExplorationQuestsState,
+  type KeyItemId,
+  type KeyItemMeta,
+  type RustyBoxQuestPhase,
+  type RustyBoxQuestState,
+} from './ExplorationQuest.ts';
+import {
   isOverworldRegion,
   type OverworldRegionId,
 } from './OverworldMap.ts';
@@ -11,6 +29,25 @@ import type {
   QuestStatus,
   RpgLoadoutMap,
 } from './types';
+
+export {
+  KEY_ITEMS_LIST,
+  KEY_ITEM_MAP,
+  OVERWORLD_BREEZE_BOOTS_MULTIPLIER,
+  RUSTY_BOX_REWARD_EQUIPMENT,
+  RUSTY_BOX_REWARD_GOLD,
+  createInitialRustyBoxQuest,
+  getExplorationMemo,
+  getOverworldSpeedMultiplier,
+  getRustyBoxQuestPhase,
+  isKeyItemId,
+  sanitizeRustyBoxQuest,
+  type ExplorationQuestsState,
+  type KeyItemId,
+  type KeyItemMeta,
+  type RustyBoxQuestPhase,
+  type RustyBoxQuestState,
+};
 
 export const CONSUMABLE_MAX_STACK = 5;
 export const INITIAL_RPG_GOLD = 60;
@@ -55,6 +92,8 @@ export interface RpgProfileState {
   questState: QuestStatus;
   currentRegion: OverworldRegionId;
   npcDialogueProgress: Record<string, number>;
+  keyItems: KeyItemId[];
+  quests: ExplorationQuestsState;
 }
 
 export interface StorageLike {
@@ -119,6 +158,14 @@ export const EQUIPMENT_LIST: ReadonlyArray<EquipmentMeta> = [
     description: '移动时可跨越 1 格障碍物或裂隙。',
   },
   {
+    id: 'breeze_boots',
+    name: '顺风轻皮靴',
+    slot: 'FOOTWEAR',
+    price: null,
+    source: 'QUEST',
+    description: '轻巧透气的表世界旅行皮靴：表世界漫步移速 +15%（任意角色穿戴生效，不影响里世界战棋）。',
+  },
+  {
     id: 'KEEP_WATCH',
     name: '旧怀表',
     slot: 'KEEPSAKE',
@@ -181,6 +228,10 @@ export function createInitialRpgProfile(): RpgProfileState {
     questState: 'NOT_STARTED',
     currentRegion: 'sunny_town',
     npcDialogueProgress: {},
+    keyItems: [],
+    quests: {
+      rusty_box_quest: createInitialRustyBoxQuest(),
+    },
   };
 }
 
@@ -272,6 +323,21 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
     }
     base.npcDialogueProgress = progress;
   }
+  if (Array.isArray(obj.keyItems)) {
+    const validKeys = new Set<KeyItemId>();
+    for (const item of obj.keyItems) {
+      if (typeof item === 'string' && isKeyItemId(item)) {
+        validKeys.add(item);
+      }
+    }
+    base.keyItems = [...validKeys];
+  }
+  if (obj.quests && typeof obj.quests === 'object' && !Array.isArray(obj.quests)) {
+    const qRaw = (obj.quests as Partial<ExplorationQuestsState>).rusty_box_quest;
+    base.quests = {
+      rusty_box_quest: sanitizeRustyBoxQuest(qRaw),
+    };
+  }
   return base;
 }
 
@@ -281,6 +347,8 @@ export interface RpgActionResult {
   goldDelta?: number;
   equipmentGained?: EquipmentId;
   consumableGained?: ConsumableId;
+  keyItemGained?: KeyItemId;
+  keyItemConsumed?: KeyItemId;
 }
 
 export class RpgProfileManager {
@@ -568,6 +636,147 @@ export class RpgProfileManager {
       goldDelta: QUEST_PARCEL_GOLD,
       equipmentGained: 'KEEP_KNUCKLE',
     };
+  }
+
+  public hasKeyItem(id: KeyItemId): boolean {
+    return this.state.keyItems.includes(id);
+  }
+
+  public addKeyItem(id: KeyItemId): RpgActionResult {
+    if (!isKeyItemId(id)) {
+      return { ok: false, message: '未知的关键物件' };
+    }
+    if (this.state.keyItems.includes(id)) {
+      return { ok: false, message: `已持有「${KEY_ITEM_MAP[id].name}」` };
+    }
+    this.state.keyItems.push(id);
+    this.persist();
+    return {
+      ok: true,
+      message: `获得关键物件「${KEY_ITEM_MAP[id].name}」`,
+      keyItemGained: id,
+    };
+  }
+
+  public removeKeyItem(id: KeyItemId): RpgActionResult {
+    const idx = this.state.keyItems.indexOf(id);
+    if (idx < 0) {
+      return { ok: false, message: '未持有该关键物件' };
+    }
+    if (KEY_ITEM_MAP[id].keepPermanent) {
+      return { ok: false, message: '该永久工具不可移除' };
+    }
+    this.state.keyItems.splice(idx, 1);
+    this.persist();
+    return {
+      ok: true,
+      message: `已交付「${KEY_ITEM_MAP[id].name}」`,
+      keyItemConsumed: id,
+    };
+  }
+
+  public discardKeyItem(_id: KeyItemId): RpgActionResult {
+    return { ok: false, message: '关键探索物件不可丢弃或售卖' };
+  }
+
+  public sellKeyItem(_id: KeyItemId): RpgActionResult {
+    return { ok: false, message: '关键探索物件不可丢弃或售卖' };
+  }
+
+  public inspectRustyBox(): RpgActionResult {
+    const q = this.state.quests.rusty_box_quest;
+    if (q.boxOpened) {
+      return { ok: true, message: '箱内已空，螺母涂上了新机油。' };
+    }
+    q.boxInspected = true;
+    this.persist();
+    return { ok: true, message: '铁皮检修箱的六角螺母已经锈死，徒手拧不动。' };
+  }
+
+  public markRustyBoxNpcAsked(npc: 'chen' | 'shopkeeper' | 'zhou'): void {
+    const q = this.state.quests.rusty_box_quest;
+    if (npc === 'chen') q.chenAsked = true;
+    else if (npc === 'shopkeeper') q.shopkeeperAsked = true;
+    else q.zhouAsked = true;
+    this.persist();
+  }
+
+  public searchTownSackPile(): RpgActionResult {
+    const q = this.state.quests.rusty_box_quest;
+    if (q.slipTaken) {
+      return { ok: false, message: '旧麻袋底已经翻遍了，没再发现别的单据。' };
+    }
+    q.slipTaken = true;
+    if (!this.state.keyItems.includes('flour_slip')) {
+      this.state.keyItems.push('flour_slip');
+    }
+    this.persist();
+    return {
+      ok: true,
+      message: '在旧麻袋底翻出了「压皱的面粉提货单」！',
+      keyItemGained: 'flour_slip',
+    };
+  }
+
+  public handOverFlourSlipToZhou(): RpgActionResult {
+    const q = this.state.quests.rusty_box_quest;
+    if (q.wrenchObtained) {
+      return { ok: false, message: '周叔已经把六角黄铜扳手交给你了。' };
+    }
+    if (!this.state.keyItems.includes('flour_slip')) {
+      return { ok: false, message: '尚未找到「压皱的面粉提货单」。' };
+    }
+    const slipIdx = this.state.keyItems.indexOf('flour_slip');
+    if (slipIdx >= 0) {
+      this.state.keyItems.splice(slipIdx, 1);
+    }
+    if (!this.state.keyItems.includes('brass_wrench')) {
+      this.state.keyItems.push('brass_wrench');
+    }
+    q.zhouAsked = true;
+    q.slipTaken = true;
+    q.wrenchObtained = true;
+    this.persist();
+    return {
+      ok: true,
+      message: '递交提货单，获得「六角黄铜扳手」！',
+      keyItemGained: 'brass_wrench',
+      keyItemConsumed: 'flour_slip',
+    };
+  }
+
+  public openRustyWindmillBox(): RpgActionResult {
+    const q = this.state.quests.rusty_box_quest;
+    if (q.boxOpened) {
+      return { ok: false, message: '箱内已空，螺母涂上了新机油。' };
+    }
+    if (!this.state.keyItems.includes('brass_wrench')) {
+      q.boxInspected = true;
+      this.persist();
+      return { ok: false, message: '六角螺母已经锈死，需要趁手的六角黄铜扳手才能拧开。' };
+    }
+    q.boxInspected = true;
+    q.boxOpened = true;
+    this.state.gold += RUSTY_BOX_REWARD_GOLD;
+    if (!this.state.ownedEquipment.includes(RUSTY_BOX_REWARD_EQUIPMENT)) {
+      this.state.ownedEquipment.push(RUSTY_BOX_REWARD_EQUIPMENT);
+    }
+    // Retain 'brass_wrench' permanently in keyItems
+    this.persist();
+    return {
+      ok: true,
+      message: `拧开了锈死的铁皮检修箱！获得「${EQUIPMENT_MAP[RUSTY_BOX_REWARD_EQUIPMENT].name}」与 ${RUSTY_BOX_REWARD_GOLD} G（「六角黄铜扳手」永久保留）`,
+      goldDelta: RUSTY_BOX_REWARD_GOLD,
+      equipmentGained: RUSTY_BOX_REWARD_EQUIPMENT,
+    };
+  }
+
+  public getOverworldSpeedMultiplier(): number {
+    return getOverworldSpeedMultiplier(this.state);
+  }
+
+  public getExplorationMemo(): string | null {
+    return getExplorationMemo(this.state.quests.rusty_box_quest, this.state.keyItems);
   }
 
   public commitBattleVictory(remainingBag: ConsumableBag, goldReward = RPG_VICTORY_GOLD): void {

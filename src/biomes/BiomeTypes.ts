@@ -86,6 +86,8 @@ export type WorldInteractableKind =
   | 'north_city_bulletin'
   | 'north_city_cat'
   | 'north_city_frame_shop'
+  | 'rusty_windmill_box'
+  | 'town_sack_pile'
   | 'chest_plateau'
   | 'chest_meadow'
   | 'chest_north_city_street'
@@ -114,6 +116,8 @@ export interface BiomeDioramaResult extends DioramaResult {
     meadowChestOpened?: boolean;
     northCityStreetChestOpened?: boolean;
     northCityAlleyChestOpened?: boolean;
+    rustyBoxOpened?: boolean;
+    sackSlipTaken?: boolean;
     parcelVisible: boolean;
   }) => void;
   walkableMeshes?: THREE.Object3D[];

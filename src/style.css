@@ -1789,6 +1789,51 @@ canvas {
   color: rgba(220, 212, 198, 0.85);
 }
 
+.rpg-key-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 210, 138, 0.28);
+  background: rgba(16, 19, 32, 0.88);
+  padding: 3px;
+  box-sizing: border-box;
+}
+
+.rpg-key-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: rgba(255, 198, 102, 0.16);
+  border: 1px solid rgba(255, 206, 118, 0.42);
+  color: #ffe7ad;
+}
+
+.rpg-memo-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(142, 208, 232, 0.34);
+  background: rgba(20, 30, 46, 0.88);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rpg-memo-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #b8e4f8;
+  font-weight: 600;
+}
+
+.rpg-memo-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(238, 244, 248, 0.92);
+}
+
 .rpg-buy-btn {
   flex-shrink: 0;
   min-width: 64px;
@@ -1971,6 +2016,16 @@ canvas {
 
   .dialogue-text {
     font-size: 13px;
+  }
+
+  .rpg-tabs {
+    gap: 6px;
+  }
+
+  .rpg-tab {
+    padding: 6px 6px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
   }
 }
 

@@ -23,6 +23,8 @@ export interface TownTextures {
   npcFishermanSprite: THREE.CanvasTexture;
   npcPainterSprite: THREE.CanvasTexture;
   interactBubbleTex: THREE.CanvasTexture;
+  burlapSackTex: THREE.CanvasTexture;
+  paperSlipCornerTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -776,6 +778,59 @@ function buildInteractBubbleTex(): THREE.CanvasTexture {
   return createCrispPixelTexture(canvas, false);
 }
 
+/** Coarse woven jute/burlap sack texture with twine tie & stitched seam (32x32). */
+function buildBurlapSackTex(): THREE.CanvasTexture {
+  const size = 32;
+  const { canvas, ctx } = makeCanvas(size);
+  const rand = createRng(160207);
+
+  ctx.fillStyle = '#b59363';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const weave = (x + y) % 2 === 0;
+      const r = rand();
+      if (y === 0 || y === size - 1 || x === 0 || x === size - 1) {
+        px(ctx, x, y, '#735732');
+      } else if (y === 6 || y === 7) {
+        // Dark twine tie band near top
+        px(ctx, x, y, y === 6 ? '#855830' : '#5e3c1f');
+      } else if (weave && r < 0.35) {
+        px(ctx, x, y, '#9c7b4d');
+      } else if (!weave && r > 0.68) {
+        px(ctx, x, y, '#c7a778');
+      } else if (r < 0.14) {
+        px(ctx, x, y, '#8f6f44');
+      }
+    }
+  }
+  // Vertical stitched seam accents
+  for (let y = 9; y < size - 2; y += 3) {
+    ctx.fillStyle = '#6e5230';
+    ctx.fillRect(15, y, 2, 2);
+  }
+  return createCrispPixelTexture(canvas, false);
+}
+
+/** Crumpled cream flour delivery slip corner peeking under sack stack (16x16). */
+function buildPaperSlipCornerTex(): THREE.CanvasTexture {
+  const size = 16;
+  const { canvas, ctx } = makeCanvas(size);
+  ctx.fillStyle = '#e3d3ad';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#f7eed2';
+  ctx.fillRect(1, 1, 14, 13);
+  // Crisp pixel ink handwriting lines & red stamp corner
+  ctx.fillStyle = '#5e4733';
+  ctx.fillRect(3, 4, 9, 1);
+  ctx.fillRect(3, 7, 10, 1);
+  ctx.fillRect(3, 10, 6, 1);
+  ctx.fillStyle = '#b54c3c';
+  ctx.fillRect(11, 10, 2, 2);
+  return createCrispPixelTexture(canvas, false);
+}
+
 export function generateTownTextures(): TownTextures {
   const grassDusk = buildGrassDusk();
   const dirtPath = buildDirtPath();
@@ -792,6 +847,8 @@ export function generateTownTextures(): TownTextures {
   const npcFishermanSprite = buildNpcFishermanSprite();
   const npcPainterSprite = buildNpcPainterSprite();
   const interactBubbleTex = buildInteractBubbleTex();
+  const burlapSackTex = buildBurlapSackTex();
+  const paperSlipCornerTex = buildPaperSlipCornerTex();
 
   return {
     grassDusk,
@@ -809,6 +866,8 @@ export function generateTownTextures(): TownTextures {
     npcFishermanSprite,
     npcPainterSprite,
     interactBubbleTex,
+    burlapSackTex,
+    paperSlipCornerTex,
     dispose() {
       grassDusk.dispose();
       dirtPath.dispose();
@@ -825,6 +884,8 @@ export function generateTownTextures(): TownTextures {
       npcFishermanSprite.dispose();
       npcPainterSprite.dispose();
       interactBubbleTex.dispose();
+      burlapSackTex.dispose();
+      paperSlipCornerTex.dispose();
     },
   };
 }

@@ -29,6 +29,7 @@ export interface PixelCharacterHandle {
   setFacingWorldDir: (dirX: number, dirZ: number, camera: THREE.Camera) => void;
   setDustEnabled: (enabled: boolean) => void;
   clearDust: () => void;
+  setSpeedMultiplier: (multiplier: number) => void;
   getPosition: () => THREE.Vector3;
   update: (dt: number, elapsed: number, camera: THREE.Camera) => void;
   dispose: () => void;
@@ -75,6 +76,7 @@ export function createPixelCharacter(
   let activeObstacles: ObstacleRect[] = obstacles;
   let activeGetElevation: (x: number, z: number) => number = getElevation ?? (() => 0);
   let activeWalkSpeed = walkSpeed ?? DEFAULT_WALK_SPEED;
+  let speedMultiplier = 1.0;
   let walkMinX = bounds.minX + 0.35;
   let walkMaxX = bounds.maxX - 0.35;
   let walkMinZ = bounds.minZ + 0.4;
@@ -415,6 +417,10 @@ export function createPixelCharacter(
 
     clearDust,
 
+    setSpeedMultiplier(multiplier: number) {
+      speedMultiplier = Math.max(0.5, multiplier);
+    },
+
     setDimmed(dimmed: boolean) {
       standeeMat.emissiveIntensity = dimmed ? 0.1 : 0.24;
     },
@@ -483,8 +489,9 @@ export function createPixelCharacter(
         }
       } else if (keyDirX !== 0 || keyDirZ !== 0) {
         const len = Math.hypot(keyDirX, keyDirZ);
-        const stepX = (keyDirX / len) * activeWalkSpeed * dt;
-        const stepZ = (keyDirZ / len) * activeWalkSpeed * dt;
+        const effSpeed = activeWalkSpeed * speedMultiplier;
+        const stepX = (keyDirX / len) * effSpeed * dt;
+        const stepZ = (keyDirZ / len) * effSpeed * dt;
         const prevX = root.position.x;
         const prevZ = root.position.z;
         const resolved = resolveWalkablePosition(prevX + stepX, prevZ + stepZ);
@@ -502,7 +509,7 @@ export function createPixelCharacter(
           walkTarget = null;
           blockedTime = 0;
         } else {
-          const step = Math.min(activeWalkSpeed * dt, dist);
+          const step = Math.min(activeWalkSpeed * speedMultiplier * dt, dist);
           const prevX = root.position.x;
           const prevZ = root.position.z;
           const resolved = resolveWalkablePosition(

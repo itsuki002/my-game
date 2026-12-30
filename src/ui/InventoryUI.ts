@@ -3,6 +3,9 @@ import {
   CONSUMABLE_MAX_STACK,
   EQUIPMENT_LIST,
   EQUIPMENT_MAP,
+  KEY_ITEM_MAP,
+  getExplorationMemo,
+  getOverworldSpeedMultiplier,
   type RpgActionResult,
   type RpgProfileState,
 } from '../logic/RpgInventory';
@@ -23,7 +26,77 @@ export interface InventoryUIHandle {
   dispose: () => void;
 }
 
-type InventoryTab = 'EQUIP' | 'BAG';
+type InventoryTab = 'EQUIP' | 'BAG' | 'KEY_ITEMS';
+
+const keyIconCache: Partial<Record<'slip' | 'wrench', string>> = {};
+
+function getKeyItemIconUrl(kind: 'slip' | 'wrench'): string {
+  const cached = keyIconCache[kind];
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, 16, 16);
+    if (kind === 'slip') {
+      // Folded cream paper slip with dark outline, crease, ink lines, and stamp dot
+      ctx.fillStyle = '#9c8763';
+      ctx.fillRect(2, 1, 11, 14);
+      ctx.fillStyle = '#f2e5c9';
+      ctx.fillRect(3, 2, 9, 12);
+      // Folded corner & shadow crease
+      ctx.fillStyle = '#d8c6a1';
+      ctx.fillRect(9, 2, 3, 3);
+      ctx.fillRect(3, 12, 9, 2);
+      ctx.fillStyle = '#9c8763';
+      ctx.fillRect(9, 5, 3, 1);
+      ctx.fillRect(8, 2, 1, 3);
+      ctx.fillRect(3, 7, 9, 1);
+      // Writing ink lines
+      ctx.fillStyle = '#4a3b2c';
+      ctx.fillRect(4, 4, 3, 1);
+      ctx.fillRect(4, 6, 4, 1);
+      ctx.fillRect(4, 9, 6, 1);
+      ctx.fillRect(4, 11, 4, 1);
+      // Warm vermilion stamp dot
+      ctx.fillStyle = '#b84a39';
+      ctx.fillRect(9, 10, 2, 2);
+    } else {
+      // Diagonal brass hex wrench with open jaw and hex ring head
+      ctx.fillStyle = '#8c6220';
+      // Upper-right jaw outline
+      ctx.fillRect(9, 1, 5, 5);
+      // Shaft outline
+      ctx.fillRect(7, 5, 4, 3);
+      ctx.fillRect(5, 7, 4, 3);
+      ctx.fillRect(3, 9, 4, 3);
+      // Lower-left hex head outline
+      ctx.fillRect(1, 11, 5, 4);
+      // Brass body fill
+      ctx.fillStyle = '#d9a944';
+      ctx.fillRect(10, 2, 3, 3);
+      ctx.fillRect(8, 6, 2, 1);
+      ctx.fillRect(6, 8, 2, 1);
+      ctx.fillRect(4, 10, 2, 1);
+      ctx.fillRect(2, 12, 3, 2);
+      // Highlight bevel
+      ctx.fillStyle = '#f5d678';
+      ctx.fillRect(10, 2, 2, 1);
+      ctx.fillRect(7, 7, 1, 1);
+      ctx.fillRect(5, 9, 1, 1);
+      ctx.fillRect(2, 12, 2, 1);
+      // Cutout for open C-jaw & hex socket hole
+      ctx.clearRect(12, 1, 2, 2);
+      ctx.clearRect(11, 2, 1, 1);
+      ctx.clearRect(3, 13, 1, 1);
+    }
+  }
+  const url = canvas.toDataURL('image/png');
+  keyIconCache[kind] = url;
+  return url;
+}
 
 const ALLY_NAMES: Record<AllyUnitId, string> = {
   'ally-pusher': '行者',
@@ -84,7 +157,11 @@ export function mountInventoryUI(
   tabBag.type = 'button';
   tabBag.className = 'rpg-tab';
   tabBag.textContent = '战术背包';
-  tabs.append(tabEquip, tabBag);
+  const tabKeyItems = document.createElement('button');
+  tabKeyItems.type = 'button';
+  tabKeyItems.className = 'rpg-tab';
+  tabKeyItems.textContent = '物件';
+  tabs.append(tabEquip, tabBag, tabKeyItems);
 
   const feedbackEl = document.createElement('div');
   feedbackEl.className = 'rpg-modal-feedback';
@@ -128,10 +205,11 @@ export function mountInventoryUI(
 
   const renderMiniStatus = () => {
     if (!currentProfile) return;
+    const speedNote = getOverworldSpeedMultiplier(currentProfile) > 1 ? ' · 🥾+15%' : '';
     let questNote = '';
     if (currentProfile.questState === 'ACCEPTED') questNote = ' · 待寻：黄铜包裹';
     else if (currentProfile.questState === 'PARCEL_FOUND') questNote = ' · 回林伯交付包裹';
-    miniStatus.textContent = `🪙 ${currentProfile.gold} G${questNote}`;
+    miniStatus.textContent = `🪙 ${currentProfile.gold} G${speedNote}${questNote}`;
   };
 
   const render = () => {
@@ -140,6 +218,7 @@ export function mountInventoryUI(
     goldBadge.textContent = `🪙 ${currentProfile.gold} G`;
     tabEquip.classList.toggle('is-active', activeTab === 'EQUIP');
     tabBag.classList.toggle('is-active', activeTab === 'BAG');
+    tabKeyItems.classList.toggle('is-active', activeTab === 'KEY_ITEMS');
 
     body.innerHTML = '';
 
@@ -249,7 +328,7 @@ export function mountInventoryUI(
         }
       }
       body.appendChild(list);
-    } else {
+    } else if (activeTab === 'BAG') {
       const list = document.createElement('div');
       list.className = 'rpg-modal-list';
       for (const item of CONSUMABLES_LIST) {
@@ -275,6 +354,65 @@ export function mountInventoryUI(
         list.appendChild(card);
       }
       body.appendChild(list);
+    } else {
+      const list = document.createElement('div');
+      list.className = 'rpg-modal-list';
+      if (currentProfile.keyItems.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'rpg-empty-hint';
+        empty.textContent = '暂无关键探索物件，试着在河镇、草坡与北旧城四处翻找或与街坊聊聊。';
+        list.appendChild(empty);
+      } else {
+        for (const id of currentProfile.keyItems) {
+          const meta = KEY_ITEM_MAP[id];
+          if (!meta) continue;
+          const card = document.createElement('div');
+          card.className = 'rpg-item-card';
+
+          const icon = document.createElement('img');
+          icon.className = 'rpg-key-icon';
+          icon.src = getKeyItemIconUrl(meta.iconKind);
+          icon.alt = meta.name;
+
+          const info = document.createElement('div');
+          info.className = 'rpg-item-info';
+          const nameRow = document.createElement('div');
+          nameRow.className = 'rpg-item-name-row';
+          const name = document.createElement('span');
+          name.className = 'rpg-item-name';
+          name.textContent = meta.name;
+          const badge = document.createElement('span');
+          badge.className = 'rpg-key-badge';
+          badge.textContent = meta.keepPermanent ? '永久工具' : '关键物件';
+          nameRow.append(name, badge);
+
+          const desc = document.createElement('div');
+          desc.className = 'rpg-item-desc';
+          desc.textContent = meta.clue;
+          info.append(nameRow, desc);
+
+          card.append(icon, info);
+          list.appendChild(card);
+        }
+      }
+      body.appendChild(list);
+
+      const memo = getExplorationMemo(
+        currentProfile.quests.rusty_box_quest,
+        currentProfile.keyItems,
+      );
+      if (memo) {
+        const memoCard = document.createElement('div');
+        memoCard.className = 'rpg-memo-card';
+        const memoLabel = document.createElement('div');
+        memoLabel.className = 'rpg-memo-label';
+        memoLabel.textContent = '见闻备忘';
+        const memoText = document.createElement('div');
+        memoText.className = 'rpg-memo-text';
+        memoText.textContent = memo;
+        memoCard.append(memoLabel, memoText);
+        body.appendChild(memoCard);
+      }
     }
   };
 
@@ -303,12 +441,17 @@ export function mountInventoryUI(
     activeTab = 'BAG';
     render();
   };
+  const onTabKeyItems = () => {
+    activeTab = 'KEY_ITEMS';
+    render();
+  };
 
   entryBtn.addEventListener('click', onEntryClick);
   backdrop.addEventListener('click', onBackdropClick);
   closeBtn.addEventListener('click', onClose);
   tabEquip.addEventListener('click', onTabEquip);
   tabBag.addEventListener('click', onTabBag);
+  tabKeyItems.addEventListener('click', onTabKeyItems);
 
   return {
     setEntryVisible(visible: boolean) {
@@ -339,6 +482,7 @@ export function mountInventoryUI(
       closeBtn.removeEventListener('click', onClose);
       tabEquip.removeEventListener('click', onTabEquip);
       tabBag.removeEventListener('click', onTabBag);
+      tabKeyItems.removeEventListener('click', onTabKeyItems);
       entryBtn.remove();
       miniStatus.remove();
       backdrop.remove();
