@@ -109,10 +109,10 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 
 // 2. Roaming woodland enemies: proximity trigger, 2.5s retreat cooldown, defeat hide & re-entry respawn
 {
-  assert.equal(FOREST_ROAMING_ENEMIES.length, 3);
+  assert.equal(FOREST_ROAMING_ENEMIES.length, 5);
   assert.deepEqual(
     FOREST_ROAMING_ENEMIES.map((e) => e.enemyTemplateId).sort(),
-    ['mist_moth', 'moss_beetle', 'thorn_boar'],
+    ['mist_moth', 'moss_beetle', 'moss_beetle', 'thorn_boar', 'thorn_boar'],
   );
 
   let tracker = createForestEncounterTracker();
@@ -123,8 +123,8 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
     aggroRadius: spec.aggroRadius,
   }));
 
-  // Far away -> no trigger
-  assert.equal(findTriggeredRoamingEnemy(tracker, positions, -9.85, 0.6), null);
+  // Far away at west arrival spawn -> no trigger
+  assert.equal(findTriggeredRoamingEnemy(tracker, positions, -17.6, 0.8), null);
 
   // Step onto boar -> triggers boar
   const boarPos = positions.find((p) => p.spawnId === 'forest_boar_1')!;

@@ -74,6 +74,13 @@ import {
   type SluiceDungeonProgress,
   type SluiceValveActionResult,
 } from './SluiceDungeonState.ts';
+import {
+  CHEST_FOREST_HIDDEN_ID,
+  FOREST_HIDDEN_CHEST_MATERIALS,
+  FOREST_HIDDEN_CHEST_POS,
+  tryClaimForestHiddenChest,
+  type ForestChestClaimResult,
+} from './WildForestState.ts';
 import type {
   AllyUnitId,
   ConsumableBag,
@@ -133,6 +140,10 @@ export {
   tryClaimDungeonBossReward,
   tryOpenDungeonBridgeValve,
   tryUnlockForestSluice,
+  CHEST_FOREST_HIDDEN_ID,
+  FOREST_HIDDEN_CHEST_MATERIALS,
+  FOREST_HIDDEN_CHEST_POS,
+  tryClaimForestHiddenChest,
   type ApplyTuningResult,
   type ClaimDeepSimRewardResult,
   type DeepSimDropParams,
@@ -151,6 +162,7 @@ export {
   type SluiceDungeonMutableState,
   type SluiceDungeonProgress,
   type SluiceValveActionResult,
+  type ForestChestClaimResult,
 };
 
 export const CONSUMABLE_MAX_STACK = 5;
@@ -465,6 +477,7 @@ export interface RpgActionResult {
   consumableGained?: ConsumableId;
   keyItemGained?: KeyItemId;
   keyItemConsumed?: KeyItemId;
+  materialsGained?: MaterialBag;
 }
 
 export class RpgProfileManager {
@@ -579,6 +592,17 @@ export class RpgProfileManager {
   }
 
   public openChest(chestId: string): RpgActionResult {
+    if (chestId === CHEST_FOREST_HIDDEN_ID) {
+      const res = tryClaimForestHiddenChest(this.state);
+      if (res.ok) {
+        this.persist();
+      }
+      return {
+        ok: res.ok,
+        message: res.message,
+        materialsGained: res.materialsGained,
+      };
+    }
     if (this.state.openedChests.includes(chestId)) {
       return { ok: false, message: '宝箱已经空了' };
     }

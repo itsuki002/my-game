@@ -120,7 +120,7 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         label: '前往：风声林地',
         signText: '风声林地 ➔',
         exitDirection: { x: 1, z: 0 },
-        targetSpawn: { x: -9.85, z: 0.6, facing: 'E' },
+        targetSpawn: { x: -17.6, z: 0.8, facing: 'E' },
       },
     ],
   },
@@ -146,8 +146,8 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
     id: 'wild_forest',
     biomeId: 'wild_forest',
     name: '风声林地',
-    subtitle: '阳光斑驳的近郊微风林径',
-    defaultSpawn: { x: -9.85, z: 0.6, facing: 'E' },
+    subtitle: '古木参天、溪涧幽深的斑驳大林',
+    defaultSpawn: { x: -17.6, z: 0.8, facing: 'E' },
     portals: [
       {
         id: 'wild_forest_west_to_meadow',
@@ -183,7 +183,7 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         label: '返回：风声林地',
         signText: '↓ 风声林地',
         exitDirection: { x: 0, z: 1 },
-        targetSpawn: { x: 9.8, z: -4.15, facing: 'S' },
+        targetSpawn: { x: 13.6, z: -11.1, facing: 'S' },
       },
     ],
   },

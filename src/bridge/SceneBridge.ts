@@ -25,6 +25,7 @@ import {
   type CardinalFacing,
 } from '../logic/OverworldMap';
 import {
+  CHEST_FOREST_HIDDEN_ID,
   CHEST_MEADOW_ID,
   CHEST_NORTH_CITY_ALLEY_ID,
   CHEST_NORTH_CITY_STREET_ID,
@@ -343,6 +344,7 @@ export function createSceneBridge(
       meadowChestOpened: p.openedChests.includes(CHEST_MEADOW_ID),
       northCityStreetChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_STREET_ID),
       northCityAlleyChestOpened: p.openedChests.includes(CHEST_NORTH_CITY_ALLEY_ID),
+      forestHiddenChestOpened: p.openedChests.includes(CHEST_FOREST_HIDDEN_ID),
       rustyBoxOpened: p.quests.rusty_box_quest.boxOpened,
       sackSlipTaken: p.quests.rusty_box_quest.slipTaken,
       parcelVisible: p.questState === 'ACCEPTED',

@@ -3,6 +3,7 @@ import { OVERWORLD_BIOME_LIST, getBiome } from './biomes';
 import { createSceneBridge } from './bridge/SceneBridge';
 import { OVERWORLD_TO_BIOME_ID } from './logic/OverworldMap';
 import {
+  CHEST_FOREST_HIDDEN_ID,
   CHEST_MEADOW_ID,
   CHEST_NORTH_CITY_ALLEY_ID,
   CHEST_NORTH_CITY_STREET_ID,
@@ -689,6 +690,15 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     dialogueUI.open({
       speaker: '巷角铁皮箱',
       pages: [res.ok ? `打开了上层窄巷里的铁皮箱！${res.message}。` : res.message],
+    });
+    return;
+  }
+
+  if (item.kind === 'chest_forest_hidden') {
+    const res = bridge.openChest(CHEST_FOREST_HIDDEN_ID);
+    dialogueUI.open({
+      speaker: '林间遗落旧木箱',
+      pages: [res.ok ? `${res.message}。` : res.message],
     });
     return;
   }

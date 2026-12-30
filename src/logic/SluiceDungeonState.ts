@@ -17,8 +17,8 @@ export const SLUICE_DUNGEON_CHEST_MATERIALS: Readonly<Record<MaterialId, number>
   star_thread: 1,
 };
 
-export const FOREST_SLUICE_PORTAL_POS = { x: 9.8, y: 0.9, z: -6.1 } as const;
-export const FOREST_SLUICE_PORTAL_RADIUS = 1.55;
+export const FOREST_SLUICE_PORTAL_POS = { x: 13.6, y: 1.1, z: -13.25 } as const;
+export const FOREST_SLUICE_PORTAL_RADIUS = 1.65;
 
 export const DUNGEON_SOUTH_PORTAL_POS = { x: 0.0, y: 0.0, z: 8.2 } as const;
 export const DUNGEON_SOUTH_PORTAL_RADIUS = 1.65;

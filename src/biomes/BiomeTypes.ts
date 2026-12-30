@@ -106,6 +106,7 @@ export type WorldInteractableKind =
   | 'chest_meadow'
   | 'chest_north_city_street'
   | 'chest_north_city_alley'
+  | 'chest_forest_hidden'
   | 'quest_parcel'
   | 'bench_rest';
 
@@ -143,6 +144,7 @@ export interface BiomeDioramaResult extends DioramaResult {
     meadowChestOpened?: boolean;
     northCityStreetChestOpened?: boolean;
     northCityAlleyChestOpened?: boolean;
+    forestHiddenChestOpened?: boolean;
     rustyBoxOpened?: boolean;
     sackSlipTaken?: boolean;
     parcelVisible: boolean;
