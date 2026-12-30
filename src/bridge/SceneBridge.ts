@@ -8,6 +8,15 @@ import type {
   WorldInteractable,
 } from '../biomes/BiomeTypes';
 import {
+  assignClashPairs,
+  createDefaultOverworldParty,
+  createOverworldEncounter,
+  resolveCombatRound,
+  retreatFromEncounter,
+  type ClashEventLog,
+  type OverworldEncounterState,
+} from '../logic/OverworldCombat';
+import {
   BIOME_TO_OVERWORLD_ID,
   getOverworldRegion,
   isOverworldBiomeId,
@@ -21,8 +30,12 @@ import {
   CHEST_PLATEAU_ID,
   RPG_VICTORY_GOLD,
   RpgProfileManager,
+  claimDeepSimRewardsToInventory,
+  computeDeepSimMaterialDrop,
   createEmptyBag,
   getOverworldSpeedMultiplier,
+  getOverworldTuningBonuses,
+  type MaterialBag,
   type RpgActionResult,
   type RpgProfileState,
 } from '../logic/RpgInventory';
@@ -33,6 +46,17 @@ import {
   type RoguelikeRunSnapshot,
 } from '../logic/RoguelikeRun';
 import { TacticalEngine, isBossMirrorShieldActive } from '../logic/TacticalEngine';
+import {
+  FOREST_ROAMING_ENEMIES,
+  buildDefaultEncounterPairs,
+  canTriggerRoamingEnemy,
+  createForestEncounterTracker,
+  findTriggeredRoamingEnemy,
+  markRoamingEnemyDefeated,
+  markRoamingEnemyRetreated,
+  resetForestEncounterTracker,
+  tickForestCooldowns,
+} from '../logic/WildForestState';
 import type {
   ActionFeedbackEvent,
   ActionPreview,
@@ -67,6 +91,13 @@ import type {
 export type SceneMode = 'EXPLORE' | 'TACTICAL';
 export type AppMode = 'RPG' | 'ROGUELIKE';
 
+export interface OverworldCombatSnapshot {
+  spawnId: string;
+  enemyName: string;
+  state: OverworldEncounterState;
+  latestEvents: ClashEventLog[];
+}
+
 type ExplorePrompt =
   | { kind: 'portal'; portal: PortalAnchor; label: string }
   | { kind: 'anomaly'; zoneId: string; label: string }
@@ -97,6 +128,12 @@ export interface SceneBridgeHandle {
   advanceRoguelikeNode: () => void;
   restartRoguelikeRun: () => void;
   exitRoguelikeToRpg: () => void;
+  getLastDeepSimReward: () => MaterialBag | null;
+  startForestEncounter: (spawnId: string) => boolean;
+  stepOverworldEncounterRound: () => void;
+  retreatOverworldEncounter: () => void;
+  closeOverworldEncounter: () => void;
+  getOverworldEncounter: () => OverworldCombatSnapshot | null;
   toggleEchoSummon: () => void;
   buyConsumable: (id: ConsumableId) => RpgActionResult;
   buyEquipment: (id: EquipmentId) => RpgActionResult;
@@ -132,6 +169,9 @@ export interface SceneBridgeHandle {
   onRoguelikeChange: (listener: (snapshot: RoguelikeRunSnapshot) => void) => () => void;
   onRpgProfileChange: (listener: (profile: RpgProfileState) => void) => () => void;
   onWorldInteract: (listener: (interactable: WorldInteractable) => void) => () => void;
+  onOverworldEncounterChange: (
+    listener: (snap: OverworldCombatSnapshot | null) => void,
+  ) => () => void;
   onWeatherChange: (listener: (weather: OverworldWeather) => void) => () => void;
   dispose: () => void;
 }
@@ -313,6 +353,11 @@ export function createSceneBridge(
   let forcedPrompt: ExplorePrompt | null = null;
   let activePrompt: ExplorePrompt | null = null;
   let activePromptLabel: string | null = null;
+  let forestTracker = createForestEncounterTracker();
+  let activeEncounter: OverworldCombatSnapshot | null = null;
+  let deepSimRunSeq = 0;
+  let currentDeepSimRunId: string | null = null;
+  let lastDeepSimReward: MaterialBag | null = null;
 
   const modeListeners = new Set<(mode: SceneMode) => void>();
   const biomeListeners = new Set<(biomeId: BiomeId) => void>();
@@ -326,8 +371,30 @@ export function createSceneBridge(
   const roguelikeListeners = new Set<(snapshot: RoguelikeRunSnapshot) => void>();
   const rpgProfileListeners = new Set<(profile: RpgProfileState) => void>();
   const worldInteractListeners = new Set<(interactable: WorldInteractable) => void>();
+  const overworldEncounterListeners = new Set<(snap: OverworldCombatSnapshot | null) => void>();
   const weatherListeners = new Set<(weather: OverworldWeather) => void>();
   const projVec = new THREE.Vector3();
+
+  const syncRoamingEnemyVisuals = () => {
+    const anchors = ctx.diorama.roamingEnemies;
+    if (!anchors) return;
+    for (const anchor of anchors) {
+      const runtime = forestTracker[anchor.spawnId];
+      if (!runtime) continue;
+      anchor.setRuntimeVisual(runtime);
+    }
+  };
+
+  const emitOverworldEncounter = () => {
+    const snap = activeEncounter;
+    for (const cb of overworldEncounterListeners) cb(snap);
+  };
+
+  const mintDeepSimRunId = () => {
+    deepSimRunSeq += 1;
+    currentDeepSimRunId = `deepsim_${Date.now().toString(36)}_${deepSimRunSeq}`;
+    lastDeepSimReward = null;
+  };
 
   const syncOverworldWalkSpeed = () => {
     const inOverworldExplore =
@@ -347,6 +414,29 @@ export function createSceneBridge(
   const emitRoguelike = () => {
     const snap = rogueRun.getSnapshot();
     for (const cb of roguelikeListeners) cb(snap);
+  };
+
+  const settleDeepSimMaterialsIfNeeded = () => {
+    if (!currentDeepSimRunId) return;
+    const snap = rogueRun.getSnapshot();
+    const bossCleared = snap.phase === 'ENDING';
+    const depthReached = bossCleared
+      ? snap.totalNodes
+      : snap.phase === 'TRANSITION'
+        ? snap.nodeIndex + 1
+        : snap.nodeIndex;
+    if (depthReached <= 0 && !bossCleared) return;
+
+    const drop = computeDeepSimMaterialDrop({
+      depthReached,
+      difficultyLevel: snap.difficulty,
+      bossCleared,
+    });
+    const res = claimDeepSimRewardsToInventory(rpgProfile, currentDeepSimRunId, drop);
+    if (res.ok) {
+      lastDeepSimReward = res.appliedDrop;
+      emitRpgProfile();
+    }
   };
 
   const clearRewardTimer = () => {
@@ -1313,11 +1403,15 @@ export function createSceneBridge(
       returnLabel:
         currentBiome.id === 'town'
           ? '返回河镇漫步'
-          : currentBiome.id === 'north_city'
-            ? '返回北旧城漫步'
-            : currentBiome.id === 'station'
-              ? '返回站台漫步'
-              : '返回书库漫步',
+          : currentBiome.id === 'meadow'
+            ? '返回草坡漫步'
+            : currentBiome.id === 'north_city'
+              ? '返回北旧城漫步'
+              : currentBiome.id === 'wild_forest'
+                ? '返回林地漫步'
+                : currentBiome.id === 'station'
+                  ? '返回站台漫步'
+                  : '返回书库漫步',
     };
     lastHudState = hudState;
 
@@ -1481,6 +1575,7 @@ export function createSceneBridge(
               latest.turn,
               rogueEngine.getBattleUndoCount(),
             );
+            settleDeepSimMaterialsIfNeeded();
             emitRoguelike();
           }
         }, 450);
@@ -1767,6 +1862,12 @@ export function createSceneBridge(
 
       const targetBiome = getBiome(targetId);
       ctx.loadBiome(targetBiome, { x: spawn.x, z: spawn.z });
+      activeEncounter = null;
+      emitOverworldEncounter();
+      if (targetId === 'wild_forest') {
+        forestTracker = resetForestEncounterTracker();
+      }
+      syncRoamingEnemyVisuals();
       ctx.setObserverPersona('DEFAULT');
       syncCharacterDustState();
       rpgProfile.setCurrentRegion(toRegion);
@@ -1939,6 +2040,7 @@ export function createSceneBridge(
 
   const startRoguelikeRun = () => {
     if (isSwitchingBiome) return;
+    mintDeepSimRunId();
     rogueRun.startRun();
     loadRoguelikeNodeScene();
   };
@@ -1952,8 +2054,85 @@ export function createSceneBridge(
 
   const restartRoguelikeRun = () => {
     if (isSwitchingBiome) return;
+    mintDeepSimRunId();
     rogueRun.restartRun();
     loadRoguelikeNodeScene();
+  };
+
+  const startForestEncounter = (spawnId: string): boolean => {
+    if (
+      appMode !== 'RPG' ||
+      mode !== 'EXPLORE' ||
+      ctx.currentBiome.id !== 'wild_forest' ||
+      isSwitchingBiome ||
+      activeEncounter !== null
+    ) {
+      return false;
+    }
+    if (!canTriggerRoamingEnemy(forestTracker, spawnId)) return false;
+    const spec = FOREST_ROAMING_ENEMIES.find((s) => s.id === spawnId);
+    if (!spec) return false;
+
+    const tuning = getOverworldTuningBonuses(rpgProfile.getState().appliedTunings);
+    const party = createDefaultOverworldParty({
+      openingMoraleBonus: tuning.overworldOpeningMoraleBonus,
+      powerBonus: tuning.overworldClashPowerBonus,
+      defenseBonus: tuning.overworldDefenseBonus,
+    });
+    const state = createOverworldEncounter(party, spec.encounterEnemyIds);
+
+    pressedKeys.clear();
+    character.stopMovement();
+    forcedPrompt = null;
+    setExplorePrompt(null);
+
+    activeEncounter = {
+      spawnId: spec.id,
+      enemyName: spec.name,
+      state,
+      latestEvents: [],
+    };
+    emitOverworldEncounter();
+    return true;
+  };
+
+  const stepOverworldEncounterRound = () => {
+    if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
+    const pairs = buildDefaultEncounterPairs(activeEncounter.state);
+    const assigned = assignClashPairs(activeEncounter.state, pairs);
+    const res = resolveCombatRound(assigned);
+    activeEncounter = {
+      ...activeEncounter,
+      state: res.state,
+      latestEvents: res.events,
+    };
+    if (res.state.status === 'VICTORY') {
+      markRoamingEnemyDefeated(forestTracker, activeEncounter.spawnId);
+      syncRoamingEnemyVisuals();
+    } else if (res.state.status === 'DEFEAT') {
+      markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
+      syncRoamingEnemyVisuals();
+    }
+    emitOverworldEncounter();
+  };
+
+  const retreatOverworldEncounter = () => {
+    if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
+    const res = retreatFromEncounter(activeEncounter.state);
+    activeEncounter = {
+      ...activeEncounter,
+      state: res.state,
+      latestEvents: res.events,
+    };
+    markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
+    syncRoamingEnemyVisuals();
+    emitOverworldEncounter();
+  };
+
+  const closeOverworldEncounter = () => {
+    if (!activeEncounter) return;
+    activeEncounter = null;
+    emitOverworldEncounter();
   };
 
   const toggleEchoSummon = () => {
@@ -1988,6 +2167,7 @@ export function createSceneBridge(
     }
     if (isSwitchingBiome) return;
 
+    settleDeepSimMaterialsIfNeeded();
     isSwitchingBiome = true;
     pressedKeys.clear();
     character.stopMovement();
@@ -2007,6 +2187,7 @@ export function createSceneBridge(
       if (restore && ctx.currentBiome.id !== restore.biomeId) {
         ctx.loadBiome(getBiome(restore.biomeId), { x: restore.heroX, z: restore.heroZ });
       }
+      syncRoamingEnemyVisuals();
       ctx.setObserverPersona('DEFAULT');
       syncCharacterDustState();
       syncWorldInteractableVisuals();
@@ -2735,6 +2916,28 @@ export function createSceneBridge(
 
       const pos = character.getPosition();
 
+      // Forest roaming enemies: tick post-retreat cooldowns and trigger encounters on proximity
+      if (ctx.currentBiome.id === 'wild_forest' && ctx.diorama.roamingEnemies) {
+        if (!isOverlayModalOpen && !activeEncounter && !isSwitchingBiome) {
+          tickForestCooldowns(forestTracker, dt);
+          syncRoamingEnemyVisuals();
+          const triggeredId = findTriggeredRoamingEnemy(
+            forestTracker,
+            ctx.diorama.roamingEnemies.map((a) => {
+              const ep = a.getPosition();
+              return { spawnId: a.spawnId, x: ep.x, z: ep.z, aggroRadius: a.aggroRadius };
+            }),
+            pos.x,
+            pos.z,
+          );
+          if (triggeredId) {
+            startForestEncounter(triggeredId);
+          }
+        } else {
+          syncRoamingEnemyVisuals();
+        }
+      }
+
       // Combined proximity check for Portal Door + Anomaly Tactical Slices + Town Interactables
       let bestPrompt: ExplorePrompt | null = null;
       let bestDist = Infinity;
@@ -2768,7 +2971,7 @@ export function createSceneBridge(
         }
       }
 
-      if (isOverlayModalOpen) {
+      if (isOverlayModalOpen || activeEncounter !== null) {
         setExplorePrompt(null);
       } else if (bestPrompt) {
         setExplorePrompt(bestPrompt);
@@ -2883,6 +3086,12 @@ export function createSceneBridge(
     advanceRoguelikeNode,
     restartRoguelikeRun,
     exitRoguelikeToRpg,
+    getLastDeepSimReward: () => (lastDeepSimReward ? { ...lastDeepSimReward } : null),
+    startForestEncounter,
+    stepOverworldEncounterRound,
+    retreatOverworldEncounter,
+    closeOverworldEncounter,
+    getOverworldEncounter: () => activeEncounter,
     toggleEchoSummon,
     buyConsumable(id: ConsumableId) {
       const res = rpgProfile.buyConsumable(id);
@@ -3294,6 +3503,10 @@ export function createSceneBridge(
       worldInteractListeners.add(listener);
       return () => worldInteractListeners.delete(listener);
     },
+    onOverworldEncounterChange(listener) {
+      overworldEncounterListeners.add(listener);
+      return () => overworldEncounterListeners.delete(listener);
+    },
     onWeatherChange(listener) {
       weatherListeners.add(listener);
       return () => weatherListeners.delete(listener);
@@ -3329,6 +3542,7 @@ export function createSceneBridge(
       roguelikeListeners.clear();
       rpgProfileListeners.clear();
       worldInteractListeners.clear();
+      overworldEncounterListeners.clear();
       weatherListeners.clear();
       controls.enabled = true;
     },

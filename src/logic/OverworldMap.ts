@@ -1,5 +1,9 @@
-export type OverworldRegionId = 'sunny_town' | 'windmill_meadow' | 'north_city';
-export type OverworldBiomeId = 'town' | 'meadow' | 'north_city';
+export type OverworldRegionId =
+  | 'sunny_town'
+  | 'windmill_meadow'
+  | 'north_city'
+  | 'wild_forest';
+export type OverworldBiomeId = 'town' | 'meadow' | 'north_city' | 'wild_forest';
 export type CardinalFacing = 'N' | 'S' | 'E' | 'W';
 
 export interface OverworldSpawn {
@@ -31,24 +35,28 @@ export const OVERWORLD_WHITELIST: readonly OverworldRegionId[] = [
   'sunny_town',
   'windmill_meadow',
   'north_city',
+  'wild_forest',
 ];
 
 export const OVERWORLD_BIOME_WHITELIST: readonly OverworldBiomeId[] = [
   'town',
   'meadow',
   'north_city',
+  'wild_forest',
 ];
 
 export const OVERWORLD_TO_BIOME_ID: Record<OverworldRegionId, OverworldBiomeId> = {
   sunny_town: 'town',
   windmill_meadow: 'meadow',
   north_city: 'north_city',
+  wild_forest: 'wild_forest',
 };
 
 export const BIOME_TO_OVERWORLD_ID: Record<OverworldBiomeId, OverworldRegionId> = {
   town: 'sunny_town',
   meadow: 'windmill_meadow',
   north_city: 'north_city',
+  wild_forest: 'wild_forest',
 };
 
 export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = {
@@ -95,6 +103,15 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         exitDirection: { x: -1, z: 0 },
         targetSpawn: { x: 10.95, z: 4.05, facing: 'W' },
       },
+      {
+        id: 'meadow_east_to_wild_forest',
+        fromRegion: 'windmill_meadow',
+        toRegion: 'wild_forest',
+        label: '前往：风声林地',
+        signText: '风声林地 ➔',
+        exitDirection: { x: 1, z: 0 },
+        targetSpawn: { x: -9.85, z: 0.6, facing: 'E' },
+      },
     ],
   },
   north_city: {
@@ -112,6 +129,24 @@ export const OVERWORLD_REGIONS: Record<OverworldRegionId, OverworldRegionDef> = 
         signText: '↓ 晴昼河镇',
         exitDirection: { x: 0, z: 1 },
         targetSpawn: { x: 2.6, z: -7.45, facing: 'S' },
+      },
+    ],
+  },
+  wild_forest: {
+    id: 'wild_forest',
+    biomeId: 'wild_forest',
+    name: '风声林地',
+    subtitle: '阳光斑驳的近郊微风林径',
+    defaultSpawn: { x: -9.85, z: 0.6, facing: 'E' },
+    portals: [
+      {
+        id: 'wild_forest_west_to_meadow',
+        fromRegion: 'wild_forest',
+        toRegion: 'windmill_meadow',
+        label: '返回：风车草坡',
+        signText: '⬅ 风车草坡',
+        exitDirection: { x: -1, z: 0 },
+        targetSpawn: { x: 8.35, z: 0.6, facing: 'W' },
       },
     ],
   },

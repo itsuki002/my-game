@@ -2339,3 +2339,274 @@ canvas {
     top: calc(max(14px, env(safe-area-inset-top, 14px)) + 142px);
   }
 }
+
+/* --- Stage 17A-2: Materials Display, Deep Sim Reward Card & Temp Forest Clash Card (opaque dark cards) --- */
+.rpg-material-section {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 210, 138, 0.24);
+  background: rgba(20, 24, 38, 0.88);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rpg-material-title {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #ffe3a8;
+  font-weight: 600;
+}
+
+.rpg-material-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rpg-material-chip {
+  flex: 1 1 106px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(154, 210, 232, 0.26);
+  background: rgba(28, 34, 52, 0.88);
+}
+
+.rpg-material-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.rpg-material-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: rgba(238, 234, 224, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpg-material-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c8f0ff;
+}
+
+.rogue-reward-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 224, 240, 0.44);
+  background: rgba(20, 38, 48, 0.9);
+}
+
+.rogue-reward-title {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #bfefff;
+  font-weight: 600;
+}
+
+.rogue-reward-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rogue-reward-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 214, 138, 0.48);
+  background: rgba(255, 198, 98, 0.16);
+  color: #fff0c2;
+  font-size: 11px;
+}
+
+.ow-combat-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 10px max(16px, env(safe-area-inset-bottom, 16px));
+  background: rgba(8, 12, 20, 0.56);
+  box-sizing: border-box;
+}
+
+.ow-combat-card {
+  width: min(460px, 100%);
+  max-height: 82vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: rgba(18, 22, 34, 0.96);
+  border: 1px solid rgba(255, 210, 138, 0.48);
+  box-shadow: 0 12px 32px rgba(4, 6, 12, 0.65);
+  color: rgba(244, 238, 224, 0.95);
+  font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+}
+
+.ow-combat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ow-combat-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffefd0;
+}
+
+.ow-combat-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 210, 138, 0.42);
+  background: rgba(255, 196, 98, 0.14);
+  color: #ffe8b0;
+}
+
+.ow-combat-badge.is-victory {
+  border-color: rgba(120, 224, 174, 0.58);
+  color: #d0ffea;
+  background: rgba(42, 98, 72, 0.55);
+}
+
+.ow-combat-badge.is-defeat {
+  border-color: rgba(235, 130, 120, 0.6);
+  color: #ffd8d4;
+  background: rgba(102, 42, 42, 0.58);
+}
+
+.ow-combat-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ow-combat-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ow-col-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(218, 210, 196, 0.72);
+}
+
+.ow-unit-card {
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 214, 148, 0.2);
+  background: rgba(26, 31, 46, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ow-unit-card.is-ally {
+  border-left: 3px solid #7ad4e8;
+}
+
+.ow-unit-card.is-enemy {
+  border-left: 3px solid #e09168;
+}
+
+.ow-unit-card.is-defeated {
+  opacity: 0.45;
+}
+
+.ow-unit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.ow-unit-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff2d6;
+}
+
+.ow-unit-tags {
+  font-size: 10px;
+  color: #ffb88c;
+}
+
+.ow-unit-stats {
+  font-size: 10px;
+  color: rgba(228, 224, 214, 0.88);
+}
+
+.ow-unit-intent {
+  font-size: 10px;
+  color: #b8e4f8;
+  line-height: 1.35;
+}
+
+.ow-combat-log {
+  max-height: 128px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 214, 148, 0.16);
+  background: rgba(12, 15, 24, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ow-log-line {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(236, 230, 216, 0.9);
+}
+
+.ow-log-line.is-muted {
+  color: rgba(196, 192, 184, 0.72);
+}
+
+.ow-combat-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.ow-combat-note {
+  font-size: 10px;
+  text-align: center;
+  color: rgba(198, 196, 188, 0.62);
+}
+
+@media (max-width: 480px) {
+  .ow-combat-sides {
+    grid-template-columns: 1fr;
+  }
+
+  .ow-combat-actions .tactical-btn {
+    flex: 1;
+  }
+}
+

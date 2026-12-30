@@ -4,8 +4,10 @@ import {
   EQUIPMENT_LIST,
   EQUIPMENT_MAP,
   KEY_ITEM_MAP,
+  MATERIALS_LIST,
   getExplorationMemo,
   getOverworldSpeedMultiplier,
+  type MaterialId,
   type RpgActionResult,
   type RpgProfileState,
 } from '../logic/RpgInventory';
@@ -29,6 +31,67 @@ export interface InventoryUIHandle {
 type InventoryTab = 'EQUIP' | 'BAG' | 'KEY_ITEMS';
 
 const keyIconCache: Partial<Record<'slip' | 'wrench', string>> = {};
+const materialIconCache: Partial<Record<MaterialId, string>> = {};
+
+function getMaterialIconUrl(id: MaterialId): string {
+  const cached = materialIconCache[id];
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, 16, 16);
+    if (id === 'dream_dust') {
+      // Soft glowing amber-gold dust mote cluster in pixel squares
+      ctx.fillStyle = '#9c7838';
+      ctx.fillRect(4, 9, 8, 4);
+      ctx.fillRect(5, 8, 6, 1);
+      ctx.fillStyle = '#e8c468';
+      ctx.fillRect(5, 9, 6, 3);
+      ctx.fillRect(6, 5, 4, 2);
+      ctx.fillStyle = '#fff3b8';
+      ctx.fillRect(6, 10, 2, 1);
+      ctx.fillRect(7, 4, 2, 2);
+      ctx.fillRect(3, 5, 2, 2);
+      ctx.fillRect(11, 6, 2, 2);
+      ctx.fillRect(9, 2, 1, 2);
+    } else if (id === 'mirror_shard') {
+      // Crisp sky-cyan prism shard
+      ctx.fillStyle = '#3a6e82';
+      ctx.fillRect(7, 1, 2, 14);
+      ctx.fillRect(5, 3, 6, 10);
+      ctx.fillRect(4, 5, 8, 6);
+      ctx.fillStyle = '#8ad8eb';
+      ctx.fillRect(6, 3, 4, 10);
+      ctx.fillRect(5, 5, 6, 6);
+      ctx.fillStyle = '#e8fbff';
+      ctx.fillRect(6, 4, 2, 6);
+      ctx.fillRect(7, 2, 1, 2);
+      ctx.fillStyle = '#5ba8bf';
+      ctx.fillRect(9, 6, 2, 5);
+    } else {
+      // Coiled silver-blue starlight thread spool
+      ctx.fillStyle = '#3a5078';
+      ctx.fillRect(3, 3, 10, 10);
+      ctx.fillStyle = '#6f96d1';
+      ctx.fillRect(4, 4, 8, 8);
+      ctx.fillStyle = '#bcd6fa';
+      ctx.fillRect(5, 5, 6, 2);
+      ctx.fillRect(4, 8, 7, 2);
+      ctx.fillRect(6, 11, 6, 1);
+      ctx.fillStyle = '#eef6ff';
+      ctx.fillRect(5, 5, 2, 1);
+      ctx.fillRect(11, 3, 3, 1);
+      ctx.fillRect(13, 4, 1, 3);
+      ctx.fillRect(2, 11, 2, 2);
+    }
+  }
+  const url = canvas.toDataURL('image/png');
+  materialIconCache[id] = url;
+  return url;
+}
 
 function getKeyItemIconUrl(kind: 'slip' | 'wrench'): string {
   const cached = keyIconCache[kind];
@@ -396,6 +459,32 @@ export function mountInventoryUI(
         }
       }
       body.appendChild(list);
+
+      const matSection = document.createElement('div');
+      matSection.className = 'rpg-material-section';
+      const matTitle = document.createElement('div');
+      matTitle.className = 'rpg-material-title';
+      matTitle.textContent = '深层析出材料';
+      const matGrid = document.createElement('div');
+      matGrid.className = 'rpg-material-grid';
+      for (const meta of MATERIALS_LIST) {
+        const chip = document.createElement('div');
+        chip.className = 'rpg-material-chip';
+        const icon = document.createElement('img');
+        icon.className = 'rpg-material-icon';
+        icon.src = getMaterialIconUrl(meta.id);
+        icon.alt = meta.name;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'rpg-material-name';
+        nameEl.textContent = meta.name;
+        const countEl = document.createElement('span');
+        countEl.className = 'rpg-material-count';
+        countEl.textContent = `×${currentProfile.materials[meta.id] ?? 0}`;
+        chip.append(icon, nameEl, countEl);
+        matGrid.appendChild(chip);
+      }
+      matSection.append(matTitle, matGrid);
+      body.appendChild(matSection);
 
       const memo = getExplorationMemo(
         currentProfile.quests.rusty_box_quest,

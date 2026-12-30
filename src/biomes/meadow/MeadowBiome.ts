@@ -567,6 +567,51 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     gateBeam,
   ];
 
+  // --- 3b. East Exit Gateway & Signpost (「前往：风声林地」) ---
+  const eastExitZ = 0.6;
+  const eastGateGroup = new THREE.Group();
+  const eastTrailSpur = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.0, 0.03, 1.9)), pathT3Mat);
+  eastTrailSpur.position.set(10.0, 1.458, eastExitZ);
+  eastTrailSpur.userData.noCastShadow = true;
+  eastGateGroup.add(eastTrailSpur);
+
+  const eGatePostN = new THREE.Mesh(gatePostGeo, millWoodMat);
+  eGatePostN.position.set(10.65, 1.45 + 1.05, eastExitZ - 1.02);
+  const eGatePostS = new THREE.Mesh(gatePostGeo, millWoodMat);
+  eGatePostS.position.set(10.65, 1.45 + 1.05, eastExitZ + 1.02);
+  const eGateBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.2, 2.48)), millWoodMat);
+  eGateBeam.position.set(10.65, 1.45 + 2.08, eastExitZ);
+  eastGateGroup.add(eGatePostN, eGatePostS, eGateBeam);
+
+  const eastSignPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 1.05, 0.09)), darkWoodMat);
+  eastSignPost.position.set(10.1, 1.45 + 0.525, -0.52);
+  const eastSignBoardMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: meadowTex.signpostToForest,
+      roughness: 0.78,
+      metalness: 0.02,
+    }),
+  );
+  const eastSignBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.38, 0.07)), eastSignBoardMat);
+  eastSignBoard.position.set(10.22, 1.45 + 0.94, -0.52);
+  eastSignBoard.rotation.y = 0.18;
+  eastGateGroup.add(eastSignPost, eastSignBoard);
+
+  const eastHitBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.4, 2.4, 2.6)), portalHitMat);
+  eastHitBox.position.set(10.65, 2.55, eastExitZ);
+  eastHitBox.userData.noCastShadow = true;
+  eastGateGroup.add(eastHitBox);
+  group.add(eastGateGroup);
+
+  const eastPortalHitMeshes: THREE.Object3D[] = [
+    eastHitBox,
+    eastSignBoard,
+    eastSignPost,
+    eGatePostN,
+    eGatePostS,
+    eGateBeam,
+  ];
+
   // --- 4. Hero Procedural Wood-and-Stone Windmill (dt-driven rotating sails!) ---
   const windmillGroup = new THREE.Group();
   windmillGroup.position.set(8.25, 1.45, -3.4);
@@ -890,6 +935,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   const noReceiveSet = new Set<THREE.Object3D>([
     brookPlane,
     westHitBox,
+    eastHitBox,
     npcBubble,
     chestShimmer,
     rustyBoxHint,
@@ -914,7 +960,12 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
   eastMeadowWing.position.set(17.5, 0.375, 0);
   eastMeadowWing.castShadow = false;
   eastMeadowWing.receiveShadow = true;
-  marginGroup.add(eastMeadowWing);
+  const eastWingTrail = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13.0, 1.9)), pathT3Mat);
+  eastWingTrail.rotation.x = -Math.PI / 2;
+  eastWingTrail.position.set(17.5, 1.458, eastExitZ);
+  eastWingTrail.castShadow = false;
+  eastWingTrail.receiveShadow = true;
+  marginGroup.add(eastMeadowWing, eastWingTrail);
   group.add(marginGroup);
 
   // Subtle sunlit pixel sparkle overlay floating +0.015 above the west brook plane
@@ -1065,6 +1116,10 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     { minX: 0.48, maxX: 1.12, minZ: 3.88, maxZ: 4.52 },
     { minX: 7.48, maxX: 8.12, minZ: 3.28, maxZ: 3.92 },
     { minX: 8.68, maxX: 9.42, minZ: -1.92, maxZ: -1.38 }, // rusty maintenance box
+    // East exit timber gate posts & signpost (wide lane z = -0.25..1.45)
+    { minX: 10.45, maxX: 10.85, minZ: -0.62, maxZ: -0.25 },
+    { minX: 10.45, maxX: 10.85, minZ: 1.45, maxZ: 1.82 },
+    { minX: 9.95, maxX: 10.35, minZ: -0.68, maxZ: -0.34 },
   ];
 
   // Fallback GridSpec (unused since Windmill Meadow is peaceful with hasTacticalMode = false)
@@ -1077,6 +1132,26 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     elevation: 0.0,
   };
 
+  const westPortal = {
+    targetBiomeId: 'town' as const,
+    portalId: 'meadow_west_to_town',
+    exitDirection: { x: -1, z: 0 },
+    label: '返回：晴昼河镇',
+    position: new THREE.Vector3(-10.25, 0.0, westExitZ),
+    interactRadius: 1.85,
+    hitMeshes: portalHitMeshes,
+  };
+
+  const eastPortal = {
+    targetBiomeId: 'wild_forest' as const,
+    portalId: 'meadow_east_to_wild_forest',
+    exitDirection: { x: 1, z: 0 },
+    label: '前往：风声林地',
+    position: new THREE.Vector3(10.35, 1.45, eastExitZ),
+    interactRadius: 1.55,
+    hitMeshes: eastPortalHitMeshes,
+  };
+
   return {
     group,
     platformMesh: tier1,
@@ -1085,15 +1160,8 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
     obstacles,
     lampLightPositions: [], // Daytime sunlit meadow uses 0 point lights
     emissiveBulbs: [],
-    portal: {
-      targetBiomeId: 'town',
-      portalId: 'meadow_west_to_town',
-      exitDirection: { x: -1, z: 0 },
-      label: '返回：晴昼河镇',
-      position: new THREE.Vector3(-10.25, 0.0, westExitZ),
-      interactRadius: 1.85,
-      hitMeshes: portalHitMeshes,
-    },
+    portal: westPortal,
+    portals: [westPortal, eastPortal],
     anomalyPosition: new THREE.Vector3(0, 0, 0),
     anomalies: [],
     interactables,
@@ -1160,6 +1228,7 @@ function buildMeadowDiorama(sharedTextures: PixelTextures): BiomeDioramaResult {
 
       // Slight signpost breeze rock
       signBoard.rotation.z = Math.sin(breezePhase * 2.1 + 0.4) * 0.028 * swayMul;
+      eastSignBoard.rotation.z = Math.sin(breezePhase * 2.1 + 1.2) * 0.026 * swayMul;
 
       if (camera) {
         npcRoot.rotation.y = Math.atan2(

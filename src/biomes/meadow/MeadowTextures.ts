@@ -21,6 +21,7 @@ export interface MeadowTextures {
   waterGlint: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   signpostToTown: THREE.CanvasTexture;
+  signpostToForest: THREE.CanvasTexture;
   interactBubbleTex: THREE.CanvasTexture;
   npcChenSprite: THREE.CanvasTexture;
   rustyBoxMetal: THREE.CanvasTexture;
@@ -738,6 +739,39 @@ function buildRustyBoxInterior(): THREE.CanvasTexture {
   return createCrispPixelTexture(canvas, false);
 }
 
+function buildSignpostToForest(): THREE.CanvasTexture {
+  const { canvas, ctx } = makeCanvas(96, 48);
+  ctx.fillStyle = '#5c3c22';
+  ctx.fillRect(0, 0, 96, 48);
+  ctx.fillStyle = '#a87c4f';
+  ctx.fillRect(3, 3, 74, 42);
+  ctx.beginPath();
+  ctx.moveTo(77, 3);
+  ctx.lineTo(93, 24);
+  ctx.lineTo(77, 45);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#d4ad7d';
+  ctx.fillRect(6, 6, 68, 5);
+  ctx.fillStyle = '#755030';
+  ctx.fillRect(6, 36, 68, 4);
+
+  // Right pixel arrow
+  ctx.fillStyle = '#2d4726';
+  ctx.fillRect(64, 22, 14, 4);
+  ctx.fillRect(74, 16, 4, 16);
+  ctx.fillRect(78, 19, 4, 10);
+  ctx.fillRect(82, 22, 4, 4);
+
+  ctx.fillStyle = '#2d1c10';
+  ctx.font = 'bold 13px "Noto Serif SC", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('风声林', 10, 24);
+
+  return createCrispPixelTexture(canvas, false);
+}
+
 export function generateMeadowTextures(): MeadowTextures {
   const meadowGrass = buildMeadowGrass();
   const meadowPath = buildMeadowPath();
@@ -752,6 +786,7 @@ export function generateMeadowTextures(): MeadowTextures {
   const waterGlint = createWaterGlintTexture(913777);
   const contactShadow = createContactShadowTexture();
   const signpostToTown = buildSignpostToTown();
+  const signpostToForest = buildSignpostToForest();
   const interactBubbleTex = buildInteractBubbleTex();
   const npcChenSprite = renderGridSprite(NPC_CHEN_SPRITE_ROWS, NPC_CHEN_SPRITE_PALETTE);
   const rustyBoxMetal = buildRustyBoxMetal();
@@ -771,6 +806,7 @@ export function generateMeadowTextures(): MeadowTextures {
     waterGlint,
     contactShadow,
     signpostToTown,
+    signpostToForest,
     interactBubbleTex,
     npcChenSprite,
     rustyBoxMetal,
@@ -789,6 +825,7 @@ export function generateMeadowTextures(): MeadowTextures {
       waterGlint.dispose();
       contactShadow.dispose();
       signpostToTown.dispose();
+      signpostToForest.dispose();
       interactBubbleTex.dispose();
       npcChenSprite.dispose();
       rustyBoxMetal.dispose();

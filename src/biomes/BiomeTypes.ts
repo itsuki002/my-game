@@ -4,7 +4,7 @@ import type { ParticleMode } from '../render/AtmosphereParticles';
 import type { PixelTextures } from '../render/PixelTextureGen';
 import type { DioramaResult } from '../render/StationDiorama';
 
-export type BiomeId = 'town' | 'meadow' | 'north_city' | 'station' | 'library';
+export type BiomeId = 'town' | 'meadow' | 'north_city' | 'wild_forest' | 'station' | 'library';
 
 export interface ParticleBounds {
   minX: number;
@@ -88,6 +88,8 @@ export type WorldInteractableKind =
   | 'north_city_frame_shop'
   | 'rusty_windmill_box'
   | 'town_sack_pile'
+  | 'forest_sluice_gate'
+  | 'forest_enemy'
   | 'chest_plateau'
   | 'chest_meadow'
   | 'chest_north_city_street'
@@ -102,7 +104,19 @@ export interface WorldInteractable {
   position: THREE.Vector3;
   interactRadius: number;
   hitMeshes: THREE.Object3D[];
+  enemySpawnId?: string;
   isAvailable?: () => boolean;
+}
+
+export interface RoamingEnemyAnchor {
+  spawnId: string;
+  enemyTemplateId: 'thorn_boar' | 'moss_beetle' | 'mist_moth';
+  label: string;
+  aggroRadius: number;
+  interactRadius: number;
+  getPosition: () => THREE.Vector3;
+  hitMeshes: THREE.Object3D[];
+  setRuntimeVisual: (state: { defeated: boolean; cooldownRemainingSec: number }) => void;
 }
 
 export interface BiomeDioramaResult extends DioramaResult {
@@ -111,6 +125,7 @@ export interface BiomeDioramaResult extends DioramaResult {
   anomalyPosition: THREE.Vector3;
   anomalies?: AnomalyAnchor[];
   interactables?: WorldInteractable[];
+  roamingEnemies?: RoamingEnemyAnchor[];
   syncWorldState?: (state: {
     chestOpened: boolean;
     meadowChestOpened?: boolean;

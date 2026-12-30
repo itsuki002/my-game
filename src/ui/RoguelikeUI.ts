@@ -7,6 +7,7 @@ import {
   getDifficultyCumulativeSummary,
   type RoguelikeRunSnapshot,
 } from '../logic/RoguelikeRun';
+import { MATERIALS_LIST, type MaterialBag } from '../logic/RpgInventory';
 import type { ObserverPersonaId, PusherPersonaId } from '../logic/types';
 
 export interface PersonaAvatarMap {
@@ -29,7 +30,7 @@ export interface RoguelikeUICallbacks {
 
 export interface RoguelikeUIHandle {
   setEntryVisible: (visible: boolean) => void;
-  render: (snapshot: RoguelikeRunSnapshot) => void;
+  render: (snapshot: RoguelikeRunSnapshot, rewardDrop?: MaterialBag | null) => void;
   dispose: () => void;
 }
 
@@ -432,7 +433,7 @@ export function mountRoguelikeUI(
     panel.append(header, healRow, nextWrap, actions);
   };
 
-  const renderEnding = (snapshot: RoguelikeRunSnapshot) => {
+  const renderEnding = (snapshot: RoguelikeRunSnapshot, rewardDrop?: MaterialBag | null) => {
     panel.innerHTML = '';
     const ending = snapshot.ending ?? snapshot.previewEnding;
     const tag = document.createElement('div');
@@ -474,6 +475,27 @@ export function mountRoguelikeUI(
       encounteredLaws.length > 0 ? `历经律则：${encounteredLaws.join(' · ')}` : '历经律则：无';
     recap.append(personaLine, lawLine);
 
+    const rewardItems = rewardDrop
+      ? MATERIALS_LIST.filter((m) => (rewardDrop[m.id] ?? 0) > 0)
+      : [];
+    let rewardCard: HTMLElement | null = null;
+    if (rewardDrop && rewardItems.length > 0) {
+      rewardCard = document.createElement('div');
+      rewardCard.className = 'rogue-reward-card';
+      const rewardTitle = document.createElement('div');
+      rewardTitle.className = 'rogue-reward-title';
+      rewardTitle.textContent = '表世界材料析出（单向反哺）';
+      const rewardRow = document.createElement('div');
+      rewardRow.className = 'rogue-reward-row';
+      for (const meta of rewardItems) {
+        const chip = document.createElement('span');
+        chip.className = 'rogue-reward-chip';
+        chip.textContent = `${meta.name} +${rewardDrop[meta.id]}`;
+        rewardRow.appendChild(chip);
+      }
+      rewardCard.append(rewardTitle, rewardRow);
+    }
+
     const actions = document.createElement('div');
     actions.className = 'rogue-actions';
     const backBtn = document.createElement('button');
@@ -488,7 +510,11 @@ export function mountRoguelikeUI(
     replayBtn.addEventListener('click', callbacks.onRestartRun);
     actions.append(backBtn, replayBtn);
 
-    panel.append(tag, header, body, stats, recap, actions);
+    if (rewardCard) {
+      panel.append(tag, header, body, stats, recap, rewardCard, actions);
+    } else {
+      panel.append(tag, header, body, stats, recap, actions);
+    }
   };
 
   return {
@@ -496,7 +522,7 @@ export function mountRoguelikeUI(
       entryBtn.style.display = visible ? 'inline-flex' : 'none';
     },
 
-    render(snapshot: RoguelikeRunSnapshot) {
+    render(snapshot: RoguelikeRunSnapshot, rewardDrop?: MaterialBag | null) {
       lastSnapshot = snapshot;
       renderActiveBar(snapshot);
 
@@ -508,7 +534,7 @@ export function mountRoguelikeUI(
         renderTransition(snapshot);
       } else if (snapshot.phase === 'ENDING') {
         overlay.style.display = 'flex';
-        renderEnding(snapshot);
+        renderEnding(snapshot, rewardDrop);
       } else {
         overlay.style.display = 'none';
       }

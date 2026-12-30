@@ -9,6 +9,7 @@ import {
   CHEST_PLATEAU_ID,
   RpgProfileManager,
 } from './logic/RpgInventory';
+import { inspectForestSluiceGate } from './logic/WildForestState';
 import { initStationScene } from './render/SceneSetup';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
 import { mountDialogueUI } from './ui/DialogueUI';
@@ -16,6 +17,7 @@ import { mountEnemyInspector } from './ui/EnemyInspector';
 import { mountInventoryUI } from './ui/InventoryUI';
 import { mountModeToggle } from './ui/ModeToggle';
 import { mountOverlayLabel } from './ui/OverlayLabel';
+import { mountOverworldCombatOverlay } from './ui/OverworldCombatOverlay';
 import { mountBiomeFadeOverlay, mountPortalPrompt } from './ui/PortalPrompt';
 import { mountRoguelikeUI } from './ui/RoguelikeUI';
 import { mountShopUI } from './ui/ShopUI';
@@ -83,6 +85,12 @@ const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   onUnequipSlot: (unitId, slot) => bridge.unequipSlot(unitId, slot),
   onVisibilityChange: () => syncModalBlocked(),
 });
+const combatOverlay = mountOverworldCombatOverlay(appRoot, {
+  onStepRound: () => bridge.stepOverworldEncounterRound(),
+  onRetreat: () => bridge.retreatOverworldEncounter(),
+  onClose: () => bridge.closeOverworldEncounter(),
+  onVisibilityChange: () => syncModalBlocked(),
+});
 
 const rogueUI = mountRoguelikeUI(
   appRoot,
@@ -105,7 +113,9 @@ const weatherToggle = mountWeatherToggle(topRightBar, bridge.getWeather(), () =>
 });
 
 syncModalBlocked = () => {
-  bridge.setModalBlocked(dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen());
+  bridge.setModalBlocked(
+    dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen(),
+  );
 };
 
 const syncChrome = () => {
@@ -144,27 +154,44 @@ const syncChrome = () => {
     dialogueUI.close();
     shopUI.close();
     inventoryUI.close();
+    combatOverlay.close();
   }
 };
 
 inventoryUI.updateProfile(bridge.getRpgProfile());
-rogueUI.render(bridge.getRoguelikeSnapshot());
+rogueUI.render(bridge.getRoguelikeSnapshot(), bridge.getLastDeepSimReward());
 syncChrome();
 
 const unsubMode = bridge.onModeChange(() => syncChrome());
 const unsubBiome = bridge.onBiomeChange(() => syncChrome());
 const unsubWeather = bridge.onWeatherChange((weather) => weatherToggle.setWeather(weather));
 const unsubRogue = bridge.onRoguelikeChange((snap) => {
-  rogueUI.render(snap);
+  rogueUI.render(snap, bridge.getLastDeepSimReward());
   syncChrome();
 });
 const unsubRpgProfile = bridge.onRpgProfileChange((profile) => {
   inventoryUI.updateProfile(profile);
   shopUI.updateProfile(profile);
 });
+const unsubEncounter = bridge.onOverworldEncounterChange((snap) => {
+  if (snap) {
+    portalPrompt.hide();
+    dialogueUI.close();
+    shopUI.close();
+    inventoryUI.close();
+  }
+  combatOverlay.render(snap);
+});
 
 const unsubWorldInteract = bridge.onWorldInteract((item) => {
-  if (dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen()) return;
+  if (
+    dialogueUI.isOpen() ||
+    shopUI.isOpen() ||
+    inventoryUI.isOpen() ||
+    combatOverlay.isOpen()
+  ) {
+    return;
+  }
   const profile = bridge.getRpgProfile();
 
   if (item.kind === 'npc_lin') {
@@ -633,6 +660,19 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
     return;
   }
 
+  if (item.kind === 'forest_sluice_gate') {
+    const res = inspectForestSluiceGate(profile.keyItems.includes('brass_wrench'));
+    dialogueUI.open({ speaker: res.speaker, pages: res.pages });
+    return;
+  }
+
+  if (item.kind === 'forest_enemy') {
+    if (item.enemySpawnId) {
+      bridge.startForestEncounter(item.enemySpawnId);
+    }
+    return;
+  }
+
   if (item.kind === 'quest_parcel') {
     const res = bridge.collectParcel();
     dialogueUI.open({
@@ -653,7 +693,8 @@ const unsubPortal = bridge.onPortalPromptChange((text) => {
     bridge.getMode() === 'EXPLORE' &&
     !dialogueUI.isOpen() &&
     !shopUI.isOpen() &&
-    !inventoryUI.isOpen()
+    !inventoryUI.isOpen() &&
+    !combatOverlay.isOpen()
   ) {
     portalPrompt.show(text);
   } else {
@@ -687,6 +728,7 @@ if (import.meta.hot) {
     unsubWeather();
     unsubRogue();
     unsubRpgProfile();
+    unsubEncounter();
     unsubWorldInteract();
     unsubPortal();
     unsubFade();
@@ -698,6 +740,7 @@ if (import.meta.hot) {
     dialogueUI.dispose();
     shopUI.dispose();
     inventoryUI.dispose();
+    combatOverlay.dispose();
     weatherToggle.dispose();
     enemyInspector.dispose();
     rogueUI.dispose();

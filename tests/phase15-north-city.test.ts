@@ -39,9 +39,9 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
   };
 }
 
-// 1. 3-map overworld whitelist, display name & strict station/library exclusion
-assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow', 'north_city']);
-assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow', 'north_city']);
+// 1. 4-map overworld whitelist, display name & strict station/library exclusion
+assert.deepEqual([...OVERWORLD_WHITELIST], ['sunny_town', 'windmill_meadow', 'north_city', 'wild_forest']);
+assert.deepEqual([...OVERWORLD_BIOME_WHITELIST], ['town', 'meadow', 'north_city', 'wild_forest']);
 assert.equal(isOverworldRegion('north_city'), true);
 assert.equal(isOverworldBiomeId('north_city'), true);
 assert.equal(isOverworldRegion('station'), false);
