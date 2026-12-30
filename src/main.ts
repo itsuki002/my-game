@@ -86,10 +86,24 @@ const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   onVisibilityChange: () => syncModalBlocked(),
 });
 const combatOverlay = mountOverworldCombatOverlay(appRoot, {
-  onStepRound: () => bridge.stepOverworldEncounterRound(),
+  onSubmitPairs: (pairs) => bridge.submitOverworldClashPairs(pairs),
   onRetreat: () => bridge.retreatOverworldEncounter(),
   onClose: () => bridge.closeOverworldEncounter(),
-  onVisibilityChange: () => syncModalBlocked(),
+  onPlaybackCue: (cue) => {
+    if (cue.kind === 'lunge') {
+      bridge.playFormationLunge(cue.attackerId, cue.targetId);
+    } else if (cue.kind === 'recoil') {
+      bridge.playFormationHitRecoil(cue.unitId);
+    } else if (cue.kind === 'defeat') {
+      bridge.playFormationDefeatFade(cue.unitId);
+    } else if (cue.kind === 'highlight') {
+      bridge.setFormationHighlight(cue.unitIds);
+    }
+  },
+  onVisibilityChange: () => {
+    syncModalBlocked();
+    syncChrome();
+  },
 });
 
 const rogueUI = mountRoguelikeUI(
@@ -122,19 +136,25 @@ const syncChrome = () => {
   const mode = bridge.getMode();
   const appMode = bridge.getAppMode();
   const snap = bridge.getRoguelikeSnapshot();
+  const inOverworldCombat = bridge.getOverworldEncounter() !== null || combatOverlay.isOpen();
   const inRogueBattle = appMode === 'ROGUELIKE' && snap.phase === 'BATTLE';
   const showTactical = appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL';
-  const showExploreTopRight = appMode === 'RPG' && mode === 'EXPLORE';
+  const showExploreTopRight = appMode === 'RPG' && mode === 'EXPLORE' && !inOverworldCombat;
   const currentBiome = getBiome(bridge.getBiomeId());
   const showModeToggle =
-    appMode === 'ROGUELIKE'
+    !inOverworldCombat &&
+    (appMode === 'ROGUELIKE'
       ? inRogueBattle
-      : currentBiome.hasTacticalMode !== false || mode === 'TACTICAL';
+      : currentBiome.hasTacticalMode !== false || mode === 'TACTICAL');
 
   topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
   rogueUI.setEntryVisible(showExploreTopRight);
   weatherToggle.setVisible(showExploreTopRight);
+  label.setVisible(!inOverworldCombat);
+  if (inOverworldCombat) {
+    portalPrompt.hide();
+  }
   if (inRogueBattle && snap.currentNode) {
     label.setRoguelikeTitle(
       `N${snap.difficulty} · ${snap.nodeIndex + 1}/${snap.totalNodes} · ${snap.currentNode.shortTitle}`,
@@ -181,6 +201,10 @@ const unsubEncounter = bridge.onOverworldEncounterChange((snap) => {
     inventoryUI.close();
   }
   combatOverlay.render(snap);
+  syncChrome();
+});
+const unsubAnchors = bridge.onOverworldAnchorsChange((anchors) => {
+  combatOverlay.updateAnchors(anchors);
 });
 
 const unsubWorldInteract = bridge.onWorldInteract((item) => {
@@ -729,6 +753,7 @@ if (import.meta.hot) {
     unsubRogue();
     unsubRpgProfile();
     unsubEncounter();
+    unsubAnchors();
     unsubWorldInteract();
     unsubPortal();
     unsubFade();

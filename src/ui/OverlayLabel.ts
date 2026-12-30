@@ -9,6 +9,7 @@ export interface BiomeMenuOption {
 export interface OverlayLabelHandle {
   setState: (biomeId: BiomeId, mode: SceneMode, zoneName?: string | null) => void;
   setRoguelikeTitle: (title: string | null) => void;
+  setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -137,6 +138,13 @@ export function mountOverlayLabel(
     setRoguelikeTitle(title: string | null) {
       roguelikeTitle = title;
       renderBadge();
+    },
+    setVisible(visible: boolean) {
+      if (!visible && menuOpen) {
+        menuOpen = false;
+        menu.style.display = 'none';
+      }
+      wrap.style.display = visible ? '' : 'none';
     },
     dispose() {
       badge.removeEventListener('click', onBadgeClick);

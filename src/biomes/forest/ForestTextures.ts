@@ -496,6 +496,14 @@ const MOTH_PALETTE: Readonly<Record<string, string>> = {
   B: '#7d8f9c',
 };
 
+export function createForestEnemySpriteTexture(
+  id: 'thorn_boar' | 'moss_beetle' | 'mist_moth',
+): THREE.CanvasTexture {
+  if (id === 'thorn_boar') return renderGridSprite(BOAR_ROWS, BOAR_PALETTE);
+  if (id === 'moss_beetle') return renderGridSprite(BEETLE_ROWS, BEETLE_PALETTE);
+  return renderGridSprite(MOTH_ROWS, MOTH_PALETTE);
+}
+
 export function generateForestTextures(): ForestTextures {
   const forestMossGrass = buildForestMossGrass();
   const forestDirtTrail = buildForestDirtTrail();

@@ -5,7 +5,7 @@ import type { ObserverPersonaId } from '../logic/types';
 import { createAtmosphereParticles, type AtmosphereHandle } from './AtmosphereParticles';
 import { updateOccluderCutout } from './OccluderCutout';
 import { createPixelCharacter, type PixelCharacterHandle } from './PixelCharacter';
-import { generatePixelTextures, textureToDataUrl } from './PixelTextureGen';
+import { generatePixelTextures, textureToDataUrl, type PixelTextures } from './PixelTextureGen';
 import { createPostProcess } from './PostProcess';
 import { createTacticalGrid, type TacticalGridHandle } from './TacticalGrid';
 import { createTacticalUnitsView, type TacticalUnitsViewHandle } from './TacticalUnitsView';
@@ -47,6 +47,7 @@ export interface StationSceneContext {
   character: PixelCharacterHandle;
   tacticalGrid: TacticalGridHandle;
   tacticalUnits: TacticalUnitsViewHandle;
+  textures: PixelTextures;
   container: HTMLElement;
   loadBiome: (biome: BiomeDefinition, spawnOverride?: { x: number; z: number }) => void;
   setActiveGridSpec: (spec: { originX: number; originZ: number; cols: number; rows: number; cellSize: number; elevation?: number }) => void;
@@ -483,6 +484,7 @@ export function initStationScene(
     character,
     tacticalGrid,
     tacticalUnits,
+    textures,
     container,
     loadBiome(biome: BiomeDefinition, spawnOverride?: { x: number; z: number }) {
       // Strictly release GPU memory of previous biome before allocating next

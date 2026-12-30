@@ -2433,180 +2433,706 @@ canvas {
   font-size: 11px;
 }
 
-.ow-combat-backdrop {
+/* --- Stage 17B: In-place Overworld Formation, SVG Pairing Lines & Playback Dock (opaque dark cards) --- */
+.ow-stage-root {
   position: fixed;
   inset: 0;
-  z-index: 38;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 12px 10px max(16px, env(safe-area-inset-bottom, 16px));
-  background: rgba(8, 12, 20, 0.56);
-  box-sizing: border-box;
-}
-
-.ow-combat-card {
-  width: min(460px, 100%);
-  max-height: 82vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 13px;
-  border-radius: 10px;
-  background: rgba(18, 22, 34, 0.96);
-  border: 1px solid rgba(255, 210, 138, 0.48);
-  box-shadow: 0 12px 32px rgba(4, 6, 12, 0.65);
-  color: rgba(244, 238, 224, 0.95);
+  z-index: 36;
+  pointer-events: none;
   font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
 }
 
-.ow-combat-head {
+.ow-clash-svg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ow-anchors-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ow-unit-pod {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 108px;
+  max-width: 132px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.14s ease;
+}
+
+.ow-unit-pod.is-defeated {
+  opacity: 0.45 !important;
+}
+
+.ow-float-layer {
+  position: relative;
+  width: 100%;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ow-float-tag {
+  position: absolute;
+  bottom: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(16, 20, 30, 0.94);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  animation: owFloatPop 0.72s ease-out forwards;
+}
+
+.ow-float-tag.is-damage {
+  color: #ffaaa2;
+  border-color: rgba(244, 123, 114, 0.72);
+}
+
+.ow-float-tag.is-stagger {
+  color: #ffe28c;
+  border-color: rgba(255, 210, 98, 0.9);
+}
+
+.ow-float-tag.is-morale-pos {
+  color: #82f0be;
+  border-color: rgba(108, 230, 168, 0.72);
+}
+
+.ow-float-tag.is-morale-neg {
+  color: #ffba96;
+  border-color: rgba(244, 148, 102, 0.72);
+}
+
+@keyframes owFloatPop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.98);
+  }
+}
+
+.ow-intent-btn {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(244, 162, 116, 0.72);
+  background: rgba(34, 20, 22, 0.95);
+  color: #ffe9d6;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+  font-family: inherit;
+  transition: transform 0.1s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ow-intent-btn:active {
+  transform: scale(0.96);
+}
+
+.ow-intent-btn.is-targeted {
+  border-color: #7ee8c0;
+  background: rgba(22, 34, 42, 0.96);
+}
+
+.ow-intent-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
 }
 
-.ow-combat-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #ffefd0;
+.ow-intent-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffe6b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ow-combat-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid rgba(255, 210, 138, 0.42);
-  background: rgba(255, 196, 98, 0.14);
-  color: #ffe8b0;
+.ow-intent-sub {
+  font-size: 9.5px;
+  color: #ffd0bc;
+  white-space: nowrap;
 }
 
-.ow-combat-badge.is-victory {
-  border-color: rgba(120, 224, 174, 0.58);
-  color: #d0ffea;
-  background: rgba(42, 98, 72, 0.55);
-}
-
-.ow-combat-badge.is-defeat {
-  border-color: rgba(235, 130, 120, 0.6);
-  color: #ffd8d4;
-  background: rgba(102, 42, 42, 0.58);
-}
-
-.ow-combat-sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.ow-combat-col {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ow-col-label {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: rgba(218, 210, 196, 0.72);
-}
-
-.ow-unit-card {
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 214, 148, 0.2);
-  background: rgba(26, 31, 46, 0.9);
-  display: flex;
-  flex-direction: column;
+.ow-diamonds {
+  display: inline-flex;
+  align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
 
-.ow-unit-card.is-ally {
-  border-left: 3px solid #7ad4e8;
+.ow-diamond {
+  font-size: 10px;
+  line-height: 1;
+  color: #ffe08a;
+  display: inline-block;
 }
 
-.ow-unit-card.is-enemy {
-  border-left: 3px solid #e09168;
+.ow-diamond.is-broken {
+  color: rgba(164, 170, 186, 0.48);
 }
 
-.ow-unit-card.is-defeated {
-  opacity: 0.45;
+.ow-diamond.is-shattered {
+  color: #ff9188;
+  animation: owDiamondShatter 0.4s ease-out;
 }
 
-.ow-unit-top {
+@keyframes owDiamondShatter {
+  0% {
+    transform: scale(1.65);
+    color: #fff2cc;
+  }
+  100% {
+    transform: scale(0.85);
+    color: #ff9188;
+  }
+}
+
+.ow-unit-plate {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(130, 212, 232, 0.48);
+  background: rgba(16, 22, 34, 0.93);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ow-unit-pod.is-enemy .ow-unit-plate {
+  border-color: rgba(235, 146, 108, 0.52);
+  background: rgba(28, 19, 24, 0.93);
+}
+
+.ow-unit-pod.is-selected .ow-unit-plate {
+  border-color: #ffe28c;
+  box-shadow: 0 0 0 2px rgba(255, 226, 140, 0.3), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.ow-unit-pod.is-active-clash .ow-unit-plate {
+  border-color: #ffffff;
+}
+
+.ow-plate-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
 }
 
-.ow-unit-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff2d6;
+.ow-plate-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff4dd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ow-unit-tags {
-  font-size: 10px;
-  color: #ffb88c;
+.ow-plate-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
 }
 
-.ow-unit-stats {
-  font-size: 10px;
-  color: rgba(228, 224, 214, 0.88);
+.ow-plate-tag.is-stagger {
+  background: rgba(245, 186, 72, 0.25);
+  color: #ffe49c;
+  border: 1px solid rgba(255, 212, 112, 0.6);
 }
 
-.ow-unit-intent {
-  font-size: 10px;
-  color: #b8e4f8;
-  line-height: 1.35;
+.ow-plate-tag.is-defeat {
+  background: rgba(120, 124, 138, 0.28);
+  color: #d6dae6;
 }
 
-.ow-combat-log {
-  max-height: 128px;
-  overflow-y: auto;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 214, 148, 0.16);
-  background: rgba(12, 15, 24, 0.92);
+.ow-hp-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(8, 11, 18, 0.9);
+  overflow: hidden;
+}
+
+.ow-hp-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.18s ease;
+}
+
+.ow-hp-fill.is-ally {
+  background: #67d8a8;
+}
+
+.ow-hp-fill.is-enemy {
+  background: #eb8463;
+}
+
+.ow-hp-fill.is-low {
+  background: #f05d5d;
+}
+
+.ow-plate-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9.5px;
+}
+
+.ow-hp-text {
+  color: rgba(238, 232, 220, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-morale-pill {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(214, 218, 226, 0.85);
+  white-space: nowrap;
+}
+
+.ow-morale-pill.is-pos {
+  background: rgba(54, 146, 108, 0.34);
+  color: #9bf2c8;
+}
+
+.ow-morale-pill.is-neg {
+  background: rgba(162, 72, 62, 0.38);
+  color: #ffc2b6;
+}
+
+/* Top bar & live clash banner */
+.ow-top-bar {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  left: 10px;
+  right: 10px;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ow-round-pill {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(16, 21, 32, 0.94);
+  border: 1.5px solid rgba(255, 214, 142, 0.48);
+  color: #ffefd0;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.48);
+}
+
+.ow-clash-banner-slot {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.ow-clash-banner {
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: rgba(18, 22, 34, 0.96);
+  border: 1.5px solid rgba(255, 216, 138, 0.68);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.56);
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  text-align: center;
+}
+
+.ow-vs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.ow-vs-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.ow-vs-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f4efe2;
+  white-space: nowrap;
+}
+
+.ow-vs-side.is-win .ow-vs-meta {
+  color: #8df0be;
+}
+
+.ow-vs-side.is-lose .ow-vs-meta {
+  color: #ff9c92;
+}
+
+.ow-vs-emblem {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe294;
+  letter-spacing: 0.08em;
+}
+
+.ow-banner-headline {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff2d4;
+}
+
+.ow-banner-subline {
+  font-size: 10px;
+  color: rgba(226, 222, 212, 0.85);
+}
+
+.ow-playback-ctrls {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.ow-ctrl-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(164, 212, 232, 0.56);
+  background: rgba(18, 28, 42, 0.96);
+  color: #d6f2ff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.ow-ctrl-btn.is-skip {
+  border-color: rgba(255, 206, 128, 0.72);
+  color: #ffeac0;
+}
+
+/* Bottom mobile-friendly dock */
+.ow-bottom-dock {
+  position: fixed;
+  left: 50%;
+  bottom: max(10px, env(safe-area-inset-bottom, 10px));
+  transform: translateX(-50%);
+  width: min(468px, calc(100vw - 16px));
+  z-index: 4;
+  pointer-events: auto;
+}
+
+.ow-dock-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(16, 20, 31, 0.96);
+  border: 1.5px solid rgba(255, 210, 138, 0.52);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
+  color: #f4eee0;
+}
+
+.ow-dock-hint {
+  font-size: 10.5px;
+  color: rgba(226, 218, 202, 0.86);
+  text-align: center;
+  line-height: 1.3;
+}
+
+.ow-ally-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.ow-ally-tab {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(130, 212, 232, 0.34);
+  background: rgba(24, 31, 46, 0.94);
+  color: rgba(232, 230, 224, 0.9);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ow-ally-tab.is-active {
+  border-color: #ffe28c;
+  background: rgba(46, 52, 72, 0.98);
+  color: #fff5d8;
+}
+
+.ow-ally-tab.is-paired:not(.is-active) {
+  border-color: rgba(108, 230, 168, 0.45);
+}
+
+.ow-ally-tab:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.ow-skill-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.ow-skill-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px 6px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(186, 194, 210, 0.28);
+  background: rgba(24, 29, 44, 0.96);
+  color: #f4eee0;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  font-family: inherit;
+  transition: border-color 0.1s ease, background-color 0.1s ease;
+}
+
+.ow-skill-card.is-selected {
+  border-color: #ffe08a;
+  background: rgba(44, 52, 74, 0.98);
+}
+
+.ow-skill-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ow-skill-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff4da;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ow-kind-badge {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+
+.ow-kind-badge.is-strike {
+  background: rgba(235, 118, 86, 0.28);
+  border-color: rgba(244, 146, 116, 0.65);
+  color: #ffd5c2;
+}
+
+.ow-kind-badge.is-guard {
+  background: rgba(94, 174, 224, 0.26);
+  border-color: rgba(132, 206, 244, 0.65);
+  color: #cdeeff;
+}
+
+.ow-kind-badge.is-counter {
+  background: rgba(176, 128, 232, 0.28);
+  border-color: rgba(208, 170, 248, 0.65);
+  color: #eedbff;
+}
+
+.ow-skill-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 3px;
 }
 
-.ow-log-line {
+.ow-skill-power {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #96e8ff;
+}
+
+.ow-skill-desc {
+  font-size: 9px;
+  line-height: 1.25;
+  color: rgba(214, 212, 204, 0.78);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ow-dock-actions {
+  display: grid;
+  grid-template-columns: 0.72fr 0.9fr 1.2fr;
+  gap: 6px;
+}
+
+.ow-btn {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(196, 200, 214, 0.36);
+  background: rgba(30, 36, 52, 0.96);
+  color: #efeade;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.ow-btn:active {
+  transform: scale(0.97);
+}
+
+.ow-btn.is-accent {
+  border-color: rgba(126, 224, 242, 0.64);
+  background: rgba(24, 54, 68, 0.96);
+  color: #ccf6ff;
+}
+
+.ow-btn.is-primary {
+  border-color: rgba(255, 220, 128, 0.85);
+  background: rgba(182, 126, 38, 0.96);
+  color: #fffaf0;
+}
+
+.ow-playback-status {
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(16, 21, 32, 0.94);
+  border: 1px solid rgba(255, 214, 142, 0.44);
+  color: #ffefd0;
   font-size: 11px;
-  line-height: 1.4;
-  color: rgba(236, 230, 216, 0.9);
-}
-
-.ow-log-line.is-muted {
-  color: rgba(196, 192, 184, 0.72);
-}
-
-.ow-combat-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-
-.ow-combat-note {
-  font-size: 10px;
   text-align: center;
-  color: rgba(198, 196, 188, 0.62);
 }
 
-@media (max-width: 480px) {
-  .ow-combat-sides {
-    grid-template-columns: 1fr;
+.ow-settlement-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 21, 32, 0.97);
+  border: 1.5px solid rgba(255, 214, 142, 0.6);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
+}
+
+.ow-settlement-bar.is-victory {
+  border-color: rgba(108, 230, 168, 0.78);
+}
+
+.ow-settlement-bar.is-defeat {
+  border-color: rgba(244, 123, 114, 0.78);
+}
+
+.ow-settlement-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ow-settlement-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff4d8;
+}
+
+.ow-settlement-desc {
+  font-size: 10.5px;
+  color: rgba(224, 222, 214, 0.86);
+}
+
+@media (max-width: 440px) {
+  .ow-top-bar {
+    grid-template-columns: 1fr auto;
+    row-gap: 6px;
   }
 
-  .ow-combat-actions .tactical-btn {
-    flex: 1;
+  .ow-clash-banner-slot {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+
+  .ow-unit-pod {
+    min-width: 96px;
+    max-width: 116px;
+  }
+
+  .ow-skill-card {
+    padding: 5px 5px;
+  }
+
+  .ow-skill-name {
+    font-size: 10px;
+  }
+
+  .ow-skill-desc {
+    display: none;
+  }
+
+  .ow-dock-card {
+    padding: 7px 7px;
+    gap: 5px;
   }
 }
+
 

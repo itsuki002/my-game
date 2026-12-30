@@ -14,6 +14,7 @@ import {
   resolveCombatRound,
   retreatFromEncounter,
   type ClashEventLog,
+  type ClashPair,
   type OverworldEncounterState,
 } from '../logic/OverworldCombat';
 import {
@@ -70,6 +71,11 @@ import type {
   RpgBattleOptions,
   SkillType,
 } from '../logic/types';
+import {
+  createOverworldFormationView,
+  type OverworldFormationViewHandle,
+  type UnitScreenAnchor,
+} from '../render/OverworldFormationView';
 import type { StationSceneContext } from '../render/SceneSetup';
 import type { GridCell, PreviewVisual } from '../render/TacticalGrid';
 import type {
@@ -94,6 +100,7 @@ export type AppMode = 'RPG' | 'ROGUELIKE';
 export interface OverworldCombatSnapshot {
   spawnId: string;
   enemyName: string;
+  previousState?: OverworldEncounterState;
   state: OverworldEncounterState;
   latestEvents: ClashEventLog[];
 }
@@ -130,9 +137,14 @@ export interface SceneBridgeHandle {
   exitRoguelikeToRpg: () => void;
   getLastDeepSimReward: () => MaterialBag | null;
   startForestEncounter: (spawnId: string) => boolean;
+  submitOverworldClashPairs: (pairs: readonly ClashPair[]) => void;
   stepOverworldEncounterRound: () => void;
   retreatOverworldEncounter: () => void;
   closeOverworldEncounter: () => void;
+  playFormationLunge: (attackerId: string, targetId: string) => void;
+  playFormationHitRecoil: (unitId: string) => void;
+  playFormationDefeatFade: (unitId: string) => void;
+  setFormationHighlight: (unitIds: readonly string[]) => void;
   getOverworldEncounter: () => OverworldCombatSnapshot | null;
   toggleEchoSummon: () => void;
   buyConsumable: (id: ConsumableId) => RpgActionResult;
@@ -171,6 +183,9 @@ export interface SceneBridgeHandle {
   onWorldInteract: (listener: (interactable: WorldInteractable) => void) => () => void;
   onOverworldEncounterChange: (
     listener: (snap: OverworldCombatSnapshot | null) => void,
+  ) => () => void;
+  onOverworldAnchorsChange: (
+    listener: (anchors: Record<string, UnitScreenAnchor>) => void,
   ) => () => void;
   onWeatherChange: (listener: (weather: OverworldWeather) => void) => () => void;
   dispose: () => void;
@@ -355,6 +370,8 @@ export function createSceneBridge(
   let activePromptLabel: string | null = null;
   let forestTracker = createForestEncounterTracker();
   let activeEncounter: OverworldCombatSnapshot | null = null;
+  let formationView: OverworldFormationViewHandle | null = null;
+  let preCombatExploreDist: number | null = null;
   let deepSimRunSeq = 0;
   let currentDeepSimRunId: string | null = null;
   let lastDeepSimReward: MaterialBag | null = null;
@@ -372,17 +389,40 @@ export function createSceneBridge(
   const rpgProfileListeners = new Set<(profile: RpgProfileState) => void>();
   const worldInteractListeners = new Set<(interactable: WorldInteractable) => void>();
   const overworldEncounterListeners = new Set<(snap: OverworldCombatSnapshot | null) => void>();
+  const overworldAnchorListeners = new Set<
+    (anchors: Record<string, UnitScreenAnchor>) => void
+  >();
   const weatherListeners = new Set<(weather: OverworldWeather) => void>();
   const projVec = new THREE.Vector3();
+
+  const emitOverworldAnchors = (anchors: Record<string, UnitScreenAnchor>) => {
+    for (const cb of overworldAnchorListeners) cb(anchors);
+  };
 
   const syncRoamingEnemyVisuals = () => {
     const anchors = ctx.diorama.roamingEnemies;
     if (!anchors) return;
     for (const anchor of anchors) {
+      if (activeEncounter && anchor.spawnId === activeEncounter.spawnId) {
+        anchor.setRuntimeVisual({ defeated: true, cooldownRemainingSec: 0 });
+        continue;
+      }
       const runtime = forestTracker[anchor.spawnId];
       if (!runtime) continue;
       anchor.setRuntimeVisual(runtime);
     }
+  };
+
+  const disposeFormationView = () => {
+    if (formationView) {
+      ctx.scene.remove(formationView.group);
+      formationView.dispose();
+      formationView = null;
+      emitOverworldAnchors({});
+    }
+    character.group.visible = mode === 'EXPLORE';
+    controls.enabled = !transition && !isSwitchingBiome;
+    syncRoamingEnemyVisuals();
   };
 
   const emitOverworldEncounter = () => {
@@ -1685,6 +1725,9 @@ export function createSceneBridge(
     }
 
     mode = 'TACTICAL';
+    activeEncounter = null;
+    disposeFormationView();
+    emitOverworldEncounter();
     syncCharacterDustState();
     const pose = computePresetPose('TACTICAL', w, h, targetZone);
 
@@ -1861,8 +1904,10 @@ export function createSceneBridge(
       portalPushAnim = null;
 
       const targetBiome = getBiome(targetId);
-      ctx.loadBiome(targetBiome, { x: spawn.x, z: spawn.z });
       activeEncounter = null;
+      preCombatExploreDist = null;
+      disposeFormationView();
+      ctx.loadBiome(targetBiome, { x: spawn.x, z: spawn.z });
       emitOverworldEncounter();
       if (targetId === 'wild_forest') {
         forestTracker = resetForestEncounterTracker();
@@ -2086,41 +2131,70 @@ export function createSceneBridge(
     forcedPrompt = null;
     setExplorePrompt(null);
 
+    const heroPos = character.getPosition();
+    const roamingAnchor = ctx.diorama.roamingEnemies?.find((a) => a.spawnId === spawnId);
+    const enemyPos = roamingAnchor
+      ? roamingAnchor.getPosition().clone()
+      : new THREE.Vector3(heroPos.x + 2.0, heroPos.y, heroPos.z);
+
+    disposeFormationView();
+    formationView = createOverworldFormationView({
+      state,
+      heroPos,
+      enemyPos,
+      platformBounds: ctx.diorama.platformBounds,
+      obstacles: ctx.diorama.obstacles,
+      getElevation: ctx.diorama.getElevation,
+      textures: ctx.textures,
+    });
+    ctx.scene.add(formationView.group);
+    character.group.visible = false;
+    controls.enabled = false;
+    preCombatExploreDist = savedExploreDist;
+
     activeEncounter = {
       spawnId: spec.id,
       enemyName: spec.name,
       state,
       latestEvents: [],
     };
+    syncRoamingEnemyVisuals();
     emitOverworldEncounter();
     return true;
   };
 
-  const stepOverworldEncounterRound = () => {
+  const submitOverworldClashPairs = (pairs: readonly ClashPair[]) => {
     if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
-    const pairs = buildDefaultEncounterPairs(activeEncounter.state);
-    const assigned = assignClashPairs(activeEncounter.state, pairs);
+    const previousState = activeEncounter.state;
+    const assigned = assignClashPairs(previousState, pairs);
     const res = resolveCombatRound(assigned);
     activeEncounter = {
       ...activeEncounter,
+      previousState,
       state: res.state,
       latestEvents: res.events,
     };
     if (res.state.status === 'VICTORY') {
       markRoamingEnemyDefeated(forestTracker, activeEncounter.spawnId);
-      syncRoamingEnemyVisuals();
     } else if (res.state.status === 'DEFEAT') {
       markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
-      syncRoamingEnemyVisuals();
     }
+    syncRoamingEnemyVisuals();
     emitOverworldEncounter();
+  };
+
+  const stepOverworldEncounterRound = () => {
+    if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
+    submitOverworldClashPairs(buildDefaultEncounterPairs(activeEncounter.state));
   };
 
   const retreatOverworldEncounter = () => {
     if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
-    const res = retreatFromEncounter(activeEncounter.state);
+    const previousState = activeEncounter.state;
+    const res = retreatFromEncounter(previousState);
     activeEncounter = {
       ...activeEncounter,
+      previousState,
       state: res.state,
       latestEvents: res.events,
     };
@@ -2132,7 +2206,24 @@ export function createSceneBridge(
   const closeOverworldEncounter = () => {
     if (!activeEncounter) return;
     activeEncounter = null;
+    disposeFormationView();
     emitOverworldEncounter();
+  };
+
+  const playFormationLunge = (attackerId: string, targetId: string) => {
+    formationView?.playLunge(attackerId, targetId);
+  };
+
+  const playFormationHitRecoil = (unitId: string) => {
+    formationView?.playHitRecoil(unitId);
+  };
+
+  const playFormationDefeatFade = (unitId: string) => {
+    formationView?.playDefeatFade(unitId);
+  };
+
+  const setFormationHighlight = (unitIds: readonly string[]) => {
+    formationView?.setHighlightedUnits(unitIds);
   };
 
   const toggleEchoSummon = () => {
@@ -2185,6 +2276,9 @@ export function createSceneBridge(
       mode = 'EXPLORE';
 
       if (restore && ctx.currentBiome.id !== restore.biomeId) {
+        activeEncounter = null;
+        preCombatExploreDist = null;
+        disposeFormationView();
         ctx.loadBiome(getBiome(restore.biomeId), { x: restore.heroX, z: restore.heroZ });
       }
       syncRoamingEnemyVisuals();
@@ -2830,7 +2924,7 @@ export function createSceneBridge(
   const curOffset = new THREE.Vector3();
   const desiredFollowTarget = new THREE.Vector3();
 
-  const onFrame = (dt: number) => {
+  const onFrame = (dt: number, elapsed: number) => {
     if (yawAnim) {
       yawAnim.age += dt;
       const rawT = Math.min(yawAnim.age / yawAnim.duration, 1);
@@ -3000,15 +3094,44 @@ export function createSceneBridge(
       const params = getModeCameraParams(mode, isPortrait);
 
       const rawDist = camera.position.distanceTo(controls.target);
-      const clampedDist = THREE.MathUtils.clamp(rawDist, params.minDist, params.maxDist);
-      if (mode === 'EXPLORE') {
-        savedExploreDist = clampedDist / params.scale;
-        getExploreTarget(clampedDist, aspect, isPortrait, params, desiredFollowTarget);
+      let effectiveDist = THREE.MathUtils.clamp(rawDist, params.minDist, params.maxDist);
+      if (mode === 'EXPLORE' && activeEncounter && formationView) {
+        const fc = formationView.getCenter();
+        desiredFollowTarget.set(
+          fc.x,
+          fc.y + 0.56,
+          fc.z + (isPortrait ? 0.92 : 0.48),
+        );
+        const targetAlpha = 1 - Math.exp(-7.5 * dt);
+        controls.target.lerp(desiredFollowTarget, targetAlpha);
+        const combatFocusDist = THREE.MathUtils.clamp(
+          isPortrait ? 10.6 : 8.6,
+          params.minDist * 0.72,
+          params.maxDist,
+        );
+        effectiveDist = THREE.MathUtils.lerp(rawDist, combatFocusDist, targetAlpha);
+      } else if (mode === 'EXPLORE') {
+        if (preCombatExploreDist !== null) {
+          const restoreDist = THREE.MathUtils.clamp(
+            preCombatExploreDist * params.scale,
+            params.minDist,
+            params.maxDist,
+          );
+          const distAlpha = 1 - Math.exp(-6.5 * dt);
+          effectiveDist = THREE.MathUtils.lerp(rawDist, restoreDist, distAlpha);
+          if (Math.abs(effectiveDist - restoreDist) < 0.08) {
+            effectiveDist = restoreDist;
+            preCombatExploreDist = null;
+          }
+        } else {
+          savedExploreDist = effectiveDist / params.scale;
+        }
+        getExploreTarget(effectiveDist, aspect, isPortrait, params, desiredFollowTarget);
         const alpha = 1 - Math.exp(-(isLargeBiome() ? 6.5 : 8.0) * dt);
         controls.target.lerp(desiredFollowTarget, alpha);
-        clampExploreTarget(controls.target, clampedDist, aspect, isPortrait, params);
+        clampExploreTarget(controls.target, effectiveDist, aspect, isPortrait, params);
       } else {
-        savedTacticalDist = clampedDist / params.scale;
+        savedTacticalDist = effectiveDist / params.scale;
         const z = activeZone;
         const cx = z.originX + z.cols * z.cellSize * 0.5;
         const cz = z.originZ + z.rows * z.cellSize * 0.5;
@@ -3017,19 +3140,31 @@ export function createSceneBridge(
 
       controls.minPolarAngle = params.polar;
       controls.maxPolarAngle = params.polar;
-      controls.minDistance = params.minDist;
+      controls.minDistance = activeEncounter && formationView ? params.minDist * 0.7 : params.minDist;
       controls.maxDistance = params.maxDist;
       applyAzimuthLock();
 
-      offsetFromSpherical(currentYaw, params.pitch, clampedDist, curOffset);
+      offsetFromSpherical(currentYaw, params.pitch, effectiveDist, curOffset);
       camera.position.copy(controls.target).add(curOffset);
       camera.lookAt(controls.target);
 
-      const targetFov = computeFov(clampedDist, aspect, isPortrait, params);
+      const targetFov = computeFov(effectiveDist, aspect, isPortrait, params);
       if (Math.abs(targetFov - camera.fov) > 0.05) {
         camera.fov = targetFov;
         camera.updateProjectionMatrix();
       }
+
+      if (formationView) {
+        camera.updateMatrixWorld();
+        const anchors = formationView.update(dt, elapsed, camera, w, h);
+        emitOverworldAnchors(anchors);
+      }
+    } else if (formationView) {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      camera.updateMatrixWorld();
+      const anchors = formationView.update(dt, elapsed, camera, w, h);
+      emitOverworldAnchors(anchors);
     }
   };
 
@@ -3088,9 +3223,14 @@ export function createSceneBridge(
     exitRoguelikeToRpg,
     getLastDeepSimReward: () => (lastDeepSimReward ? { ...lastDeepSimReward } : null),
     startForestEncounter,
+    submitOverworldClashPairs,
     stepOverworldEncounterRound,
     retreatOverworldEncounter,
     closeOverworldEncounter,
+    playFormationLunge,
+    playFormationHitRecoil,
+    playFormationDefeatFade,
+    setFormationHighlight,
     getOverworldEncounter: () => activeEncounter,
     toggleEchoSummon,
     buyConsumable(id: ConsumableId) {
@@ -3507,6 +3647,10 @@ export function createSceneBridge(
       overworldEncounterListeners.add(listener);
       return () => overworldEncounterListeners.delete(listener);
     },
+    onOverworldAnchorsChange(listener) {
+      overworldAnchorListeners.add(listener);
+      return () => overworldAnchorListeners.delete(listener);
+    },
     onWeatherChange(listener) {
       weatherListeners.add(listener);
       return () => weatherListeners.delete(listener);
@@ -3518,6 +3662,7 @@ export function createSceneBridge(
         window.clearTimeout(switchTimer);
         switchTimer = null;
       }
+      disposeFormationView();
       ctx.setFrameHook(null);
       ctx.setResizeHook(null);
       dom.removeEventListener('pointerdown', onPointerDown);
@@ -3543,6 +3688,7 @@ export function createSceneBridge(
       rpgProfileListeners.clear();
       worldInteractListeners.clear();
       overworldEncounterListeners.clear();
+      overworldAnchorListeners.clear();
       weatherListeners.clear();
       controls.enabled = true;
     },
