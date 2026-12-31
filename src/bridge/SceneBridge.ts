@@ -6,6 +6,10 @@ import type {
   TacticalZone,
   WorldInteractable,
 } from '../biomes/BiomeTypes';
+import {
+  resolveFootstepSurface,
+  type FootstepSurface,
+} from '../logic/AudioState';
 import { canTriggerPortalTransition } from '../logic/JoystickMath';
 import {
   assignClashPairs,
@@ -207,8 +211,13 @@ export interface SceneBridgeHandle {
     listener: (anchors: Record<string, UnitScreenAnchor>) => void,
   ) => () => void;
   onWeatherChange: (listener: (weather: OverworldWeather) => void) => () => void;
+  onAudioCue: (listener: (cue: SceneAudioCue) => void) => () => void;
   dispose: () => void;
 }
+
+export type SceneAudioCue =
+  | { kind: 'footstep'; surface: FootstepSurface }
+  | { kind: 'portal_transition' };
 
 const BASE_FOV = 32;
 const EXPLORE_DESKTOP_FOV = 36;
@@ -433,6 +442,14 @@ export function createSceneBridge(
     (anchors: Record<string, UnitScreenAnchor>) => void
   >();
   const weatherListeners = new Set<(weather: OverworldWeather) => void>();
+  const audioCueListeners = new Set<(cue: SceneAudioCue) => void>();
+
+  character.setFootstepListener(() => {
+    const surface = resolveFootstepSurface(ctx.currentBiome.id);
+    for (const cb of audioCueListeners) {
+      cb({ kind: 'footstep', surface });
+    }
+  });
   const projVec = new THREE.Vector3();
 
   const emitOverworldAnchors = (anchors: Record<string, UnitScreenAnchor>) => {
@@ -1938,6 +1955,7 @@ export function createSceneBridge(
       portalPushAnim = null;
     }
 
+    for (const cb of audioCueListeners) cb({ kind: 'portal_transition' });
     for (const cb of fadeListeners) cb(true, 'warm');
 
     if (switchTimer !== null) window.clearTimeout(switchTimer);
@@ -3740,7 +3758,12 @@ export function createSceneBridge(
       weatherListeners.add(listener);
       return () => weatherListeners.delete(listener);
     },
+    onAudioCue(listener) {
+      audioCueListeners.add(listener);
+      return () => audioCueListeners.delete(listener);
+    },
     dispose() {
+      character.setFootstepListener(null);
       clearRewardTimer();
       clearPlaybackTimers();
       if (switchTimer !== null) {
@@ -3776,6 +3799,7 @@ export function createSceneBridge(
       overworldEncounterListeners.clear();
       overworldAnchorListeners.clear();
       weatherListeners.clear();
+      audioCueListeners.clear();
       controls.enabled = true;
     },
   };

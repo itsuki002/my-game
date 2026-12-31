@@ -29,6 +29,7 @@ export interface PixelCharacterHandle {
   setSpriteTexture: (baseTex: THREE.CanvasTexture) => void;
   setFacingWorldDir: (dirX: number, dirZ: number, camera: THREE.Camera) => void;
   setDustEnabled: (enabled: boolean) => void;
+  setFootstepListener: (listener: (() => void) | null) => void;
   clearDust: () => void;
   setSpeedMultiplier: (multiplier: number) => void;
   getPosition: () => THREE.Vector3;
@@ -203,6 +204,7 @@ export function createPixelCharacter(
   }
   const dustThresholds = [0.56, 0.68, 0.6, 0.72];
   let dustEnabled = true;
+  let footstepListener: (() => void) | null = null;
   let distSinceLastDust = 0;
   let dustStepIdx = 0;
   let nextDustIdx = 0;
@@ -240,6 +242,7 @@ export function createPixelCharacter(
       puff.mesh.visible = true;
     }
     dustStepIdx++;
+    footstepListener?.();
   };
 
   /** Clamp to platform inset and push cleanly out of obstacle AABBs (circle-vs-AABB). */
@@ -451,6 +454,10 @@ export function createPixelCharacter(
     },
 
     clearDust,
+
+    setFootstepListener(listener: (() => void) | null) {
+      footstepListener = listener;
+    },
 
     setSpeedMultiplier(multiplier: number) {
       speedMultiplier = Math.max(0.5, multiplier);
@@ -678,6 +685,7 @@ export function createPixelCharacter(
     },
 
     dispose() {
+      footstepListener = null;
       standeeGeo.dispose();
       standeeMat.dispose();
       spriteTex.dispose();

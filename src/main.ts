@@ -1,6 +1,8 @@
 import './style.css';
+import { createProceduralAudio } from './audio/ProceduralAudio';
 import { OVERWORLD_BIOME_LIST, getBiome } from './biomes';
 import { createSceneBridge } from './bridge/SceneBridge';
+import { resolveAmbienceProfile, type AudioAppMode } from './logic/AudioState';
 import { OVERWORLD_TO_BIOME_ID } from './logic/OverworldMap';
 import {
   CHEST_FOREST_HIDDEN_ID,
@@ -11,6 +13,7 @@ import {
   RpgProfileManager,
 } from './logic/RpgInventory';
 import { initStationScene } from './render/SceneSetup';
+import { mountAudioToggle } from './ui/AudioToggle';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
 import { mountDialogueUI } from './ui/DialogueUI';
 import { mountEnemyInspector } from './ui/EnemyInspector';
@@ -30,6 +33,7 @@ if (!appRoot) {
   throw new Error('Missing #app mount node.');
 }
 
+const audio = createProceduralAudio();
 const rpgProfile = new RpgProfileManager();
 const initialBiome = getBiome(OVERWORLD_TO_BIOME_ID[rpgProfile.getState().currentRegion]);
 const sceneCtx = initStationScene(appRoot, initialBiome);
@@ -43,7 +47,7 @@ const label = mountOverlayLabel(
   (biomeId) => bridge.switchBiome(biomeId),
 );
 
-// Top-right container housing 「🎒 整备」 & compact gold/quest/weather status
+// Top-right container housing 「🎒 整备」, compact gold/quest status, and weather + mute pills
 const topRightBar = document.createElement('div');
 topRightBar.className = 'top-right-bar';
 const topRightActions = document.createElement('div');
@@ -51,12 +55,19 @@ topRightActions.className = 'top-right-actions';
 topRightBar.appendChild(topRightActions);
 appRoot.appendChild(topRightBar);
 
-const toggle = mountModeToggle(appRoot, bridge.getMode(), () => bridge.toggleMode());
-const rotateControls = mountCameraRotateControls(appRoot, bridge.getMode(), (step) =>
-  bridge.rotateCamera(step),
-);
+const toggle = mountModeToggle(appRoot, bridge.getMode(), () => {
+  audio.playSfx('ui_click');
+  bridge.toggleMode();
+});
+const rotateControls = mountCameraRotateControls(appRoot, bridge.getMode(), (step) => {
+  audio.playSfx('ui_click');
+  bridge.rotateCamera(step);
+});
 
-const portalPrompt = mountPortalPrompt(appRoot, () => bridge.activateExplorePrompt());
+const portalPrompt = mountPortalPrompt(appRoot, () => {
+  audio.playSfx('ui_click');
+  bridge.activateExplorePrompt();
+});
 const fadeOverlay = mountBiomeFadeOverlay(appRoot);
 
 const hud = mountTacticalHUD(appRoot, {
@@ -74,7 +85,11 @@ const enemyInspector = mountEnemyInspector(appRoot, () => bridge.clearEnemyInspe
 
 let syncModalBlocked = () => {};
 
-const dialogueUI = mountDialogueUI(appRoot, () => syncModalBlocked());
+const dialogueUI = mountDialogueUI(
+  appRoot,
+  () => syncModalBlocked(),
+  () => audio.playSfx('ui_click'),
+);
 const shopUI = mountShopUI(appRoot, {
   onBuyConsumable: (id) => bridge.buyConsumable(id),
   onBuyEquipment: (id) => bridge.buyEquipment(id),
@@ -83,7 +98,12 @@ const shopUI = mountShopUI(appRoot, {
 const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   onEquipItem: (unitId, itemId) => bridge.equipItem(unitId, itemId),
   onUnequipSlot: (unitId, slot) => bridge.unequipSlot(unitId, slot),
-  onApplyTuning: (recipeId) => bridge.applyTuningRecipe(recipeId),
+  onApplyTuning: (recipeId) => {
+    const res = bridge.applyTuningRecipe(recipeId);
+    audio.playSfx(res.ok ? 'tuning_craft' : 'ui_click');
+    return res;
+  },
+  onUiClick: () => audio.playSfx('ui_click'),
   onVisibilityChange: () => syncModalBlocked(),
 });
 const combatOverlay = mountOverworldCombatOverlay(appRoot, {
@@ -100,6 +120,9 @@ const combatOverlay = mountOverworldCombatOverlay(appRoot, {
     } else if (cue.kind === 'highlight') {
       bridge.setFormationHighlight(cue.unitIds);
     }
+  },
+  onSfx: (kind, delayMs) => {
+    audio.playSfx(kind, delayMs ? { delayMs } : undefined);
   },
   onVisibilityChange: () => {
     syncModalBlocked();
@@ -123,8 +146,21 @@ const rogueUI = mountRoguelikeUI(
   sceneCtx.getPersonaAvatars(),
 );
 
-const weatherToggle = mountWeatherToggle(topRightBar, bridge.getWeather(), () => {
+const topRightPills = document.createElement('div');
+topRightPills.className = 'top-right-pills';
+topRightBar.appendChild(topRightPills);
+
+const weatherToggle = mountWeatherToggle(topRightPills, bridge.getWeather(), () => {
+  audio.playSfx('ui_click');
   bridge.cycleWeather();
+});
+
+const audioToggle = mountAudioToggle(topRightPills, audio.isMuted(), () => {
+  const nextMuted = audio.toggleMuted();
+  audioToggle.setMuted(nextMuted);
+  if (!nextMuted) {
+    audio.playSfx('ui_click');
+  }
 });
 
 const virtualJoystick = mountVirtualJoystick(appRoot, (x, z) => {
@@ -138,6 +174,25 @@ syncModalBlocked = () => {
   syncChrome();
 };
 
+const syncAmbience = () => {
+  const appMode = bridge.getAppMode();
+  const snap = bridge.getRoguelikeSnapshot();
+  const inOverworldCombat = bridge.getOverworldEncounter() !== null || combatOverlay.isOpen();
+  const audioAppMode: AudioAppMode =
+    appMode === 'ROGUELIKE' || snap.phase !== 'INACTIVE'
+      ? 'ROGUELIKE'
+      : inOverworldCombat
+        ? 'OVERWORLD_COMBAT'
+        : 'EXPLORE';
+  audio.setAmbience(
+    resolveAmbienceProfile({
+      appMode: audioAppMode,
+      biomeId: bridge.getBiomeId(),
+      weatherMode: bridge.getWeather(),
+    }),
+  );
+};
+
 const syncChrome = () => {
   const mode = bridge.getMode();
   const appMode = bridge.getAppMode();
@@ -145,16 +200,20 @@ const syncChrome = () => {
   const inOverworldCombat = bridge.getOverworldEncounter() !== null || combatOverlay.isOpen();
   const inRogueBattle = appMode === 'ROGUELIKE' && snap.phase === 'BATTLE';
   const showTactical = appMode === 'ROGUELIKE' ? inRogueBattle : mode === 'TACTICAL';
-  const showExploreTopRight = appMode === 'RPG' && mode === 'EXPLORE' && !inOverworldCombat;
+  const showExploreTopRight =
+    appMode === 'RPG' && mode === 'EXPLORE' && !inOverworldCombat && snap.phase === 'INACTIVE';
   const currentBiome = getBiome(bridge.getBiomeId());
   const showModeToggle = appMode === 'ROGUELIKE' && inRogueBattle;
   const anyModalOpen =
     dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen();
 
-  topRightBar.style.display = showExploreTopRight ? 'flex' : 'none';
+  topRightBar.style.display = 'flex';
+  topRightBar.classList.toggle('is-audio-only', !showExploreTopRight);
+  topRightActions.style.display = showExploreTopRight ? 'flex' : 'none';
   inventoryUI.setEntryVisible(showExploreTopRight);
   rogueUI.setEntryVisible(false);
   weatherToggle.setVisible(showExploreTopRight && currentBiome.id !== 'sluice_dungeon');
+  audioToggle.setVisible(true);
   virtualJoystick.setVisible(
     appMode === 'RPG' &&
       mode === 'EXPLORE' &&
@@ -187,6 +246,7 @@ const syncChrome = () => {
     inventoryUI.close();
     combatOverlay.close();
   }
+  syncAmbience();
 };
 
 inventoryUI.updateProfile(bridge.getRpgProfile());
@@ -195,7 +255,17 @@ syncChrome();
 
 const unsubMode = bridge.onModeChange(() => syncChrome());
 const unsubBiome = bridge.onBiomeChange(() => syncChrome());
-const unsubWeather = bridge.onWeatherChange((weather) => weatherToggle.setWeather(weather));
+const unsubWeather = bridge.onWeatherChange((weather) => {
+  weatherToggle.setWeather(weather);
+  syncAmbience();
+});
+const unsubAudioCue = bridge.onAudioCue((cue) => {
+  if (cue.kind === 'footstep') {
+    audio.playSfx('footstep', { surface: cue.surface });
+  } else if (cue.kind === 'portal_transition') {
+    audio.playSfx('portal_transition');
+  }
+});
 const unsubRogue = bridge.onRoguelikeChange((snap) => {
   rogueUI.render(snap, bridge.getLastDeepSimReward());
   syncChrome();
@@ -412,6 +482,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'chest_plateau') {
     const res = bridge.openChest(CHEST_PLATEAU_ID);
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '高台旧宝箱',
       pages: [
@@ -425,6 +496,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'chest_meadow') {
     const res = bridge.openChest(CHEST_MEADOW_ID);
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '草坡旧木箱',
       pages: [
@@ -454,6 +526,10 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.openRustyWindmillBox();
+              if (res.ok) {
+                audio.playSfx('wrench_turn');
+                audio.playSfx('chest_open', { delayMs: 280 });
+              }
               dialogueUI.open({
                 speaker: '生锈的铁皮检修箱',
                 pages: [
@@ -500,6 +576,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.searchTownSackPile();
+              if (res.ok) audio.playSfx('chest_open');
               dialogueUI.open({
                 speaker: '旧麻袋货堆',
                 pages: [
@@ -534,6 +611,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.handOverFlourSlipToZhou();
+              if (res.ok) audio.playSfx('chest_open');
               dialogueUI.open({
                 speaker: '周叔 · 街角面包房',
                 pages: [
@@ -679,6 +757,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'chest_north_city_street') {
     const res = bridge.openChest(CHEST_NORTH_CITY_STREET_ID);
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '街角旧木箱',
       pages: [res.ok ? `打开了茶座巷边的旧木箱！${res.message}。` : res.message],
@@ -688,6 +767,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'chest_north_city_alley') {
     const res = bridge.openChest(CHEST_NORTH_CITY_ALLEY_ID);
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '巷角铁皮箱',
       pages: [res.ok ? `打开了上层窄巷里的铁皮箱！${res.message}。` : res.message],
@@ -697,6 +777,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'chest_forest_hidden') {
     const res = bridge.openChest(CHEST_FOREST_HIDDEN_ID);
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '林间遗落旧木箱',
       pages: [res.ok ? `${res.message}。` : res.message],
@@ -723,6 +804,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.unlockForestSluiceGate();
+              if (res.ok) audio.playSfx('wrench_turn');
               dialogueUI.open({
                 speaker: '锈蚀旧水闸铁门',
                 pages: [res.message],
@@ -781,6 +863,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.openDungeonBridgeValve();
+              if (res.ok) audio.playSfx('wrench_turn');
               dialogueUI.open({
                 speaker: '1 号主泄水阀门',
                 pages: [res.message],
@@ -821,6 +904,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
             primary: true,
             onSelect: () => {
               const res = bridge.openDungeonEastShortcutValve();
+              if (res.ok) audio.playSfx('wrench_turn');
               dialogueUI.open({
                 speaker: '2 号侧翼检修阀门',
                 pages: [res.message],
@@ -844,6 +928,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'dungeon_side_chest') {
     const res = bridge.claimDungeonSideChest();
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '暗渠维修箱',
       pages: [res.ok ? `${res.message}。` : res.message],
@@ -853,6 +938,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'dungeon_boss_chest') {
     const res = bridge.claimDungeonBossReward();
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '守关黄铜宝箱',
       pages: [res.message],
@@ -869,6 +955,7 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
 
   if (item.kind === 'quest_parcel') {
     const res = bridge.collectParcel();
+    if (res.ok) audio.playSfx('chest_open');
     dialogueUI.open({
       speaker: '草地中的发现',
       pages: [
@@ -925,6 +1012,7 @@ if (import.meta.hot) {
     unsubMode();
     unsubBiome();
     unsubWeather();
+    unsubAudioCue();
     unsubRogue();
     unsubRpgProfile();
     unsubEncounter();
@@ -943,6 +1031,8 @@ if (import.meta.hot) {
     inventoryUI.dispose();
     combatOverlay.dispose();
     weatherToggle.dispose();
+    audioToggle.dispose();
+    audio.dispose();
     enemyInspector.dispose();
     rogueUI.dispose();
     hud.dispose();
@@ -951,6 +1041,7 @@ if (import.meta.hot) {
     rotateControls.dispose();
     toggle.dispose();
     label.dispose();
+    topRightPills.remove();
     topRightBar.remove();
     bridge.dispose();
     sceneCtx.dispose();

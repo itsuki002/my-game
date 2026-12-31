@@ -173,7 +173,7 @@ canvas {
 .mode-toggle-btn.is-tactical {
   bottom: auto;
   top: max(14px, env(safe-area-inset-top, 14px));
-  right: max(14px, env(safe-area-inset-right, 14px));
+  right: calc(max(14px, env(safe-area-inset-right, 14px)) + 42px);
   padding: 7px 14px;
 }
 
@@ -1513,6 +1513,52 @@ canvas {
   color: #ddf5e0;
 }
 
+.top-right-bar.is-audio-only {
+  z-index: 42;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  right: max(10px, env(safe-area-inset-right, 10px));
+}
+
+.top-right-pills {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.audio-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(18, 22, 36, 0.92);
+  border: 1px solid rgba(255, 212, 128, 0.48);
+  box-shadow: 0 3px 12px rgba(6, 8, 16, 0.36);
+  color: #ffefd0;
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+
+.audio-toggle-btn:hover {
+  background: rgba(30, 36, 56, 0.96);
+  border-color: rgba(255, 220, 152, 0.72);
+}
+
+.audio-toggle-btn[data-muted="true"] {
+  border-color: rgba(196, 134, 128, 0.48);
+  background: rgba(28, 22, 28, 0.9);
+  color: rgba(226, 208, 204, 0.78);
+}
+
 /* Classic HD-2D Bottom Dialogue Box */
 .dialogue-backdrop {
   position: fixed;
@@ -2003,6 +2049,13 @@ canvas {
   .weather-toggle-btn {
     font-size: 10px;
     padding: 2px 8px;
+  }
+
+  .audio-toggle-btn {
+    min-width: 26px;
+    height: 21px;
+    padding: 0 6px;
+    font-size: 11px;
   }
 
   .tactical-bag-tray {
@@ -2750,6 +2803,7 @@ canvas {
   top: max(10px, env(safe-area-inset-top, 10px));
   left: 10px;
   right: 10px;
+  padding-right: 40px;
   z-index: 4;
   display: grid;
   grid-template-columns: auto 1fr auto;

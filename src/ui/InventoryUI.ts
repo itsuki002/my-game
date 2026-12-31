@@ -22,6 +22,7 @@ export interface InventoryUICallbacks {
   onEquipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
   onUnequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
   onApplyTuning: (recipeId: TuningRecipeId) => ApplyTuningResult;
+  onUiClick?: () => void;
   onVisibilityChange?: (open: boolean) => void;
 }
 
@@ -331,6 +332,7 @@ export function mountInventoryUI(
         ab.className = `rpg-ally-btn${activeAlly === allyId ? ' is-active' : ''}`;
         ab.textContent = ALLY_NAMES[allyId];
         ab.addEventListener('click', () => {
+          callbacks.onUiClick?.();
           activeAlly = allyId;
           render();
         });
@@ -359,6 +361,7 @@ export function mountInventoryUI(
         slotVal.textContent = s.equipped ? EQUIPMENT_MAP[s.equipped].name : '未穿戴';
         card.append(slotLbl, slotVal);
         card.addEventListener('click', () => {
+          callbacks.onUiClick?.();
           activeSlot = s.slot;
           render();
         });
@@ -417,6 +420,7 @@ export function mountInventoryUI(
           actionBtn.className = `tactical-btn${isWornByActive ? '' : ' tactical-btn-primary'} rpg-buy-btn`;
           actionBtn.textContent = isWornByActive ? '卸下' : isWornByOther ? '转移' : '穿戴';
           actionBtn.addEventListener('click', () => {
+            callbacks.onUiClick?.();
             const res = isWornByActive
               ? callbacks.onUnequipSlot(activeAlly, activeSlot)
               : callbacks.onEquipItem(activeAlly, item.id);
@@ -706,24 +710,34 @@ export function mountInventoryUI(
     callbacks.onVisibilityChange?.(next);
   };
 
-  const onEntryClick = () => setOpen(true);
+  const onEntryClick = () => {
+    callbacks.onUiClick?.();
+    setOpen(true);
+  };
   const onBackdropClick = (e: MouseEvent) => {
     if (e.target === backdrop) setOpen(false);
   };
-  const onClose = () => setOpen(false);
+  const onClose = () => {
+    callbacks.onUiClick?.();
+    setOpen(false);
+  };
   const onTabEquip = () => {
+    callbacks.onUiClick?.();
     activeTab = 'EQUIP';
     render();
   };
   const onTabBag = () => {
+    callbacks.onUiClick?.();
     activeTab = 'BAG';
     render();
   };
   const onTabKeyItems = () => {
+    callbacks.onUiClick?.();
     activeTab = 'KEY_ITEMS';
     render();
   };
   const onTabTuning = () => {
+    callbacks.onUiClick?.();
     activeTab = 'TUNING';
     render();
   };

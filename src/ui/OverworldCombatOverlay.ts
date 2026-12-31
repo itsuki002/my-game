@@ -1,3 +1,4 @@
+import type { SfxKind } from '../logic/AudioState';
 import {
   buildClashPlaybackFrames,
   buildFinalDisplaySnapshot,
@@ -38,6 +39,7 @@ export interface OverworldCombatOverlayCallbacks {
   onRetreat: () => void;
   onClose: () => void;
   onPlaybackCue?: (cue: FormationPlaybackCue) => void;
+  onSfx?: (kind: SfxKind, delayMs?: number) => void;
   onVisibilityChange?: (open: boolean) => void;
 }
 
@@ -227,6 +229,7 @@ export function mountOverworldCombatOverlay(
   let playbackIndex = 0;
   let playbackTimer: number | null = null;
   let speedMul: 1 | 2 = 1;
+  let endSfxPlayedForPlayback = false;
   let lastRoundFingerprint = '';
   let latestAnchors: Record<string, UnitScreenAnchor> = {};
   let displaySnapshot: Record<string, PlaybackUnitDisplayState> = {};
@@ -357,6 +360,7 @@ export function mountOverworldCombatOverlay(
       selectedSkillId = nextUnpaired.skills[0]?.id ?? null;
     }
 
+    callbacks.onSfx?.('ui_click');
     renderAll();
   };
 
@@ -841,7 +845,10 @@ export function mountOverworldCombatOverlay(
       closeBtn.type = 'button';
       closeBtn.className = 'ow-btn is-primary';
       closeBtn.textContent = '返回探索';
-      closeBtn.addEventListener('click', callbacks.onClose);
+      closeBtn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
+        callbacks.onClose();
+      });
 
       strip.append(textCol, closeBtn);
       bottomDock.appendChild(strip);
@@ -881,6 +888,7 @@ export function mountOverworldCombatOverlay(
           ? `${ally.name} ✓ → ${targetName}`
           : `${ally.name} · 待配招`;
       btn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
         selectedAllyId = ally.id;
         const p = pairsByAlly.get(ally.id);
         selectedSkillId = p?.attackerSkillId ?? ally.skills[0]?.id ?? null;
@@ -923,6 +931,7 @@ export function mountOverworldCombatOverlay(
 
       card.append(top, mid, desc);
       card.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
         selectedSkillId = skill.id;
         const curPair = pairsByAlly.get(activeAlly.id);
         if (curPair && aliveEnemies.some((e) => e.id === curPair.defenderId)) {
@@ -953,13 +962,17 @@ export function mountOverworldCombatOverlay(
     retreatBtn.type = 'button';
     retreatBtn.className = 'ow-btn';
     retreatBtn.textContent = '撤退';
-    retreatBtn.addEventListener('click', callbacks.onRetreat);
+    retreatBtn.addEventListener('click', () => {
+      callbacks.onSfx?.('combat_retreat');
+      callbacks.onRetreat();
+    });
 
     const smartBtn = document.createElement('button');
     smartBtn.type = 'button';
     smartBtn.className = 'ow-btn is-accent';
     smartBtn.textContent = '智能配招';
     smartBtn.addEventListener('click', () => {
+      callbacks.onSfx?.('ui_click');
       seedDefaultPairs(state);
       renderAll();
     });
@@ -969,6 +982,7 @@ export function mountOverworldCombatOverlay(
     startBtn.className = 'ow-btn is-primary';
     startBtn.textContent = '开始交锋';
     startBtn.addEventListener('click', () => {
+      callbacks.onSfx?.('ui_click');
       const pairs = getCompletedPairs(state);
       if (pairs.length > 0) {
         callbacks.onSubmitPairs(pairs);
@@ -998,6 +1012,13 @@ export function mountOverworldCombatOverlay(
     playbackIndex = 0;
     if (!currentView) return;
 
+    if (!endSfxPlayedForPlayback && currentView.state.status !== 'ONGOING') {
+      endSfxPlayedForPlayback = true;
+      callbacks.onSfx?.(
+        currentView.state.status === 'VICTORY' ? 'combat_victory' : 'combat_retreat',
+      );
+    }
+
     displaySnapshot = buildFinalDisplaySnapshot(currentView.state);
     for (const unit of [...currentView.state.allies, ...currentView.state.enemies]) {
       if (unit.defeated && !defeatedSignaled.has(unit.id)) {
@@ -1022,6 +1043,7 @@ export function mountOverworldCombatOverlay(
     displaySnapshot = frame.unitStates;
 
     if (frame.kind === 'CLASH_EXCHANGE' && frame.attackerId && frame.defenderId) {
+      callbacks.onSfx?.('clash_hit');
       callbacks.onPlaybackCue?.({
         kind: 'lunge',
         attackerId: frame.attackerId,
@@ -1033,6 +1055,7 @@ export function mountOverworldCombatOverlay(
         targetId: frame.attackerId,
       });
       if (frame.shatteredUnitId) {
+        callbacks.onSfx?.('segment_shatter', 75);
         callbacks.onPlaybackCue?.({ kind: 'recoil', unitId: frame.shatteredUnitId });
       }
       for (const ms of frame.moraleShifts) {
@@ -1046,6 +1069,7 @@ export function mountOverworldCombatOverlay(
       }
     } else if (frame.kind === 'DAMAGE_HIT' && frame.damagePopup) {
       const pop = frame.damagePopup;
+      callbacks.onSfx?.('damage_hit');
       callbacks.onPlaybackCue?.({
         kind: 'lunge',
         attackerId: pop.attackerId,
@@ -1062,6 +1086,9 @@ export function mountOverworldCombatOverlay(
         defeatedSignaled.add(frame.defeatedUnitId);
         callbacks.onPlaybackCue?.({ kind: 'defeat', unitId: frame.defeatedUnitId });
       }
+    } else if (frame.kind === 'COMBAT_END' && !endSfxPlayedForPlayback) {
+      endSfxPlayedForPlayback = true;
+      callbacks.onSfx?.(frame.endStatus === 'VICTORY' ? 'combat_victory' : 'combat_retreat');
     }
 
     renderAll();
@@ -1079,10 +1106,12 @@ export function mountOverworldCombatOverlay(
 
   const skipPlayback = () => {
     if (!isPlaying) return;
+    callbacks.onSfx?.('ui_click');
     finishPlayback();
   };
 
   speedBtn.addEventListener('click', () => {
+    callbacks.onSfx?.('ui_click');
     speedMul = speedMul === 1 ? 2 : 1;
     speedBtn.textContent = `${speedMul}×`;
   });
@@ -1092,6 +1121,7 @@ export function mountOverworldCombatOverlay(
     if (!view) {
       clearPlaybackTimer();
       isPlaying = false;
+      endSfxPlayedForPlayback = false;
       playbackFrames = [];
       playbackIndex = 0;
       currentView = null;
@@ -1136,6 +1166,7 @@ export function mountOverworldCombatOverlay(
         playbackFrames = frames;
         playbackIndex = 0;
         isPlaying = true;
+        endSfxPlayedForPlayback = false;
         callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: [] });
         applyCurrentFrame();
         return;

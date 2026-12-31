@@ -21,6 +21,7 @@ export interface DialogueUIHandle {
 export function mountDialogueUI(
   container: HTMLElement,
   onVisibilityChange?: (open: boolean) => void,
+  onUiClick?: () => void,
 ): DialogueUIHandle {
   const backdrop = document.createElement('div');
   backdrop.className = 'dialogue-backdrop';
@@ -92,6 +93,7 @@ export function mountDialogueUI(
         btn.textContent = opt.label;
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          onUiClick?.();
           close(false);
           opt.onSelect();
         });
@@ -116,6 +118,7 @@ export function mountDialogueUI(
 
   const onBackdropClick = (e: MouseEvent) => {
     if (e.target === backdrop) {
+      onUiClick?.();
       close(true);
     }
   };
@@ -124,17 +127,20 @@ export function mountDialogueUI(
     if (!activeSpec) return;
     const isLast = pageIndex >= activeSpec.pages.length - 1;
     if (!isLast) {
+      onUiClick?.();
       advance();
     }
   };
 
   const onCloseClick = (e: MouseEvent) => {
     e.stopPropagation();
+    onUiClick?.();
     close(true);
   };
 
   const onNextClick = (e: MouseEvent) => {
     e.stopPropagation();
+    onUiClick?.();
     advance();
   };
 
