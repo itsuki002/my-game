@@ -83,6 +83,7 @@ const shopUI = mountShopUI(appRoot, {
 const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   onEquipItem: (unitId, itemId) => bridge.equipItem(unitId, itemId),
   onUnequipSlot: (unitId, slot) => bridge.unequipSlot(unitId, slot),
+  onApplyTuning: (recipeId) => bridge.applyTuningRecipe(recipeId),
   onVisibilityChange: () => syncModalBlocked(),
 });
 const combatOverlay = mountOverworldCombatOverlay(appRoot, {

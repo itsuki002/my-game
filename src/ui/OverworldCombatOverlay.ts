@@ -24,6 +24,7 @@ export interface OverworldCombatView {
   previousState?: OverworldEncounterState;
   state: OverworldEncounterState;
   latestEvents: ClashEventLog[];
+  activeBuffBadges?: string[];
 }
 
 export type FormationPlaybackCue =
@@ -181,8 +182,15 @@ export function mountOverworldCombatOverlay(
 
   const topBar = document.createElement('div');
   topBar.className = 'ow-top-bar';
+  const topLeftCol = document.createElement('div');
+  topLeftCol.className = 'ow-top-left-col';
   const topLeftPill = document.createElement('div');
   topLeftPill.className = 'ow-round-pill';
+  const buffStrip = document.createElement('div');
+  buffStrip.className = 'ow-buff-strip';
+  buffStrip.style.display = 'none';
+  topLeftCol.append(topLeftPill, buffStrip);
+
   const clashBannerWrap = document.createElement('div');
   clashBannerWrap.className = 'ow-clash-banner-slot';
   const playbackCtrls = document.createElement('div');
@@ -199,7 +207,7 @@ export function mountOverworldCombatOverlay(
   skipBtn.textContent = '跳过';
 
   playbackCtrls.append(speedBtn, skipBtn);
-  topBar.append(topLeftPill, clashBannerWrap, playbackCtrls);
+  topBar.append(topLeftCol, clashBannerWrap, playbackCtrls);
   root.appendChild(topBar);
 
   const bottomDock = document.createElement('div');
@@ -710,6 +718,20 @@ export function mountOverworldCombatOverlay(
             ? '受挫'
             : '已撤退';
     topLeftPill.textContent = `${currentView.enemyName} · ${isPlaying ? '交锋中' : statusLabel}`;
+
+    const activeBadges = currentView.activeBuffBadges ?? [];
+    buffStrip.innerHTML = '';
+    if (activeBadges.length > 0 && state.status === 'ONGOING') {
+      buffStrip.style.display = 'flex';
+      for (const text of activeBadges) {
+        const chip = document.createElement('span');
+        chip.className = 'ow-buff-badge';
+        chip.textContent = `✦ ${text}`;
+        buffStrip.appendChild(chip);
+      }
+    } else {
+      buffStrip.style.display = 'none';
+    }
 
     playbackCtrls.style.display = isPlaying ? 'flex' : 'none';
     speedBtn.textContent = `${speedMul}×`;

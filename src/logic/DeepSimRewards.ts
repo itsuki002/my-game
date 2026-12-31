@@ -326,9 +326,23 @@ export function applyTuningRecipe(
   };
 }
 
+export type TuningBonusSource =
+  | readonly TuningRecipeId[]
+  | { readonly appliedTunings: readonly TuningRecipeId[] }
+  | { getState: () => { readonly appliedTunings: readonly TuningRecipeId[] } };
+
 export function getOverworldTuningBonuses(
-  appliedTunings: readonly TuningRecipeId[],
+  source: TuningBonusSource,
 ): Required<OverworldTuningBonus> {
+  let appliedTunings: readonly TuningRecipeId[];
+  if (Array.isArray(source)) {
+    appliedTunings = source;
+  } else if ('getState' in source && typeof source.getState === 'function') {
+    appliedTunings = source.getState().appliedTunings;
+  } else {
+    appliedTunings = (source as { readonly appliedTunings: readonly TuningRecipeId[] }).appliedTunings;
+  }
+
   const totals: Required<OverworldTuningBonus> = {
     overworldClashPowerBonus: 0,
     overworldDefenseBonus: 0,
@@ -343,3 +357,4 @@ export function getOverworldTuningBonuses(
   }
   return totals;
 }
+

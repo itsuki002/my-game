@@ -1,3 +1,5 @@
+import type { OverworldTuningBonus } from './DeepSimRewards.ts';
+
 export const MORALE_MIN = -20;
 export const MORALE_MAX = 20;
 export const MORALE_STEP_DIVISOR = 5;
@@ -887,7 +889,44 @@ function findSkillOrFirst(unit: OverworldCombatant, skillId: string): ClashSkill
 
 export interface OverworldEncounterOptions {
   openingMoraleBonus?: number;
+  allyPowerBonus?: number;
+  allyDefenseBonus?: number;
+  tuningBonuses?: OverworldTuningBonus;
   hasBrassPressureCharm?: boolean;
+}
+
+export function buildEncounterOpeningBuffBadges(
+  options?: OverworldEncounterOptions,
+): string[] {
+  if (!options) return [];
+  const badges: string[] = [];
+  if (options.hasBrassPressureCharm) {
+    badges.push('稳压+5士气');
+  }
+  const tuningMorale =
+    (options.openingMoraleBonus ?? 0) +
+    (options.tuningBonuses?.overworldOpeningMoraleBonus ?? 0);
+  const tuningPower =
+    (options.allyPowerBonus ?? 0) +
+    (options.tuningBonuses?.overworldClashPowerBonus ?? 0);
+  const tuningDefense =
+    (options.allyDefenseBonus ?? 0) +
+    (options.tuningBonuses?.overworldDefenseBonus ?? 0);
+
+  const tuningParts: string[] = [];
+  if (tuningMorale !== 0) {
+    tuningParts.push(`士气${tuningMorale > 0 ? `+${tuningMorale}` : tuningMorale}`);
+  }
+  if (tuningPower !== 0) {
+    tuningParts.push(`威力${tuningPower > 0 ? `+${tuningPower}` : tuningPower}`);
+  }
+  if (tuningDefense !== 0) {
+    tuningParts.push(`减伤${tuningDefense > 0 ? `+${tuningDefense}` : tuningDefense}`);
+  }
+  if (tuningParts.length > 0) {
+    badges.push(`调校生效 · ${tuningParts.join(' ')}`);
+  }
+  return badges;
 }
 
 export function createOverworldEncounter(
@@ -896,11 +935,25 @@ export function createOverworldEncounter(
   options?: OverworldEncounterOptions,
 ): OverworldEncounterState {
   const extraMorale =
-    (options?.openingMoraleBonus ?? 0) + (options?.hasBrassPressureCharm ? 5 : 0);
+    (options?.openingMoraleBonus ?? 0) +
+    (options?.tuningBonuses?.overworldOpeningMoraleBonus ?? 0) +
+    (options?.hasBrassPressureCharm ? 5 : 0);
+  const extraPower =
+    (options?.allyPowerBonus ?? 0) +
+    (options?.tuningBonuses?.overworldClashPowerBonus ?? 0);
+  const extraDefense =
+    (options?.allyDefenseBonus ?? 0) +
+    (options?.tuningBonuses?.overworldDefenseBonus ?? 0);
   const allies = party.map((member) => {
     const normalized = normalizePartyMember(member);
     if (extraMorale !== 0) {
       normalized.morale = clampMorale(normalized.morale + extraMorale);
+    }
+    if (extraPower !== 0) {
+      normalized.powerBonus = (normalized.powerBonus ?? 0) + extraPower;
+    }
+    if (extraDefense !== 0) {
+      normalized.defenseBonus = (normalized.defenseBonus ?? 0) + extraDefense;
     }
     return normalized;
   });

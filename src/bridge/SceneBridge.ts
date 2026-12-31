@@ -9,12 +9,14 @@ import type {
 import { canTriggerPortalTransition } from '../logic/JoystickMath';
 import {
   assignClashPairs,
+  buildEncounterOpeningBuffBadges,
   createDefaultOverworldParty,
   createOverworldEncounter,
   resolveCombatRound,
   retreatFromEncounter,
   type ClashEventLog,
   type ClashPair,
+  type OverworldEncounterOptions,
   type OverworldEncounterState,
 } from '../logic/OverworldCombat';
 import {
@@ -40,12 +42,14 @@ import {
   createEmptyBag,
   getOverworldSpeedMultiplier,
   getOverworldTuningBonuses,
+  type ApplyTuningResult,
   type DungeonRewardClaimResult,
   type DungeonSideChestClaimResult,
   type MaterialBag,
   type RpgActionResult,
   type RpgProfileState,
   type SluiceValveActionResult,
+  type TuningRecipeId,
 } from '../logic/RpgInventory';
 import {
   LIBRARY_LAYOUTS,
@@ -110,6 +114,7 @@ export interface OverworldCombatSnapshot {
   previousState?: OverworldEncounterState;
   state: OverworldEncounterState;
   latestEvents: ClashEventLog[];
+  activeBuffBadges?: string[];
 }
 
 type ExplorePrompt =
@@ -158,6 +163,7 @@ export interface SceneBridgeHandle {
   buyEquipment: (id: EquipmentId) => RpgActionResult;
   equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
   unequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
+  applyTuningRecipe: (recipeId: TuningRecipeId) => ApplyTuningResult;
   openChest: (chestId: string) => RpgActionResult;
   recordNpcTalk: (npcId: string) => number;
   acceptParcelQuest: () => RpgActionResult;
@@ -2160,15 +2166,14 @@ export function createSceneBridge(
     if (!spec) return false;
 
     const profileSnap = rpgProfile.getState();
-    const tuning = getOverworldTuningBonuses(profileSnap.appliedTunings);
-    const party = createDefaultOverworldParty({
-      openingMoraleBonus: tuning.overworldOpeningMoraleBonus,
-      powerBonus: tuning.overworldClashPowerBonus,
-      defenseBonus: tuning.overworldDefenseBonus,
-    });
-    const state = createOverworldEncounter(party, spec.encounterEnemyIds, {
+    const tuning = getOverworldTuningBonuses(profileSnap);
+    const party = createDefaultOverworldParty();
+    const encounterOpts: OverworldEncounterOptions = {
+      tuningBonuses: tuning,
       hasBrassPressureCharm: profileSnap.keyItems.includes('brass_pressure_charm'),
-    });
+    };
+    const state = createOverworldEncounter(party, spec.encounterEnemyIds, encounterOpts);
+    const activeBuffBadges = buildEncounterOpeningBuffBadges(encounterOpts);
 
     pressedKeys.clear();
     character.stopMovement();
@@ -2201,6 +2206,7 @@ export function createSceneBridge(
       enemyName: spec.name,
       state,
       latestEvents: [],
+      activeBuffBadges,
     };
     syncRoamingEnemyVisuals();
     emitOverworldEncounter();
@@ -3383,6 +3389,13 @@ export function createSceneBridge(
     claimDungeonBossReward() {
       const res = rpgProfile.claimDungeonBossReward();
       emitRpgProfile();
+      return res;
+    },
+    applyTuningRecipe(recipeId: TuningRecipeId) {
+      const res = rpgProfile.applyTuningRecipe(recipeId);
+      if (res.ok) {
+        emitRpgProfile();
+      }
       return res;
     },
     setVirtualJoystickVector(moveX: number, moveZ: number) {
