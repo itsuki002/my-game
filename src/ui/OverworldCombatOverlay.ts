@@ -1,31 +1,27 @@
 import type { SfxKind } from '../logic/AudioState';
 import {
-  buildClashPlaybackFrames,
-  buildFinalDisplaySnapshot,
-  previewClashMatchup,
-  recommendSmartClashPairs,
-  type ClashPlaybackFrame,
-  type MatchupRating,
-  type PlaybackUnitDisplayState,
-} from '../logic/ClashPresentation';
+  JRPG_ITEM_META,
+  JRPG_MAX_BOOST,
+  type JrpgAllyUnit,
+  type JrpgBattleEvent,
+  type JrpgBattleState,
+  type JrpgPlayerCommand,
+} from '../logic/OverworldJrpgBattle';
 import {
-  computeClashPower,
-  type ClashEventLog,
-  type ClashPair,
-  type ClashSkill,
-  type ClashSkillKind,
-  type OverworldCombatant,
-  type OverworldEncounterState,
-} from '../logic/OverworldCombat';
+  RPG_ELEMENT_META,
+  RPG_TARGET_SCOPE_LABELS,
+  type RpgActiveSkill,
+} from '../logic/RpgCharacterSystem';
+import type { ConsumableId } from '../logic/types';
 import type { UnitScreenAnchor } from '../render/OverworldFormationView';
 
 export interface OverworldCombatView {
   spawnId: string;
   enemyName: string;
-  previousState?: OverworldEncounterState;
-  state: OverworldEncounterState;
-  latestEvents: ClashEventLog[];
+  state: JrpgBattleState;
+  latestEvents: JrpgBattleEvent[];
   activeBuffBadges?: string[];
+  eventSeq: number;
 }
 
 export type FormationPlaybackCue =
@@ -35,7 +31,7 @@ export type FormationPlaybackCue =
   | { kind: 'highlight'; unitIds: string[] };
 
 export interface OverworldCombatOverlayCallbacks {
-  onSubmitPairs: (pairs: ClashPair[]) => void;
+  onSubmitCommand: (command: JrpgPlayerCommand) => void;
   onRetreat: () => void;
   onClose: () => void;
   onPlaybackCue?: (cue: FormationPlaybackCue) => void;
@@ -51,192 +47,127 @@ export interface OverworldCombatOverlayHandle {
   dispose: () => void;
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+type DockMode = 'MAIN' | 'SKILLS' | 'ITEMS' | 'TARGET_ENEMY' | 'TARGET_ALLY';
 
-const KIND_LABEL: Record<ClashSkillKind, string> = {
-  STRIKE: '攻',
-  GUARD: '防',
-  COUNTER: '反',
-};
+type PendingAction =
+  | { kind: 'ATTACK'; boost: number }
+  | { kind: 'SKILL'; skill: RpgActiveSkill; boost: number }
+  | { kind: 'ITEM'; itemId: ConsumableId };
 
-const RATING_COLOR: Record<MatchupRating, string> = {
-  ADVANTAGE: '#6ce6a8',
-  EVEN: '#f5c86b',
-  DISADVANTAGE: '#f47b72',
-};
+const CONSUMABLE_ORDER: readonly ConsumableId[] = [
+  'HERB_BANDAGE',
+  'HOT_COCOA',
+  'SMOKE_BOMB',
+  'POCKET_SPRING',
+];
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
 }
 
-function formatMoraleText(morale: number): string {
-  if (morale > 0) return `士气 +${morale}`;
-  if (morale < 0) return `士气 ${morale}`;
-  return '士气 0';
-}
-
-function renderDiamondDots(
-  parent: HTMLElement,
-  total: number,
-  remaining: number,
-  shattered = false,
-): void {
-  const wrap = document.createElement('span');
-  wrap.className = 'ow-diamonds';
-  for (let i = 0; i < total; i++) {
-    const dot = document.createElement('span');
-    const isIntact = i < remaining;
-    dot.className = `ow-diamond${isIntact ? ' is-intact' : ' is-broken'}${!isIntact && shattered ? ' is-shattered' : ''}`;
-    dot.textContent = isIntact ? '◆' : '◇';
-    wrap.appendChild(dot);
+function eventDurationMs(ev: JrpgBattleEvent): number {
+  switch (ev.type) {
+    case 'TURN_START':
+      return 340;
+    case 'ACTION_CAST':
+      return 380;
+    case 'WEAKNESS_HIT':
+      return 260;
+    case 'SHIELD_BREAK':
+      return 640;
+    case 'HIT':
+      return 360;
+    case 'HEAL':
+      return 420;
+    case 'STATUS_APPLY':
+      return 360;
+    case 'ENEMY_CHARGE':
+      return 600;
+    case 'UNIT_DEFEATED':
+      return 480;
+    case 'BATTLE_END':
+      return 560;
   }
-  parent.appendChild(wrap);
-}
-
-function createSvgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
-  return document.createElementNS(SVG_NS, tag);
-}
-
-function buildCurvePath(x1: number, y1: number, x2: number, y2: number, arch = -28): string {
-  const mx = (x1 + x2) * 0.5;
-  const my = (y1 + y2) * 0.5 + arch;
-  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-}
-
-function midPointOnQuad(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  arch = -28,
-): { x: number; y: number } {
-  const cx = (x1 + x2) * 0.5;
-  const cy = (y1 + y2) * 0.5 + arch;
-  return {
-    x: 0.25 * x1 + 0.5 * cx + 0.25 * x2,
-    y: 0.25 * y1 + 0.5 * cy + 0.25 * y2,
-  };
-}
-
-interface UnitPodRefs {
-  root: HTMLDivElement;
-  intentBtn: HTMLButtonElement | null;
-  nameEl: HTMLSpanElement;
-  tagEl: HTMLSpanElement;
-  hpFillEl: HTMLDivElement;
-  hpTextEl: HTMLSpanElement;
-  moraleEl: HTMLSpanElement;
-  floatLayer: HTMLDivElement;
-}
-
-interface SvgLinkRefs {
-  group: SVGGElement;
-  outline: SVGPathElement;
-  stroke: SVGPathElement;
-  pillGroup: SVGGElement;
-  pillRect: SVGRectElement;
-  pillText: SVGTextElement;
-  fromId: string;
-  toId: string;
-  arch: number;
-}
-
-function getEnemyIntentSkill(
-  state: OverworldEncounterState,
-  enemy: OverworldCombatant,
-): { skill: ClashSkill; targetAllyId: string } | null {
-  if (enemy.defeated) return null;
-  const intent = state.enemyIntents.find((it) => it.enemyId === enemy.id);
-  if (!intent) return null;
-  const skill = enemy.skills.find((s) => s.id === intent.skillId) ?? enemy.skills[0];
-  if (!skill) return null;
-  return { skill, targetAllyId: intent.targetAllyId };
-}
-
-function findUnitDisplay(
-  map: Record<string, PlaybackUnitDisplayState>,
-  id: string,
-  fallback?: string,
-): PlaybackUnitDisplayState | null {
-  return map[id] ?? (fallback ? map[fallback] ?? null : null);
 }
 
 /**
- * Stage 17B in-place overworld formation pairing lines & step-by-step clash playback overlay.
- * Portrait-first (390x844) + desktop friendly. Zero CSS blur filters.
+ * Stage 20B classic Octopath-style Break & Boost portrait-first (390x844) JRPG combat overlay.
+ * Reuses OverworldFormationView projected anchors for overhead enemy cards and floating callouts.
+ * Solid opaque pixel panels only.
  */
 export function mountOverworldCombatOverlay(
   container: HTMLElement,
   callbacks: OverworldCombatOverlayCallbacks,
 ): OverworldCombatOverlayHandle {
   const root = document.createElement('div');
-  root.className = 'ow-stage-root';
+  root.className = 'ow-stage-root jrpg-stage-root';
   root.style.display = 'none';
-
-  const svg = createSvgEl('svg');
-  svg.setAttribute('class', 'ow-clash-svg');
-  svg.setAttribute('xmlns', SVG_NS);
-  root.appendChild(svg);
 
   const anchorsLayer = document.createElement('div');
   anchorsLayer.className = 'ow-anchors-layer';
   root.appendChild(anchorsLayer);
 
   const topBar = document.createElement('div');
-  topBar.className = 'ow-top-bar';
+  topBar.className = 'ow-top-bar jrpg-top-bar';
+
   const topLeftCol = document.createElement('div');
-  topLeftCol.className = 'ow-top-left-col';
-  const topLeftPill = document.createElement('div');
-  topLeftPill.className = 'ow-round-pill';
+  topLeftCol.className = 'ow-top-left-col jrpg-top-left';
+  const roundPill = document.createElement('div');
+  roundPill.className = 'ow-round-pill';
+  const turnOrderStrip = document.createElement('div');
+  turnOrderStrip.className = 'jrpg-turn-order';
   const buffStrip = document.createElement('div');
   buffStrip.className = 'ow-buff-strip';
   buffStrip.style.display = 'none';
-  topLeftCol.append(topLeftPill, buffStrip);
+  topLeftCol.append(roundPill, turnOrderStrip, buffStrip);
 
-  const clashBannerWrap = document.createElement('div');
-  clashBannerWrap.className = 'ow-clash-banner-slot';
+  const bannerSlot = document.createElement('div');
+  bannerSlot.className = 'ow-clash-banner-slot';
+
   const playbackCtrls = document.createElement('div');
-  playbackCtrls.className = 'ow-playback-ctrls';
-
+  playbackCtrls.className = 'ow-playback-ctrls jrpg-playback-ctrls';
   const speedBtn = document.createElement('button');
   speedBtn.type = 'button';
   speedBtn.className = 'ow-ctrl-btn';
   speedBtn.textContent = '1×';
-
   const skipBtn = document.createElement('button');
   skipBtn.type = 'button';
   skipBtn.className = 'ow-ctrl-btn is-skip';
   skipBtn.textContent = '跳过';
-
   playbackCtrls.append(speedBtn, skipBtn);
-  topBar.append(topLeftCol, clashBannerWrap, playbackCtrls);
+
+  topBar.append(topLeftCol, bannerSlot, playbackCtrls);
   root.appendChild(topBar);
 
   const bottomDock = document.createElement('div');
-  bottomDock.className = 'ow-bottom-dock';
+  bottomDock.className = 'ow-bottom-dock jrpg-bottom-dock';
   root.appendChild(bottomDock);
 
   container.appendChild(root);
 
   let isOpenFlag = false;
   let currentView: OverworldCombatView | null = null;
-  let selectedAllyId = 'ally-pusher';
-  let selectedSkillId: string | null = null;
-  let pairsByAlly = new Map<string, ClashPair>();
+  let lastEventSeq = -1;
+  let latestAnchors: Record<string, UnitScreenAnchor> = {};
+
+  let dockMode: DockMode = 'MAIN';
+  let pendingAction: PendingAction | null = null;
+  let boostLevel = 0;
 
   let isPlaying = false;
-  let playbackFrames: ClashPlaybackFrame[] = [];
+  let playbackEvents: JrpgBattleEvent[] = [];
   let playbackIndex = 0;
   let playbackTimer: number | null = null;
   let speedMul: 1 | 2 = 1;
-  let endSfxPlayedForPlayback = false;
-  let lastRoundFingerprint = '';
-  let latestAnchors: Record<string, UnitScreenAnchor> = {};
-  let displaySnapshot: Record<string, PlaybackUnitDisplayState> = {};
+  let endSfxPlayed = false;
 
-  const unitPods = new Map<string, UnitPodRefs>();
-  let svgLinks: SvgLinkRefs[] = [];
-  const defeatedSignaled = new Set<string>();
+  interface PodRef {
+    el: HTMLDivElement;
+    floatLayer: HTMLDivElement;
+    card?: HTMLDivElement;
+    isEnemy: boolean;
+  }
+  const unitPods = new Map<string, PodRef>();
 
   const clearPlaybackTimer = () => {
     if (playbackTimer !== null) {
@@ -252,594 +183,384 @@ export function mountOverworldCombatOverlay(
     callbacks.onVisibilityChange?.(next);
   };
 
-  const getAliveAllies = (state: OverworldEncounterState) =>
-    state.allies.filter((u) => !u.defeated);
-
-  const getAliveEnemies = (state: OverworldEncounterState) =>
-    state.enemies.filter((u) => !u.defeated);
-
-  const ensureValidAllyAndSkill = (state: OverworldEncounterState) => {
-    const aliveAllies = getAliveAllies(state);
-    if (aliveAllies.length === 0) return;
-    let ally = aliveAllies.find((u) => u.id === selectedAllyId);
-    if (!ally) {
-      ally = aliveAllies[0];
-      selectedAllyId = ally.id;
-    }
-    const existingPair = pairsByAlly.get(ally.id);
-    if (existingPair && ally.skills.some((s) => s.id === existingPair.attackerSkillId)) {
-      selectedSkillId = existingPair.attackerSkillId;
-    } else if (!selectedSkillId || !ally.skills.some((s) => s.id === selectedSkillId)) {
-      selectedSkillId = ally.skills[0]?.id ?? null;
-    }
+  const getActiveAlly = (state: JrpgBattleState): JrpgAllyUnit | null => {
+    if (state.status !== 'ONGOING') return null;
+    const found = state.allies.find((a) => a.id === state.activeUnitId && !a.defeated);
+    return found ?? null;
   };
 
-  const emitActiveHighlight = () => {
-    if (!currentView || isPlaying || currentView.state.status !== 'ONGOING') {
-      callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: [] });
-      return;
-    }
-    const ids: string[] = [selectedAllyId];
-    const pair = pairsByAlly.get(selectedAllyId);
-    if (pair) ids.push(pair.defenderId);
-    callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: ids });
+  const getMaxBoostFor = (ally: JrpgAllyUnit | null): number => {
+    if (!ally) return 0;
+    return Math.max(0, Math.min(JRPG_MAX_BOOST, ally.bp));
   };
 
-  const seedDefaultPairs = (state: OverworldEncounterState) => {
-    pairsByAlly.clear();
-    const recommended = recommendSmartClashPairs(state);
-    for (const pair of recommended) {
-      pairsByAlly.set(pair.attackerId, pair);
-    }
-    ensureValidAllyAndSkill(state);
-  };
-
-  const getCompletedPairs = (state: OverworldEncounterState): ClashPair[] => {
-    const aliveAllies = getAliveAllies(state);
-    const aliveEnemies = getAliveEnemies(state);
-    if (aliveAllies.length === 0 || aliveEnemies.length === 0) return [];
-
-    const fallbackList = recommendSmartClashPairs(state);
-    const result: ClashPair[] = [];
-    const claimedEnemyIds = new Set<string>();
-
-    for (const ally of aliveAllies) {
-      const chosen = pairsByAlly.get(ally.id);
-      if (
-        chosen &&
-        aliveEnemies.some((e) => e.id === chosen.defenderId) &&
-        ally.skills.some((s) => s.id === chosen.attackerSkillId)
-      ) {
-        const isFirst = !claimedEnemyIds.has(chosen.defenderId);
-        claimedEnemyIds.add(chosen.defenderId);
-        const enemy = aliveEnemies.find((e) => e.id === chosen.defenderId)!;
-        const intent = getEnemyIntentSkill(state, enemy);
-        result.push({
-          attackerId: ally.id,
-          attackerSkillId: chosen.attackerSkillId,
-          defenderId: chosen.defenderId,
-          defenderSkillId: isFirst ? intent?.skill.id ?? enemy.skills[0]?.id : null,
-        });
-      } else {
-        const fb = fallbackList.find((p) => p.attackerId === ally.id);
-        if (fb) {
-          const isFirst = !claimedEnemyIds.has(fb.defenderId);
-          claimedEnemyIds.add(fb.defenderId);
-          result.push({
-            ...fb,
-            defenderSkillId: isFirst ? fb.defenderSkillId : null,
-          });
-        }
-      }
-    }
-    return result;
-  };
-
-  const bindAllyToEnemy = (enemyId: string) => {
-    if (!currentView || isPlaying || currentView.state.status !== 'ONGOING') return;
-    const state = currentView.state;
-    const ally = getAliveAllies(state).find((u) => u.id === selectedAllyId);
-    const enemy = getAliveEnemies(state).find((u) => u.id === enemyId);
-    if (!ally || !enemy) return;
-
-    const skill = ally.skills.find((s) => s.id === selectedSkillId) ?? ally.skills[0];
-    if (!skill) return;
-
-    const intent = getEnemyIntentSkill(state, enemy);
-    pairsByAlly.set(ally.id, {
-      attackerId: ally.id,
-      attackerSkillId: skill.id,
-      defenderId: enemy.id,
-      defenderSkillId: intent?.skill.id ?? enemy.skills[0]?.id,
-    });
-
-    // Advance selection conveniently if another alive ally is unpaired
-    const nextUnpaired = getAliveAllies(state).find((u) => !pairsByAlly.has(u.id));
-    if (nextUnpaired) {
-      selectedAllyId = nextUnpaired.id;
-      selectedSkillId = nextUnpaired.skills[0]?.id ?? null;
-    }
-
-    callbacks.onSfx?.('ui_click');
-    renderAll();
-  };
-
-  const buildUnitPods = (state: OverworldEncounterState) => {
-    anchorsLayer.innerHTML = '';
-    unitPods.clear();
-
-    const makePod = (unit: OverworldCombatant) => {
-      const pod = document.createElement('div');
-      pod.className = `ow-unit-pod${unit.team === 'ENEMY' ? ' is-enemy' : ' is-ally'}`;
-
-      const floatLayer = document.createElement('div');
-      floatLayer.className = 'ow-float-layer';
-      pod.appendChild(floatLayer);
-
-      let intentBtn: HTMLButtonElement | null = null;
-      if (unit.team === 'ENEMY') {
-        intentBtn = document.createElement('button');
-        intentBtn.type = 'button';
-        intentBtn.className = 'ow-intent-btn';
-        intentBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          bindAllyToEnemy(unit.id);
-        });
-        pod.appendChild(intentBtn);
-      }
-
-      const plate = document.createElement('div');
-      plate.className = 'ow-unit-plate';
-
-      const headRow = document.createElement('div');
-      headRow.className = 'ow-plate-head';
-      const nameEl = document.createElement('span');
-      nameEl.className = 'ow-plate-name';
-      nameEl.textContent = unit.name;
-      const tagEl = document.createElement('span');
-      tagEl.className = 'ow-plate-tag';
-      headRow.append(nameEl, tagEl);
-
-      const hpTrack = document.createElement('div');
-      hpTrack.className = 'ow-hp-track';
-      const hpFillEl = document.createElement('div');
-      hpFillEl.className = 'ow-hp-fill';
-      hpTrack.appendChild(hpFillEl);
-
-      const footRow = document.createElement('div');
-      footRow.className = 'ow-plate-foot';
-      const hpTextEl = document.createElement('span');
-      hpTextEl.className = 'ow-hp-text';
-      const moraleEl = document.createElement('span');
-      moraleEl.className = 'ow-morale-pill';
-      footRow.append(hpTextEl, moraleEl);
-
-      plate.append(headRow, hpTrack, footRow);
-      pod.appendChild(plate);
-      anchorsLayer.appendChild(pod);
-
-      unitPods.set(unit.id, {
-        root: pod,
-        intentBtn,
-        nameEl,
-        tagEl,
-        hpFillEl,
-        hpTextEl,
-        moraleEl,
-        floatLayer,
-      });
-    };
-
-    for (const ally of state.allies) makePod(ally);
-    for (const enemy of state.enemies) makePod(enemy);
-  };
-
-  const syncUnitPods = (state: OverworldEncounterState) => {
-    const activeFrame = isPlaying ? playbackFrames[playbackIndex] : undefined;
-
-    for (const unit of [...state.allies, ...state.enemies]) {
-      const pod = unitPods.get(unit.id);
-      if (!pod) continue;
-      const disp = findUnitDisplay(displaySnapshot, unit.id) ?? {
-        id: unit.id,
-        name: unit.name,
-        team: unit.team,
-        hp: unit.hp,
-        maxHp: unit.maxHp,
-        morale: unit.morale,
-        staggered: unit.staggered,
-        defeated: unit.defeated,
-      };
-
-      pod.root.classList.toggle('is-defeated', disp.defeated);
-      pod.root.classList.toggle('is-selected', !isPlaying && unit.id === selectedAllyId);
-      pod.root.classList.toggle(
-        'is-active-clash',
-        Boolean(
-          isPlaying &&
-            activeFrame &&
-            (activeFrame.attackerId === unit.id || activeFrame.defenderId === unit.id),
-        ),
-      );
-
-      pod.nameEl.textContent = disp.name;
-      if (disp.defeated) {
-        pod.tagEl.textContent = '退场';
-        pod.tagEl.className = 'ow-plate-tag is-defeat';
-      } else if (disp.staggered) {
-        pod.tagEl.textContent = '失衡';
-        pod.tagEl.className = 'ow-plate-tag is-stagger';
-      } else {
-        pod.tagEl.textContent = '';
-        pod.tagEl.className = 'ow-plate-tag';
-      }
-
-      const ratio = disp.maxHp > 0 ? clamp(disp.hp / disp.maxHp, 0, 1) : 0;
-      pod.hpFillEl.style.width = `${(ratio * 100).toFixed(1)}%`;
-      pod.hpFillEl.className = `ow-hp-fill${unit.team === 'ENEMY' ? ' is-enemy' : ' is-ally'}${ratio <= 0.3 ? ' is-low' : ''}`;
-      pod.hpTextEl.textContent = `${disp.hp}/${disp.maxHp}`;
-
-      pod.moraleEl.textContent = formatMoraleText(disp.morale);
-      pod.moraleEl.className = `ow-morale-pill${disp.morale > 0 ? ' is-pos' : disp.morale < 0 ? ' is-neg' : ''}`;
-
-      if (pod.intentBtn && unit.team === 'ENEMY') {
-        const intentInfo = !disp.defeated && !isPlaying ? getEnemyIntentSkill(state, unit) : null;
-        if (!intentInfo) {
-          pod.intentBtn.style.display = 'none';
-        } else {
-          pod.intentBtn.style.display = 'flex';
-          pod.intentBtn.innerHTML = '';
-          const pwr = computeClashPower(unit, intentInfo.skill, intentInfo.skill.segments);
-          const targetName =
-            state.allies.find((a) => a.id === intentInfo.targetAllyId)?.name ?? '';
-          const top = document.createElement('div');
-          top.className = 'ow-intent-top';
-          const sName = document.createElement('span');
-          sName.className = 'ow-intent-name';
-          sName.textContent = intentInfo.skill.name;
-          renderDiamondDots(top, intentInfo.skill.segments, intentInfo.skill.segments);
-          top.prepend(sName);
-
-          const sub = document.createElement('div');
-          sub.className = 'ow-intent-sub';
-          sub.textContent = `威力 ${pwr} · → ${targetName}`;
-
-          pod.intentBtn.append(top, sub);
-          const pairedCount = Array.from(pairsByAlly.values()).filter(
-            (p) => p.defenderId === unit.id,
-          ).length;
-          pod.intentBtn.classList.toggle('is-targeted', pairedCount > 0);
-        }
-      }
-    }
-  };
-
-  const spawnFloatCallout = (unitId: string, text: string, tone: 'damage' | 'morale-pos' | 'morale-neg' | 'stagger') => {
+  const spawnFloatCallout = (
+    unitId: string,
+    text: string,
+    tone: 'damage' | 'weak' | 'break' | 'heal' | 'status' | 'charge',
+  ) => {
     const pod = unitPods.get(unitId);
     if (!pod) return;
     const tag = document.createElement('div');
-    tag.className = `ow-float-tag is-${tone}`;
+    tag.className = `ow-float-tag jrpg-float is-${tone}`;
     tag.textContent = text;
     pod.floatLayer.appendChild(tag);
-    window.setTimeout(() => tag.remove(), Math.max(420, 760 / speedMul));
+    window.setTimeout(() => {
+      tag.remove();
+    }, 820);
   };
 
-  const rebuildSvgLinks = (state: OverworldEncounterState) => {
-    svg.innerHTML = '';
-    svgLinks = [];
-    if (isPlaying || state.status !== 'ONGOING') return;
-
-    const claimedEnemyIds = new Set<string>();
-    const aliveAllies = getAliveAllies(state);
-    const aliveEnemies = getAliveEnemies(state);
-
-    // Draw player-configured pairing lines first
-    let pairIdx = 0;
-    for (const ally of aliveAllies) {
-      const pair = pairsByAlly.get(ally.id);
-      if (!pair) continue;
-      const enemy = aliveEnemies.find((e) => e.id === pair.defenderId);
-      const allySkill = ally.skills.find((s) => s.id === pair.attackerSkillId);
-      if (!enemy || !allySkill) continue;
-
-      const isPrimaryClash = !claimedEnemyIds.has(enemy.id);
-      claimedEnemyIds.add(enemy.id);
-      const intent = getEnemyIntentSkill(state, enemy);
-      const preview = previewClashMatchup(
-        ally,
-        allySkill,
-        enemy,
-        isPrimaryClash ? intent?.skill ?? enemy.skills[0] ?? null : null,
-      );
-      const color = RATING_COLOR[preview.rating];
-
-      const group = createSvgEl('g');
-      const outline = createSvgEl('path');
-      outline.setAttribute('fill', 'none');
-      outline.setAttribute('stroke', 'rgba(10, 14, 22, 0.82)');
-      outline.setAttribute('stroke-width', '5.5');
-      outline.setAttribute('stroke-linecap', 'round');
-
-      const stroke = createSvgEl('path');
-      stroke.setAttribute('fill', 'none');
-      stroke.setAttribute('stroke', color);
-      stroke.setAttribute('stroke-width', '3');
-      stroke.setAttribute('stroke-linecap', 'round');
-
-      const pillGroup = createSvgEl('g');
-      const pillTextLabel = preview.unopposed
-        ? `${preview.label} · 直击`
-        : `${preview.label} ${preview.allyPower}:${preview.enemyPower}`;
-      const pillW = preview.unopposed ? 70 : 66;
-      const pillRect = createSvgEl('rect');
-      pillRect.setAttribute('x', (-pillW / 2).toFixed(1));
-      pillRect.setAttribute('y', '-10');
-      pillRect.setAttribute('width', `${pillW}`);
-      pillRect.setAttribute('height', '20');
-      pillRect.setAttribute('rx', '10');
-      pillRect.setAttribute('fill', '#131926');
-      pillRect.setAttribute('stroke', color);
-      pillRect.setAttribute('stroke-width', '1.5');
-
-      const pillText = createSvgEl('text');
-      pillText.setAttribute('text-anchor', 'middle');
-      pillText.setAttribute('dominant-baseline', 'central');
-      pillText.setAttribute('fill', color);
-      pillText.setAttribute('font-size', '10.5');
-      pillText.setAttribute('font-weight', '700');
-      pillText.textContent = pillTextLabel;
-
-      pillGroup.append(pillRect, pillText);
-      group.append(outline, stroke, pillGroup);
-      svg.appendChild(group);
-
-      svgLinks.push({
-        group,
-        outline,
-        stroke,
-        pillGroup,
-        pillRect,
-        pillText,
-        fromId: ally.id,
-        toId: enemy.id,
-        arch: pairIdx % 2 === 0 ? -34 : 18,
-      });
-      pairIdx += 1;
-    }
-
-    // Draw subtle dashed warning lines for uncovered enemy intents
-    for (const enemy of aliveEnemies) {
-      if (claimedEnemyIds.has(enemy.id)) continue;
-      const intent = getEnemyIntentSkill(state, enemy);
-      if (!intent) continue;
-      const target = aliveAllies.find((a) => a.id === intent.targetAllyId);
-      if (!target) continue;
-
-      const group = createSvgEl('g');
-      const outline = createSvgEl('path');
-      outline.setAttribute('fill', 'none');
-      outline.setAttribute('stroke', 'rgba(10, 14, 22, 0.5)');
-      outline.setAttribute('stroke-width', '3.5');
-      outline.setAttribute('stroke-dasharray', '5 5');
-
-      const stroke = createSvgEl('path');
-      stroke.setAttribute('fill', 'none');
-      stroke.setAttribute('stroke', 'rgba(244, 123, 114, 0.72)');
-      stroke.setAttribute('stroke-width', '1.8');
-      stroke.setAttribute('stroke-dasharray', '5 5');
-
-      const pillGroup = createSvgEl('g');
-      const pillRect = createSvgEl('rect');
-      pillRect.setAttribute('x', '-26');
-      pillRect.setAttribute('y', '-9');
-      pillRect.setAttribute('width', '52');
-      pillRect.setAttribute('height', '18');
-      pillRect.setAttribute('rx', '9');
-      pillRect.setAttribute('fill', '#2a1518');
-      pillRect.setAttribute('stroke', '#f47b72');
-      pillRect.setAttribute('stroke-width', '1');
-      const pillText = createSvgEl('text');
-      pillText.setAttribute('text-anchor', 'middle');
-      pillText.setAttribute('dominant-baseline', 'central');
-      pillText.setAttribute('fill', '#ffd0cb');
-      pillText.setAttribute('font-size', '9.5');
-      pillText.textContent = '未拦截';
-      pillGroup.append(pillRect, pillText);
-      group.append(outline, stroke, pillGroup);
-      svg.appendChild(group);
-
-      svgLinks.push({
-        group,
-        outline,
-        stroke,
-        pillGroup,
-        pillRect,
-        pillText,
-        fromId: enemy.id,
-        toId: target.id,
-        arch: 24,
-      });
-    }
-  };
-
-  const positionAnchoredElements = () => {
+  const positionPods = () => {
     const vw = window.innerWidth || 390;
     const vh = window.innerHeight || 844;
-    const isNarrow = vw < 480;
-    const padX = isNarrow ? 58 : 78;
-    const minY = isNarrow ? 86 : 74;
-    const maxY = isPlaying ? vh - 96 : vh - 248;
-
-    const chestPos = new Map<string, { x: number; y: number; visible: boolean }>();
-
     for (const [unitId, pod] of unitPods.entries()) {
-      const a = latestAnchors[unitId];
-      if (!a || !a.visible) {
-        pod.root.style.opacity = '0';
+      const anchor = latestAnchors[unitId];
+      if (!anchor || !anchor.visible) {
+        pod.el.style.opacity = '0';
         continue;
       }
-      pod.root.style.opacity = '1';
-      const clampedX = clamp(a.headX, padX, Math.max(padX, vw - padX));
-      const clampedY = clamp(a.headY - 8, minY, Math.max(minY, maxY));
-      pod.root.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
-
-      chestPos.set(unitId, {
-        x: clamp(a.chestX, 24, Math.max(24, vw - 24)),
-        y: clamp(a.chestY, 44, Math.max(44, vh - 44)),
-        visible: true,
-      });
-    }
-
-    svg.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
-    for (const link of svgLinks) {
-      const p1 = chestPos.get(link.fromId);
-      const p2 = chestPos.get(link.toId);
-      if (!p1 || !p2) {
-        link.group.style.display = 'none';
-        continue;
-      }
-      link.group.style.display = '';
-      const d = buildCurvePath(p1.x, p1.y, p2.x, p2.y, link.arch);
-      link.outline.setAttribute('d', d);
-      link.stroke.setAttribute('d', d);
-      const mid = midPointOnQuad(p1.x, p1.y, p2.x, p2.y, link.arch);
-      link.pillGroup.setAttribute(
-        'transform',
-        `translate(${clamp(mid.x, 42, Math.max(42, vw - 42)).toFixed(1)}, ${clamp(mid.y, 68, Math.max(68, vh - 210)).toFixed(1)})`,
-      );
+      const x = clamp(anchor.headX, pod.isEnemy ? 74 : 50, Math.max(74, vw - (pod.isEnemy ? 74 : 50)));
+      const y = clamp(anchor.headY - (pod.isEnemy ? 18 : 6), 88, Math.max(120, vh - 270));
+      pod.el.style.opacity = '1';
+      pod.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
   };
 
-  const renderTopBanner = () => {
-    if (!currentView) return;
-    const { state } = currentView;
-    const statusLabel =
+  const ensureUnitPods = (state: JrpgBattleState) => {
+    const expectedIds = new Set<string>([
+      ...state.allies.map((a) => a.id),
+      ...state.enemies.map((e) => e.id),
+    ]);
+    let mismatch = expectedIds.size !== unitPods.size;
+    if (!mismatch) {
+      for (const id of expectedIds) {
+        if (!unitPods.has(id)) {
+          mismatch = true;
+          break;
+        }
+      }
+    }
+    if (!mismatch) return;
+
+    anchorsLayer.innerHTML = '';
+    unitPods.clear();
+
+    for (const ally of state.allies) {
+      const el = document.createElement('div');
+      el.className = 'ow-unit-pod jrpg-ally-anchor';
+      const floatLayer = document.createElement('div');
+      floatLayer.className = 'ow-float-layer';
+      el.appendChild(floatLayer);
+      anchorsLayer.appendChild(el);
+      unitPods.set(ally.id, { el, floatLayer, isEnemy: false });
+    }
+
+    for (const enemy of state.enemies) {
+      const el = document.createElement('div');
+      el.className = 'ow-unit-pod jrpg-enemy-pod';
+      const floatLayer = document.createElement('div');
+      floatLayer.className = 'ow-float-layer';
+      const card = document.createElement('div');
+      card.className = 'jrpg-enemy-card';
+      card.addEventListener('click', () => {
+        if (isPlaying || !currentView) return;
+        const liveEnemy = currentView.state.enemies.find((x) => x.id === enemy.id);
+        if (!liveEnemy || liveEnemy.defeated) return;
+        if (dockMode === 'TARGET_ENEMY' && pendingAction) {
+          commitPendingOnTarget(enemy.id);
+        } else {
+          const activeAlly = getActiveAlly(currentView.state);
+          if (activeAlly && dockMode === 'MAIN') {
+            callbacks.onSfx?.('ui_click');
+            const clamped = Math.min(boostLevel, getMaxBoostFor(activeAlly));
+            boostLevel = 0;
+            callbacks.onSubmitCommand({
+              type: 'ATTACK',
+              targetId: enemy.id,
+              boost: clamped,
+            });
+          }
+        }
+      });
+      el.append(floatLayer, card);
+      anchorsLayer.appendChild(el);
+      unitPods.set(enemy.id, { el, floatLayer, card, isEnemy: true });
+    }
+  };
+
+  const renderEnemyCards = (state: JrpgBattleState) => {
+    const targetingEnemy = !isPlaying && dockMode === 'TARGET_ENEMY';
+    for (const enemy of state.enemies) {
+      const pod = unitPods.get(enemy.id);
+      if (!pod || !pod.card) continue;
+      pod.el.classList.toggle('is-defeated', enemy.defeated);
+      pod.card.className = `jrpg-enemy-card${enemy.broken ? ' is-broken' : ''}${enemy.charging ? ' is-charging' : ''}${targetingEnemy && !enemy.defeated ? ' is-targetable' : ''}`;
+      pod.card.innerHTML = '';
+
+      const head = document.createElement('div');
+      head.className = 'jrpg-enemy-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'jrpg-enemy-name';
+      nameEl.textContent = enemy.name;
+
+      const shieldBadge = document.createElement('span');
+      shieldBadge.className = `jrpg-shield-badge${enemy.broken ? ' is-broken' : ''}`;
+      shieldBadge.textContent = enemy.broken ? 'BREAK!' : `🛡 ${enemy.shields}`;
+      head.append(nameEl, shieldBadge);
+      pod.card.appendChild(head);
+
+      if (enemy.charging && !enemy.defeated) {
+        const ch = document.createElement('div');
+        ch.className = 'jrpg-charge-pill';
+        ch.textContent = '⚡ 高压蓄力';
+        pod.card.appendChild(ch);
+      }
+
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'ow-hp-track';
+      const hpFill = document.createElement('div');
+      const pct = enemy.maxHp > 0 ? clamp((enemy.hp / enemy.maxHp) * 100, 0, 100) : 0;
+      hpFill.className = `ow-hp-fill is-enemy${pct <= 28 ? ' is-low' : ''}`;
+      hpFill.style.width = `${pct.toFixed(1)}%`;
+      hpTrack.appendChild(hpFill);
+      pod.card.appendChild(hpTrack);
+
+      const foot = document.createElement('div');
+      foot.className = 'jrpg-enemy-foot';
+      const hpText = document.createElement('span');
+      hpText.className = 'ow-hp-text';
+      hpText.textContent = enemy.defeated ? '已击败' : `${enemy.hp}/${enemy.maxHp}`;
+
+      const weakRow = document.createElement('div');
+      weakRow.className = 'jrpg-weak-row';
+      for (const elTag of enemy.weaknesses) {
+        const em = RPG_ELEMENT_META[elTag];
+        const tag = document.createElement('span');
+        tag.className = `rpg-elem-badge jrpg-weak-tag ${em.cssClass}`;
+        tag.textContent = em.shortLabel;
+        weakRow.appendChild(tag);
+      }
+      foot.append(hpText, weakRow);
+      pod.card.appendChild(foot);
+
+      const statusBits: string[] = [];
+      if (enemy.defDownTurns > 0) statusBits.push(`破甲${enemy.defDownTurns}`);
+      if (enemy.defUpTurns > 0) statusBits.push(`硬化${enemy.defUpTurns}`);
+      if (enemy.atkDownTurns > 0) statusBits.push(`烟雾${enemy.atkDownTurns}`);
+      if (statusBits.length > 0 && !enemy.defeated) {
+        const stRow = document.createElement('div');
+        stRow.className = 'jrpg-status-row';
+        for (const s of statusBits) {
+          const sp = document.createElement('span');
+          sp.className = 'jrpg-status-chip';
+          sp.textContent = s;
+          stRow.appendChild(sp);
+        }
+        pod.card.appendChild(stRow);
+      }
+    }
+  };
+
+  const getUnitShortName = (state: JrpgBattleState, id: string): string => {
+    const a = state.allies.find((x) => x.id === id);
+    if (a) return a.name;
+    const e = state.enemies.find((x) => x.id === id);
+    return e ? e.name.slice(0, 4) : id;
+  };
+
+  const renderTopBar = (state: JrpgBattleState) => {
+    roundPill.textContent =
       state.status === 'ONGOING'
-        ? `第 ${state.round} 回合`
+        ? `R${state.round}`
         : state.status === 'VICTORY'
           ? '胜利'
           : state.status === 'DEFEAT'
             ? '受挫'
-            : '已撤退';
-    topLeftPill.textContent = `${currentView.enemyName} · ${isPlaying ? '交锋中' : statusLabel}`;
+            : '撤退';
 
-    const activeBadges = currentView.activeBuffBadges ?? [];
+    turnOrderStrip.innerHTML = '';
+    if (state.status === 'ONGOING') {
+      const remaining = state.turnOrder.slice(state.turnCursor, state.turnCursor + 5);
+      remaining.forEach((uid, idx) => {
+        const isAlly = state.allies.some((a) => a.id === uid);
+        const chip = document.createElement('span');
+        chip.className = `jrpg-order-chip${isAlly ? ' is-ally' : ' is-enemy'}${idx === 0 ? ' is-now' : ''}`;
+        chip.textContent = getUnitShortName(state, uid);
+        turnOrderStrip.appendChild(chip);
+      });
+    }
+
+    const badges = currentView?.activeBuffBadges ?? [];
     buffStrip.innerHTML = '';
-    if (activeBadges.length > 0 && state.status === 'ONGOING') {
+    if (badges.length > 0 && state.status === 'ONGOING' && !isPlaying) {
       buffStrip.style.display = 'flex';
-      for (const text of activeBadges) {
+      for (const b of badges.slice(0, 3)) {
         const chip = document.createElement('span');
         chip.className = 'ow-buff-badge';
-        chip.textContent = `✦ ${text}`;
+        chip.textContent = `✦ ${b}`;
         buffStrip.appendChild(chip);
       }
     } else {
       buffStrip.style.display = 'none';
     }
 
-    playbackCtrls.style.display = isPlaying ? 'flex' : 'none';
     speedBtn.textContent = `${speedMul}×`;
-    clashBannerWrap.innerHTML = '';
+    skipBtn.style.display = isPlaying ? 'inline-flex' : 'none';
+    playbackCtrls.style.display = 'flex';
 
-    if (!isPlaying) return;
-    const frame = playbackFrames[playbackIndex];
-    if (!frame) return;
-
-    const banner = document.createElement('div');
-    banner.className = `ow-clash-banner is-${frame.kind.toLowerCase()}`;
-
-    if (frame.kind === 'CLASH_EXCHANGE' && frame.attackerId && frame.defenderId) {
-      const atkName = displaySnapshot[frame.attackerId]?.name ?? frame.attackerId;
-      const defName = displaySnapshot[frame.defenderId]?.name ?? frame.defenderId;
-
-      const vsRow = document.createElement('div');
-      vsRow.className = 'ow-vs-row';
-
-      const atkSide = document.createElement('div');
-      atkSide.className = `ow-vs-side is-ally${frame.clashResult === 'ATTACKER_WIN' ? ' is-win' : frame.shatteredUnitId === frame.attackerId ? ' is-lose' : ''}`;
-      const atkMeta = document.createElement('div');
-      atkMeta.className = 'ow-vs-meta';
-      atkMeta.textContent = `${atkName} ${frame.attackerPower ?? 0}`;
-      atkSide.appendChild(atkMeta);
-      renderDiamondDots(
-        atkSide,
-        Math.max(frame.attackerSegmentsBefore ?? 1, frame.attackerSegmentsAfter ?? 0),
-        frame.attackerSegmentsAfter ?? 0,
-        frame.shatteredUnitId === frame.attackerId,
-      );
-
-      const vsMid = document.createElement('span');
-      vsMid.className = 'ow-vs-emblem';
-      vsMid.textContent = 'VS';
-
-      const defSide = document.createElement('div');
-      defSide.className = `ow-vs-side is-enemy${frame.clashResult === 'DEFENDER_WIN' ? ' is-win' : frame.shatteredUnitId === frame.defenderId ? ' is-lose' : ''}`;
-      const defMeta = document.createElement('div');
-      defMeta.className = 'ow-vs-meta';
-      defMeta.textContent = `${frame.defenderPower ?? 0} ${defName}`;
-      defSide.appendChild(defMeta);
-      renderDiamondDots(
-        defSide,
-        Math.max(frame.defenderSegmentsBefore ?? 1, frame.defenderSegmentsAfter ?? 0),
-        frame.defenderSegmentsAfter ?? 0,
-        frame.shatteredUnitId === frame.defenderId,
-      );
-
-      vsRow.append(atkSide, vsMid, defSide);
-      banner.appendChild(vsRow);
+    bannerSlot.innerHTML = '';
+    if (isPlaying) {
+      const ev = playbackEvents[playbackIndex];
+      if (ev && 'label' in ev && ev.label) {
+        const banner = document.createElement('div');
+        banner.className = `ow-clash-banner jrpg-event-banner is-${ev.type.toLowerCase()}`;
+        banner.textContent = ev.label;
+        bannerSlot.appendChild(banner);
+      }
     }
-
-    const head = document.createElement('div');
-    head.className = 'ow-banner-headline';
-    head.textContent = frame.headline;
-    banner.appendChild(head);
-
-    if (frame.subline) {
-      const sub = document.createElement('div');
-      sub.className = 'ow-banner-subline';
-      sub.textContent = frame.subline;
-      banner.appendChild(sub);
-    }
-
-    clashBannerWrap.appendChild(banner);
   };
 
-  const renderBottomDock = () => {
-    bottomDock.innerHTML = '';
-    if (!currentView) return;
-    const { state } = currentView;
+  const commitPendingOnTarget = (targetId: string) => {
+    if (!pendingAction) return;
+    callbacks.onSfx?.('ui_click');
+    const action = pendingAction;
+    pendingAction = null;
+    dockMode = 'MAIN';
+    boostLevel = 0;
 
-    if (isPlaying) {
-      const bar = document.createElement('div');
-      bar.className = 'ow-playback-status';
-      bar.textContent = `交锋演出 ${playbackIndex + 1}/${playbackFrames.length} · 点击右上角可切换 ${speedMul === 1 ? '2×' : '1×'} 或跳过`;
-      bottomDock.appendChild(bar);
-      return;
+    if (action.kind === 'ATTACK') {
+      callbacks.onSubmitCommand({
+        type: 'ATTACK',
+        targetId,
+        boost: action.boost,
+      });
+    } else if (action.kind === 'SKILL') {
+      callbacks.onSubmitCommand({
+        type: 'SKILL',
+        skillId: action.skill.id,
+        targetId,
+        boost: action.boost,
+      });
+    } else if (action.kind === 'ITEM') {
+      callbacks.onSubmitCommand({
+        type: 'ITEM',
+        itemId: action.itemId,
+        targetId,
+      });
     }
+  };
 
-    if (state.status !== 'ONGOING') {
+  const renderAllyRow = (state: JrpgBattleState, activeAlly: JrpgAllyUnit | null): HTMLElement => {
+    const row = document.createElement('div');
+    row.className = 'jrpg-ally-row';
+    const targetingAlly = !isPlaying && dockMode === 'TARGET_ALLY';
+
+    for (const ally of state.allies) {
+      const isActive = !isPlaying && activeAlly?.id === ally.id;
+      const canTargetDefeated =
+        pendingAction?.kind === 'ITEM' && pendingAction.itemId === 'HERB_BANDAGE';
+      const targetable = targetingAlly && (!ally.defeated || canTargetDefeated);
+
+      const card = document.createElement('div');
+      card.className = `jrpg-ally-card${isActive ? ' is-active' : ''}${ally.defeated ? ' is-defeated' : ''}${targetable ? ' is-targetable' : ''}`;
+      if (targetable) {
+        card.addEventListener('click', () => commitPendingOnTarget(ally.id));
+      }
+
+      const head = document.createElement('div');
+      head.className = 'jrpg-ally-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'jrpg-ally-name';
+      nameEl.textContent = `${ally.name}`;
+      const bpPips = document.createElement('div');
+      bpPips.className = 'jrpg-bp-pips';
+      const spendPreview = isActive ? Math.min(boostLevel, ally.bp) : 0;
+      for (let i = 0; i < ally.maxBp; i++) {
+        const pip = document.createElement('span');
+        const filled = i < ally.bp;
+        const spending = filled && i >= ally.bp - spendPreview;
+        pip.className = `jrpg-bp-pip${filled ? ' is-filled' : ''}${spending ? ' is-spending' : ''}`;
+        bpPips.appendChild(pip);
+      }
+      head.append(nameEl, bpPips);
+
+      const hpLine = document.createElement('div');
+      hpLine.className = 'jrpg-vital-line';
+      hpLine.innerHTML = `<span class="jrpg-vital-k">HP</span><span class="jrpg-vital-v">${ally.hp}/${ally.maxHp}</span>`;
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'ow-hp-track';
+      const hpFill = document.createElement('div');
+      const hpPct = ally.maxHp > 0 ? clamp((ally.hp / ally.maxHp) * 100, 0, 100) : 0;
+      hpFill.className = `ow-hp-fill is-ally${hpPct <= 30 ? ' is-low' : ''}`;
+      hpFill.style.width = `${hpPct.toFixed(1)}%`;
+      hpTrack.appendChild(hpFill);
+
+      const spLine = document.createElement('div');
+      spLine.className = 'jrpg-vital-line';
+      spLine.innerHTML = `<span class="jrpg-vital-k">SP</span><span class="jrpg-vital-v">${ally.sp}/${ally.maxSp}</span>`;
+      const spTrack = document.createElement('div');
+      spTrack.className = 'jrpg-sp-track';
+      const spFill = document.createElement('div');
+      const spPct = ally.maxSp > 0 ? clamp((ally.sp / ally.maxSp) * 100, 0, 100) : 0;
+      spFill.className = 'jrpg-sp-fill';
+      spFill.style.width = `${spPct.toFixed(1)}%`;
+      spTrack.appendChild(spFill);
+
+      card.append(head, hpLine, hpTrack, spLine, spTrack);
+
+      const pills: string[] = [];
+      if (ally.defending) pills.push('防');
+      if (ally.guardStanceTurns > 0) pills.push(`护${ally.guardStanceTurns}`);
+      if (ally.atkUpTurns > 0) pills.push(`攻+${ally.atkUpTurns}`);
+      if (ally.priorityNextRound) pills.push('先');
+      if (pills.length > 0) {
+        const stRow = document.createElement('div');
+        stRow.className = 'jrpg-status-row';
+        for (const p of pills) {
+          const sp = document.createElement('span');
+          sp.className = 'jrpg-status-chip is-ally';
+          sp.textContent = p;
+          stRow.appendChild(sp);
+        }
+        card.appendChild(stRow);
+      }
+
+      row.appendChild(card);
+    }
+    return row;
+  };
+
+  const renderBottomDock = (state: JrpgBattleState) => {
+    bottomDock.innerHTML = '';
+
+    if (state.status !== 'ONGOING' && !isPlaying) {
       const strip = document.createElement('div');
       strip.className = `ow-settlement-bar is-${state.status.toLowerCase()}`;
 
-      const textCol = document.createElement('div');
-      textCol.className = 'ow-settlement-text';
+      const col = document.createElement('div');
+      col.className = 'ow-settlement-text';
       const title = document.createElement('div');
       title.className = 'ow-settlement-title';
       title.textContent =
         state.status === 'VICTORY'
-          ? '交锋胜利'
+          ? '战斗胜利'
           : state.status === 'DEFEAT'
             ? '暂时受挫'
             : '已安全撤退';
       const desc = document.createElement('div');
       desc.className = 'ow-settlement-desc';
-      desc.textContent =
-        state.status === 'VICTORY'
-          ? '已击退该处敌影。'
-          : state.status === 'DEFEAT'
-            ? '暂退原地休整（2.5 秒免战保护，无永久损耗）。'
-            : '已平稳脱离交锋（2.5 秒免战保护，无永久损耗）。';
-      textCol.append(title, desc);
+      if (state.status === 'VICTORY') {
+        const hasLoot =
+          state.lootPreview.expGained > 0 ||
+          state.lootPreview.goldGained > 0 ||
+          state.lootPreview.items.length > 0;
+        desc.textContent = hasLoot
+          ? `EXP +${state.lootPreview.expGained} · ${state.lootPreview.goldGained} G`
+          : '已击退敌方，剩余 HP / SP 已同步（返回河镇或北旧城自动休整）。';
+      } else {
+        desc.textContent = '已以保底 1 HP 脱离战斗（2.5 秒免战保护）。';
+      }
+      col.append(title, desc);
 
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -850,245 +571,402 @@ export function mountOverworldCombatOverlay(
         callbacks.onClose();
       });
 
-      strip.append(textCol, closeBtn);
+      strip.append(col, closeBtn);
       bottomDock.appendChild(strip);
       return;
     }
 
-    const aliveAllies = getAliveAllies(state);
-    const aliveEnemies = getAliveEnemies(state);
-    const activeAlly = aliveAllies.find((u) => u.id === selectedAllyId) ?? aliveAllies[0];
-    if (!activeAlly) return;
+    const activeAlly = getActiveAlly(state);
+    const card = document.createElement('div');
+    card.className = 'ow-dock-card jrpg-dock-card';
+    card.appendChild(renderAllyRow(state, activeAlly));
 
-    const dockCard = document.createElement('div');
-    dockCard.className = 'ow-dock-card';
-
-    const hint = document.createElement('div');
-    hint.className = 'ow-dock-hint';
-    hint.textContent =
-      aliveEnemies.length === 1
-        ? `轻点技能即可对阵 ${aliveEnemies[0].name}，或点「智能配招」`
-        : '点选技能后点击敌方意图连线，或点「智能配招」自动对位';
-    dockCard.appendChild(hint);
-
-    const allyTabs = document.createElement('div');
-    allyTabs.className = 'ow-ally-tabs';
-    for (const ally of state.allies) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.disabled = ally.defeated;
-      const pair = pairsByAlly.get(ally.id);
-      const targetName = pair
-        ? state.enemies.find((e) => e.id === pair.defenderId)?.name ?? ''
-        : '';
-      btn.className = `ow-ally-tab${ally.id === activeAlly.id ? ' is-active' : ''}${pair ? ' is-paired' : ''}`;
-      btn.textContent = ally.defeated
-        ? `${ally.name} · 退场`
-        : targetName
-          ? `${ally.name} ✓ → ${targetName}`
-          : `${ally.name} · 待配招`;
-      btn.addEventListener('click', () => {
-        callbacks.onSfx?.('ui_click');
-        selectedAllyId = ally.id;
-        const p = pairsByAlly.get(ally.id);
-        selectedSkillId = p?.attackerSkillId ?? ally.skills[0]?.id ?? null;
-        renderAll();
-      });
-      allyTabs.appendChild(btn);
+    if (isPlaying || !activeAlly) {
+      const waitEl = document.createElement('div');
+      waitEl.className = 'ow-playback-status';
+      waitEl.textContent = isPlaying
+        ? `演出回放 ${playbackIndex + 1}/${playbackEvents.length} · 右上角可切换 ${speedMul === 1 ? '2×' : '1×'} 或跳过`
+        : '敌方行动中…';
+      card.appendChild(waitEl);
+      bottomDock.appendChild(card);
+      return;
     }
-    dockCard.appendChild(allyTabs);
 
-    const skillGrid = document.createElement('div');
-    skillGrid.className = 'ow-skill-grid';
-    for (const skill of activeAlly.skills) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      const isSelected = skill.id === selectedSkillId;
-      card.className = `ow-skill-card is-kind-${skill.kind.toLowerCase()}${isSelected ? ' is-selected' : ''}`;
+    const maxBoost = getMaxBoostFor(activeAlly);
+    boostLevel = clamp(boostLevel, 0, maxBoost);
 
-      const top = document.createElement('div');
-      top.className = 'ow-skill-top';
-      const name = document.createElement('span');
-      name.className = 'ow-skill-name';
-      name.textContent = skill.name;
-      const badge = document.createElement('span');
-      badge.className = `ow-kind-badge is-${skill.kind.toLowerCase()}`;
-      badge.textContent = KIND_LABEL[skill.kind];
-      top.append(name, badge);
-
-      const mid = document.createElement('div');
-      mid.className = 'ow-skill-mid';
-      const effPower = computeClashPower(activeAlly, skill, skill.segments);
-      const pwrEl = document.createElement('span');
-      pwrEl.className = 'ow-skill-power';
-      pwrEl.textContent = `威力 ${effPower}`;
-      mid.appendChild(pwrEl);
-      renderDiamondDots(mid, skill.segments, skill.segments);
-
-      const desc = document.createElement('div');
-      desc.className = 'ow-skill-desc';
-      desc.textContent = skill.description;
-
-      card.append(top, mid, desc);
-      card.addEventListener('click', () => {
-        callbacks.onSfx?.('ui_click');
-        selectedSkillId = skill.id;
-        const curPair = pairsByAlly.get(activeAlly.id);
-        if (curPair && aliveEnemies.some((e) => e.id === curPair.defenderId)) {
-          pairsByAlly.set(activeAlly.id, {
-            ...curPair,
-            attackerSkillId: skill.id,
-          });
-        } else if (aliveEnemies.length === 1) {
-          const solo = aliveEnemies[0];
-          const intent = getEnemyIntentSkill(state, solo);
-          pairsByAlly.set(activeAlly.id, {
-            attackerId: activeAlly.id,
-            attackerSkillId: skill.id,
-            defenderId: solo.id,
-            defenderSkillId: intent?.skill.id ?? solo.skills[0]?.id,
-          });
-        }
-        renderAll();
-      });
-      skillGrid.appendChild(card);
-    }
-    dockCard.appendChild(skillGrid);
-
-    const actions = document.createElement('div');
-    actions.className = 'ow-dock-actions';
-
-    const retreatBtn = document.createElement('button');
-    retreatBtn.type = 'button';
-    retreatBtn.className = 'ow-btn';
-    retreatBtn.textContent = '撤退';
-    retreatBtn.addEventListener('click', () => {
-      callbacks.onSfx?.('combat_retreat');
-      callbacks.onRetreat();
-    });
-
-    const smartBtn = document.createElement('button');
-    smartBtn.type = 'button';
-    smartBtn.className = 'ow-btn is-accent';
-    smartBtn.textContent = '智能配招';
-    smartBtn.addEventListener('click', () => {
+    // BP Boost bar
+    const boostBar = document.createElement('div');
+    boostBar.className = 'jrpg-boost-bar';
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'jrpg-boost-step';
+    minusBtn.textContent = '−';
+    minusBtn.disabled = boostLevel <= 0;
+    minusBtn.addEventListener('click', () => {
       callbacks.onSfx?.('ui_click');
-      seedDefaultPairs(state);
+      boostLevel = Math.max(0, boostLevel - 1);
       renderAll();
     });
 
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'ow-btn is-primary';
-    startBtn.textContent = '开始交锋';
-    startBtn.addEventListener('click', () => {
+    const boostText = document.createElement('div');
+    boostText.className = 'jrpg-boost-text';
+    const boostTitle = document.createElement('span');
+    boostTitle.className = `jrpg-boost-title${boostLevel > 0 ? ' is-lit' : ''}`;
+    boostTitle.textContent = `蓄力 BP ×${boostLevel}`;
+    const boostHint = document.createElement('span');
+    boostHint.className = 'jrpg-boost-hint';
+    boostHint.textContent =
+      boostLevel === 0
+        ? '未蓄力下回合 +1 BP'
+        : `普攻 ${1 + boostLevel} 连击 / 技能 +${Math.round(boostLevel * 35)}%`;
+    boostText.append(boostTitle, boostHint);
+
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'jrpg-boost-step is-plus';
+    plusBtn.textContent = '+';
+    plusBtn.disabled = boostLevel >= maxBoost;
+    plusBtn.addEventListener('click', () => {
       callbacks.onSfx?.('ui_click');
-      const pairs = getCompletedPairs(state);
-      if (pairs.length > 0) {
-        callbacks.onSubmitPairs(pairs);
-      }
+      boostLevel = Math.min(maxBoost, boostLevel + 1);
+      renderAll();
     });
 
-    actions.append(retreatBtn, smartBtn, startBtn);
-    dockCard.appendChild(actions);
+    boostBar.append(minusBtn, boostText, plusBtn);
+    card.appendChild(boostBar);
 
-    bottomDock.appendChild(dockCard);
+    const aliveEnemies = state.enemies.filter((e) => !e.defeated);
+
+    if (dockMode === 'MAIN') {
+      const cmdGrid = document.createElement('div');
+      cmdGrid.className = 'jrpg-cmd-grid';
+
+      const makeCmdBtn = (
+        label: string,
+        sub: string,
+        cls: string,
+        onClick: () => void,
+      ) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `jrpg-cmd-btn ${cls}`;
+        b.innerHTML = `<span class="jrpg-cmd-main">${label}</span><span class="jrpg-cmd-sub">${sub}</span>`;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+
+      const basicMeta = RPG_ELEMENT_META[activeAlly.basicElement];
+      cmdGrid.appendChild(
+        makeCmdBtn('普攻', `${basicMeta.shortLabel} ×${1 + boostLevel}`, 'is-attack', () => {
+          callbacks.onSfx?.('ui_click');
+          if (aliveEnemies.length === 1) {
+            const target = aliveEnemies[0];
+            const spent = boostLevel;
+            boostLevel = 0;
+            callbacks.onSubmitCommand({ type: 'ATTACK', targetId: target.id, boost: spent });
+          } else {
+            pendingAction = { kind: 'ATTACK', boost: boostLevel };
+            dockMode = 'TARGET_ENEMY';
+            renderAll();
+          }
+        }),
+      );
+      cmdGrid.appendChild(
+        makeCmdBtn('技能', `${activeAlly.skills.length}招`, 'is-skill', () => {
+          callbacks.onSfx?.('ui_click');
+          dockMode = 'SKILLS';
+          renderAll();
+        }),
+      );
+      const totalItems = CONSUMABLE_ORDER.reduce(
+        (sum, id) => sum + (state.consumables[id] ?? 0),
+        0,
+      );
+      cmdGrid.appendChild(
+        makeCmdBtn('道具', `${totalItems}件`, 'is-item', () => {
+          callbacks.onSfx?.('ui_click');
+          dockMode = 'ITEMS';
+          renderAll();
+        }),
+      );
+      cmdGrid.appendChild(
+        makeCmdBtn('防御', '减伤/先手', 'is-defend', () => {
+          callbacks.onSfx?.('ui_click');
+          boostLevel = 0;
+          callbacks.onSubmitCommand({ type: 'DEFEND' });
+        }),
+      );
+      cmdGrid.appendChild(
+        makeCmdBtn('撤退', '安全脱离', 'is-retreat', () => {
+          callbacks.onSfx?.('combat_retreat');
+          boostLevel = 0;
+          callbacks.onRetreat();
+        }),
+      );
+
+      card.appendChild(cmdGrid);
+    } else if (dockMode === 'SKILLS') {
+      const subHead = document.createElement('div');
+      subHead.className = 'jrpg-sub-head';
+      subHead.innerHTML = `<span>${activeAlly.name} · 选择技能</span>`;
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'jrpg-back-btn';
+      backBtn.textContent = '返回';
+      backBtn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
+        dockMode = 'MAIN';
+        renderAll();
+      });
+      subHead.appendChild(backBtn);
+      card.appendChild(subHead);
+
+      const list = document.createElement('div');
+      list.className = 'jrpg-sub-grid';
+      for (const skill of activeAlly.skills) {
+        const em = RPG_ELEMENT_META[skill.element];
+        const canAfford = activeAlly.sp >= skill.spCost;
+        const hitsWeak =
+          skill.element !== 'SUPPORT' &&
+          aliveEnemies.some((e) => e.weaknesses.includes(skill.element));
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.disabled = !canAfford;
+        btn.className = `jrpg-sub-card${hitsWeak ? ' is-weak-match' : ''}${!canAfford ? ' is-disabled' : ''}`;
+
+        const top = document.createElement('div');
+        top.className = 'jrpg-sub-card-top';
+        top.innerHTML = `<span class="rpg-elem-badge ${em.cssClass}">${em.shortLabel}</span><span class="jrpg-sub-name">${skill.name}</span><span class="jrpg-sub-cost">SP ${skill.spCost}</span>`;
+        const meta = document.createElement('div');
+        meta.className = 'jrpg-sub-meta';
+        meta.textContent = `${RPG_TARGET_SCOPE_LABELS[skill.targetScope]} · ${skill.hitCount}段${hitsWeak ? ' · 克制!' : ''}`;
+        const desc = document.createElement('div');
+        desc.className = 'jrpg-sub-desc';
+        desc.textContent = skill.description;
+        btn.append(top, meta, desc);
+
+        btn.addEventListener('click', () => {
+          callbacks.onSfx?.('ui_click');
+          const spent = boostLevel;
+          if (skill.targetScope === 'SINGLE_ENEMY') {
+            if (aliveEnemies.length === 1) {
+              boostLevel = 0;
+              dockMode = 'MAIN';
+              callbacks.onSubmitCommand({
+                type: 'SKILL',
+                skillId: skill.id,
+                targetId: aliveEnemies[0].id,
+                boost: spent,
+              });
+            } else {
+              pendingAction = { kind: 'SKILL', skill, boost: spent };
+              dockMode = 'TARGET_ENEMY';
+              renderAll();
+            }
+          } else if (skill.targetScope === 'SINGLE_ALLY') {
+            pendingAction = { kind: 'SKILL', skill, boost: spent };
+            dockMode = 'TARGET_ALLY';
+            renderAll();
+          } else {
+            boostLevel = 0;
+            dockMode = 'MAIN';
+            callbacks.onSubmitCommand({
+              type: 'SKILL',
+              skillId: skill.id,
+              boost: spent,
+            });
+          }
+        });
+        list.appendChild(btn);
+      }
+      card.appendChild(list);
+    } else if (dockMode === 'ITEMS') {
+      const subHead = document.createElement('div');
+      subHead.className = 'jrpg-sub-head';
+      subHead.innerHTML = '<span>选择随身道具</span>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'jrpg-back-btn';
+      backBtn.textContent = '返回';
+      backBtn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
+        dockMode = 'MAIN';
+        renderAll();
+      });
+      subHead.appendChild(backBtn);
+      card.appendChild(subHead);
+
+      const list = document.createElement('div');
+      list.className = 'jrpg-sub-grid';
+      for (const itemId of CONSUMABLE_ORDER) {
+        const meta = JRPG_ITEM_META[itemId];
+        const qty = state.consumables[itemId] ?? 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.disabled = qty <= 0;
+        btn.className = `jrpg-sub-card${qty <= 0 ? ' is-disabled' : ''}`;
+        btn.innerHTML = `<div class="jrpg-sub-card-top"><span class="jrpg-sub-name">${meta.name}</span><span class="jrpg-sub-cost">×${qty}</span></div><div class="jrpg-sub-desc">${meta.description}</div>`;
+        btn.addEventListener('click', () => {
+          callbacks.onSfx?.('ui_click');
+          if (meta.needsAllyTarget) {
+            pendingAction = { kind: 'ITEM', itemId };
+            dockMode = 'TARGET_ALLY';
+            renderAll();
+          } else {
+            dockMode = 'MAIN';
+            boostLevel = 0;
+            callbacks.onSubmitCommand({ type: 'ITEM', itemId });
+          }
+        });
+        list.appendChild(btn);
+      }
+      card.appendChild(list);
+    } else if (dockMode === 'TARGET_ENEMY') {
+      const subHead = document.createElement('div');
+      subHead.className = 'jrpg-sub-head';
+      subHead.innerHTML = '<span>选择目标敌人（也可点头顶卡片）</span>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'jrpg-back-btn';
+      backBtn.textContent = '返回';
+      backBtn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
+        pendingAction = null;
+        dockMode = 'MAIN';
+        renderAll();
+      });
+      subHead.appendChild(backBtn);
+      card.appendChild(subHead);
+
+      const list = document.createElement('div');
+      list.className = 'jrpg-target-row';
+      for (const e of aliveEnemies) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ow-btn is-primary';
+        b.textContent = `${e.name} (🛡${e.broken ? '破' : e.shields})`;
+        b.addEventListener('click', () => commitPendingOnTarget(e.id));
+        list.appendChild(b);
+      }
+      card.appendChild(list);
+    } else if (dockMode === 'TARGET_ALLY') {
+      const subHead = document.createElement('div');
+      subHead.className = 'jrpg-sub-head';
+      subHead.innerHTML = '<span>选择友方目标</span>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'jrpg-back-btn';
+      backBtn.textContent = '返回';
+      backBtn.addEventListener('click', () => {
+        callbacks.onSfx?.('ui_click');
+        pendingAction = null;
+        dockMode = 'MAIN';
+        renderAll();
+      });
+      subHead.appendChild(backBtn);
+      card.appendChild(subHead);
+
+      const canRevive =
+        pendingAction?.kind === 'ITEM' && pendingAction.itemId === 'HERB_BANDAGE';
+      const list = document.createElement('div');
+      list.className = 'jrpg-target-row';
+      for (const a of state.allies) {
+        if (a.defeated && !canRevive) continue;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ow-btn is-accent';
+        b.textContent = `${a.name} (${a.hp}/${a.maxHp})`;
+        b.addEventListener('click', () => commitPendingOnTarget(a.id));
+        list.appendChild(b);
+      }
+      card.appendChild(list);
+    }
+
+    bottomDock.appendChild(card);
+  };
+
+  const emitFormationHighlights = (state: JrpgBattleState) => {
+    if (isPlaying || state.status !== 'ONGOING') {
+      callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: [] });
+      return;
+    }
+    const ids: string[] = [];
+    if (state.activeUnitId) ids.push(state.activeUnitId);
+    callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: ids });
   };
 
   const renderAll = () => {
     if (!currentView) return;
-    syncUnitPods(currentView.state);
-    rebuildSvgLinks(currentView.state);
-    renderTopBanner();
-    renderBottomDock();
-    positionAnchoredElements();
-    emitActiveHighlight();
+    const state = currentView.state;
+    ensureUnitPods(state);
+    renderEnemyCards(state);
+    renderTopBar(state);
+    renderBottomDock(state);
+    positionPods();
+    emitFormationHighlights(state);
   };
 
   const finishPlayback = () => {
     clearPlaybackTimer();
     isPlaying = false;
-    playbackFrames = [];
+    playbackEvents = [];
     playbackIndex = 0;
     if (!currentView) return;
-
-    if (!endSfxPlayedForPlayback && currentView.state.status !== 'ONGOING') {
-      endSfxPlayedForPlayback = true;
+    if (!endSfxPlayed && currentView.state.status !== 'ONGOING') {
+      endSfxPlayed = true;
       callbacks.onSfx?.(
         currentView.state.status === 'VICTORY' ? 'combat_victory' : 'combat_retreat',
       );
     }
-
-    displaySnapshot = buildFinalDisplaySnapshot(currentView.state);
-    for (const unit of [...currentView.state.allies, ...currentView.state.enemies]) {
-      if (unit.defeated && !defeatedSignaled.has(unit.id)) {
-        defeatedSignaled.add(unit.id);
-        callbacks.onPlaybackCue?.({ kind: 'defeat', unitId: unit.id });
+    for (const u of [...currentView.state.allies, ...currentView.state.enemies]) {
+      if (u.defeated) {
+        callbacks.onPlaybackCue?.({ kind: 'defeat', unitId: u.id });
       }
     }
-
-    if (currentView.state.status === 'ONGOING') {
-      seedDefaultPairs(currentView.state);
-    }
+    dockMode = 'MAIN';
+    pendingAction = null;
     renderAll();
   };
 
-  const applyCurrentFrame = () => {
-    const frame = playbackFrames[playbackIndex];
-    if (!frame || !currentView) {
+  const playCurrentEvent = () => {
+    const ev = playbackEvents[playbackIndex];
+    if (!ev || !currentView) {
       finishPlayback();
       return;
     }
 
-    displaySnapshot = frame.unitStates;
-
-    if (frame.kind === 'CLASH_EXCHANGE' && frame.attackerId && frame.defenderId) {
+    if (ev.type === 'ACTION_CAST' && ev.targetId) {
+      callbacks.onPlaybackCue?.({ kind: 'lunge', attackerId: ev.unitId, targetId: ev.targetId });
+    } else if (ev.type === 'WEAKNESS_HIT') {
       callbacks.onSfx?.('clash_hit');
-      callbacks.onPlaybackCue?.({
-        kind: 'lunge',
-        attackerId: frame.attackerId,
-        targetId: frame.defenderId,
-      });
-      callbacks.onPlaybackCue?.({
-        kind: 'lunge',
-        attackerId: frame.defenderId,
-        targetId: frame.attackerId,
-      });
-      if (frame.shatteredUnitId) {
-        callbacks.onSfx?.('segment_shatter', 75);
-        callbacks.onPlaybackCue?.({ kind: 'recoil', unitId: frame.shatteredUnitId });
-      }
-      for (const ms of frame.moraleShifts) {
-        if (ms.delta !== 0) {
-          spawnFloatCallout(
-            ms.unitId,
-            `士气 ${ms.delta > 0 ? `+${ms.delta}` : ms.delta}`,
-            ms.delta > 0 ? 'morale-pos' : 'morale-neg',
-          );
-        }
-      }
-    } else if (frame.kind === 'DAMAGE_HIT' && frame.damagePopup) {
-      const pop = frame.damagePopup;
+      spawnFloatCallout(ev.targetId, `弱点 盾${ev.shieldsAfter}`, 'weak');
+    } else if (ev.type === 'SHIELD_BREAK') {
+      callbacks.onSfx?.('segment_shatter');
+      callbacks.onPlaybackCue?.({ kind: 'recoil', unitId: ev.targetId });
+      spawnFloatCallout(ev.targetId, ev.interruptedCharge ? 'BREAK! 打断!' : 'BREAK!', 'break');
+    } else if (ev.type === 'HIT') {
       callbacks.onSfx?.('damage_hit');
-      callbacks.onPlaybackCue?.({
-        kind: 'lunge',
-        attackerId: pop.attackerId,
-        targetId: pop.targetId,
-      });
-      callbacks.onPlaybackCue?.({ kind: 'recoil', unitId: pop.targetId });
+      callbacks.onPlaybackCue?.({ kind: 'recoil', unitId: ev.targetId });
       spawnFloatCallout(
-        pop.targetId,
-        pop.triggeredStagger ? `-${pop.damage} 失衡!` : `-${pop.damage}`,
-        pop.triggeredStagger ? 'stagger' : 'damage',
+        ev.targetId,
+        ev.isBroken ? `-${ev.amount}!` : `-${ev.amount}`,
+        ev.isBroken ? 'break' : ev.isWeakness ? 'weak' : 'damage',
       );
-    } else if (frame.kind === 'UNIT_DEFEATED' && frame.defeatedUnitId) {
-      if (!defeatedSignaled.has(frame.defeatedUnitId)) {
-        defeatedSignaled.add(frame.defeatedUnitId);
-        callbacks.onPlaybackCue?.({ kind: 'defeat', unitId: frame.defeatedUnitId });
-      }
-    } else if (frame.kind === 'COMBAT_END' && !endSfxPlayedForPlayback) {
-      endSfxPlayedForPlayback = true;
-      callbacks.onSfx?.(frame.endStatus === 'VICTORY' ? 'combat_victory' : 'combat_retreat');
+    } else if (ev.type === 'HEAL') {
+      callbacks.onSfx?.('tuning_craft');
+      spawnFloatCallout(ev.targetId, ev.label, 'heal');
+    } else if (ev.type === 'STATUS_APPLY') {
+      spawnFloatCallout(ev.targetId, ev.label, 'status');
+    } else if (ev.type === 'ENEMY_CHARGE') {
+      callbacks.onSfx?.('clash_hit');
+      spawnFloatCallout(ev.unitId, '⚡蓄力!', 'charge');
+    } else if (ev.type === 'UNIT_DEFEATED') {
+      callbacks.onPlaybackCue?.({ kind: 'defeat', unitId: ev.targetId });
+    } else if (ev.type === 'BATTLE_END' && !endSfxPlayed) {
+      endSfxPlayed = true;
+      callbacks.onSfx?.(ev.outcome === 'VICTORY' ? 'combat_victory' : 'combat_retreat');
     }
 
     renderAll();
@@ -1096,102 +974,82 @@ export function mountOverworldCombatOverlay(
     playbackTimer = window.setTimeout(() => {
       playbackTimer = null;
       playbackIndex += 1;
-      if (playbackIndex >= playbackFrames.length) {
+      if (playbackIndex >= playbackEvents.length) {
         finishPlayback();
       } else {
-        applyCurrentFrame();
+        playCurrentEvent();
       }
-    }, Math.max(120, Math.round(frame.durationMs / speedMul)));
+    }, Math.max(120, Math.round(eventDurationMs(ev) / speedMul)));
   };
 
-  const skipPlayback = () => {
+  const onSpeedClick = () => {
+    callbacks.onSfx?.('ui_click');
+    speedMul = speedMul === 1 ? 2 : 1;
+    speedBtn.textContent = `${speedMul}×`;
+  };
+  const onSkipClick = () => {
     if (!isPlaying) return;
     callbacks.onSfx?.('ui_click');
     finishPlayback();
   };
-
-  speedBtn.addEventListener('click', () => {
-    callbacks.onSfx?.('ui_click');
-    speedMul = speedMul === 1 ? 2 : 1;
-    speedBtn.textContent = `${speedMul}×`;
-  });
-  skipBtn.addEventListener('click', skipPlayback);
+  speedBtn.addEventListener('click', onSpeedClick);
+  skipBtn.addEventListener('click', onSkipClick);
 
   const render = (view: OverworldCombatView | null) => {
     if (!view) {
       clearPlaybackTimer();
       isPlaying = false;
-      endSfxPlayedForPlayback = false;
-      playbackFrames = [];
+      playbackEvents = [];
       playbackIndex = 0;
+      endSfxPlayed = false;
+      lastEventSeq = -1;
       currentView = null;
-      lastRoundFingerprint = '';
-      pairsByAlly.clear();
-      defeatedSignaled.clear();
+      dockMode = 'MAIN';
+      pendingAction = null;
+      boostLevel = 0;
       unitPods.clear();
-      svgLinks = [];
       anchorsLayer.innerHTML = '';
-      svg.innerHTML = '';
-      clashBannerWrap.innerHTML = '';
+      bannerSlot.innerHTML = '';
       bottomDock.innerHTML = '';
       setOpen(false);
       return;
     }
 
-    const isFreshEncounter = currentView === null || currentView.spawnId !== view.spawnId;
+    const isFreshSeq = view.eventSeq !== lastEventSeq;
+    lastEventSeq = view.eventSeq;
     currentView = view;
     setOpen(true);
 
-    if (isFreshEncounter || unitPods.size === 0) {
-      defeatedSignaled.clear();
-      for (const u of [...view.state.allies, ...view.state.enemies]) {
-        if (u.defeated) defeatedSignaled.add(u.id);
-      }
-      buildUnitPods(view.state);
-    }
-
-    const fingerprint = `${view.spawnId}:${view.state.round}:${view.state.status}:${view.latestEvents.length}`;
-    const shouldPlayEvents =
-      !isFreshEncounter &&
+    if (
+      isFreshSeq &&
       view.latestEvents.length > 0 &&
-      fingerprint !== lastRoundFingerprint &&
-      !(view.state.status === 'RETREATED' && view.latestEvents.length === 1);
-
-    lastRoundFingerprint = fingerprint;
-
-    if (shouldPlayEvents) {
+      !(view.state.status === 'RETREATED' && view.latestEvents.length === 1)
+    ) {
       clearPlaybackTimer();
-      const frames = buildClashPlaybackFrames(view.latestEvents, view.previousState ?? view.state);
-      if (frames.length > 0) {
-        playbackFrames = frames;
-        playbackIndex = 0;
-        isPlaying = true;
-        endSfxPlayedForPlayback = false;
-        callbacks.onPlaybackCue?.({ kind: 'highlight', unitIds: [] });
-        applyCurrentFrame();
-        return;
-      }
+      playbackEvents = view.latestEvents;
+      playbackIndex = 0;
+      isPlaying = true;
+      endSfxPlayed = false;
+      dockMode = 'MAIN';
+      pendingAction = null;
+      playCurrentEvent();
+      return;
     }
 
     clearPlaybackTimer();
     isPlaying = false;
-    displaySnapshot = buildFinalDisplaySnapshot(view.state);
-    if (view.state.status === 'ONGOING') {
-      if (isFreshEncounter || pairsByAlly.size === 0) {
-        seedDefaultPairs(view.state);
-      } else {
-        ensureValidAllyAndSkill(view.state);
-      }
-    }
+    dockMode = 'MAIN';
+    pendingAction = null;
     renderAll();
   };
 
   return {
     render,
-    updateAnchors(anchors) {
+    updateAnchors(anchors: Record<string, UnitScreenAnchor>) {
       latestAnchors = anchors;
-      if (!isOpenFlag) return;
-      positionAnchoredElements();
+      if (isOpenFlag) {
+        positionPods();
+      }
     },
     isOpen: () => isOpenFlag,
     close() {
@@ -1199,7 +1057,8 @@ export function mountOverworldCombatOverlay(
     },
     dispose() {
       clearPlaybackTimer();
-      setOpen(false);
+      speedBtn.removeEventListener('click', onSpeedClick);
+      skipBtn.removeEventListener('click', onSkipClick);
       root.remove();
     },
   };

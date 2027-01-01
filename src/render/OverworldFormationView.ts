@@ -1,13 +1,21 @@
 import * as THREE from 'three';
 import { createDungeonEnemySpriteTexture } from '../biomes/dungeon/DungeonTextures';
 import { createForestEnemySpriteTexture } from '../biomes/forest/ForestTextures';
-import type {
-  OverworldCombatant,
-  OverworldEncounterState,
-} from '../logic/OverworldCombat';
 import type { WalkBounds } from './PixelCharacter';
 import { createContactShadowTexture, type PixelTextures } from './PixelTextureGen';
 import type { ObstacleRect } from './StationDiorama';
+
+export interface FormationUnitSpec {
+  id: string;
+  templateId: string;
+  team: 'ALLY' | 'ENEMY';
+  defeated: boolean;
+}
+
+export interface FormationStateLike {
+  allies: readonly FormationUnitSpec[];
+  enemies: readonly FormationUnitSpec[];
+}
 
 export interface UnitScreenAnchor {
   unitId: string;
@@ -21,7 +29,7 @@ export interface UnitScreenAnchor {
 }
 
 export interface OverworldFormationInit {
-  state: OverworldEncounterState;
+  state: FormationStateLike;
   heroPos: THREE.Vector3;
   enemyPos: THREE.Vector3;
   platformBounds: WalkBounds;
@@ -288,7 +296,7 @@ export function createOverworldFormationView(
   geometries.push(bossStandeeGeo, bossRingGeo);
 
   const buildUnitRig = (
-    unit: OverworldCombatant,
+    unit: FormationUnitSpec,
     x: number,
     z: number,
     idx: number,
@@ -305,7 +313,10 @@ export function createOverworldFormationView(
     let spriteTex: THREE.CanvasTexture;
     if (isAlly) {
       const baseTex =
-        unit.templateId === 'ally-pusher' || unit.id === 'ally-pusher'
+        unit.templateId === 'traveler' ||
+        unit.id === 'traveler' ||
+        unit.templateId === 'ally-pusher' ||
+        unit.id === 'ally-pusher'
           ? textures.pusherSprite
           : textures.observerSprite;
       spriteTex = baseTex.clone();

@@ -130,7 +130,7 @@ inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   },
 });
 const combatOverlay = mountOverworldCombatOverlay(appRoot, {
-  onSubmitPairs: (pairs) => bridge.submitOverworldClashPairs(pairs),
+  onSubmitCommand: (cmd) => bridge.submitJrpgCommand(cmd),
   onRetreat: () => bridge.retreatOverworldEncounter(),
   onClose: () => bridge.closeOverworldEncounter(),
   onPlaybackCue: (cue) => {

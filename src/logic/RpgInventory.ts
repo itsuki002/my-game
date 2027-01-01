@@ -1243,6 +1243,44 @@ export class RpgProfileManager {
     this.persist();
   }
 
+  public syncAfterJrpgBattle(payload: {
+    allies: ReadonlyArray<{ id: RpgCharacterId; hp: number; sp: number }>;
+    consumables: ConsumableBag;
+    outcome: 'VICTORY' | 'DEFEAT' | 'RETREATED' | 'ONGOING';
+  }): void {
+    for (const a of payload.allies) {
+      const member = this.state.rpgParty.members[a.id];
+      if (!member) continue;
+      const maxStats = computeCharacterStats(this.state.rpgParty, a.id, this.state).total;
+      const safeHp = Number.isFinite(a.hp) ? Math.floor(a.hp) : 1;
+      const safeSp = Number.isFinite(a.sp) ? Math.floor(a.sp) : 0;
+      member.currentHp = Math.max(1, Math.min(maxStats.maxHp, safeHp));
+      member.currentSp = Math.max(0, Math.min(maxStats.maxSp, safeSp));
+    }
+    for (const meta of CONSUMABLES_LIST) {
+      const next = payload.consumables[meta.id] ?? 0;
+      this.state.consumables[meta.id] = Math.max(0, Math.min(CONSUMABLE_MAX_STACK, Math.floor(next)));
+    }
+    this.persist();
+  }
+
+  public restPartyInSafeTown(): boolean {
+    let rested = false;
+    for (const charId of RPG_CHARACTER_IDS) {
+      const member = this.state.rpgParty.members[charId];
+      const maxStats = computeCharacterStats(this.state.rpgParty, charId, this.state).total;
+      if (member.currentHp < maxStats.maxHp || member.currentSp < maxStats.maxSp) {
+        member.currentHp = maxStats.maxHp;
+        member.currentSp = maxStats.maxSp;
+        rested = true;
+      }
+    }
+    if (rested) {
+      this.persist();
+    }
+    return rested;
+  }
+
   public resetProfile(): void {
     this.state = createInitialRpgProfile();
     this.persist();

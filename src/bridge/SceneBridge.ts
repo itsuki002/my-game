@@ -12,17 +12,14 @@ import {
 } from '../logic/AudioState';
 import { canTriggerPortalTransition } from '../logic/JoystickMath';
 import {
-  assignClashPairs,
-  buildEncounterOpeningBuffBadges,
-  createDefaultOverworldParty,
-  createOverworldEncounter,
-  resolveCombatRound,
-  retreatFromEncounter,
-  type ClashEventLog,
-  type ClashPair,
-  type OverworldEncounterOptions,
-  type OverworldEncounterState,
-} from '../logic/OverworldCombat';
+  advanceToNextAllyTurn,
+  createJrpgBattle,
+  executePlayerCommand,
+  isSafeRestBiome,
+  type JrpgBattleEvent,
+  type JrpgBattleState,
+  type JrpgPlayerCommand,
+} from '../logic/OverworldJrpgBattle';
 import {
   BIOME_TO_OVERWORLD_ID,
   getOverworldRegion,
@@ -45,7 +42,6 @@ import {
   createDungeonEncounterTracker,
   createEmptyBag,
   getOverworldSpeedMultiplier,
-  getOverworldTuningBonuses,
   type ApplyTuningResult,
   type DungeonRewardClaimResult,
   type DungeonSideChestClaimResult,
@@ -69,7 +65,6 @@ import {
 import { TacticalEngine, isBossMirrorShieldActive } from '../logic/TacticalEngine';
 import {
   FOREST_ROAMING_ENEMIES,
-  buildDefaultEncounterPairs,
   canTriggerRoamingEnemy,
   createForestEncounterTracker,
   findTriggeredRoamingEnemy,
@@ -120,10 +115,10 @@ export type AppMode = 'RPG' | 'ROGUELIKE';
 export interface OverworldCombatSnapshot {
   spawnId: string;
   enemyName: string;
-  previousState?: OverworldEncounterState;
-  state: OverworldEncounterState;
-  latestEvents: ClashEventLog[];
+  state: JrpgBattleState;
+  latestEvents: JrpgBattleEvent[];
   activeBuffBadges?: string[];
+  eventSeq: number;
 }
 
 type ExplorePrompt =
@@ -158,8 +153,7 @@ export interface SceneBridgeHandle {
   exitRoguelikeToRpg: () => void;
   getLastDeepSimReward: () => MaterialBag | null;
   startForestEncounter: (spawnId: string) => boolean;
-  submitOverworldClashPairs: (pairs: readonly ClashPair[]) => void;
-  stepOverworldEncounterRound: () => void;
+  submitJrpgCommand: (command: JrpgPlayerCommand) => void;
   retreatOverworldEncounter: () => void;
   closeOverworldEncounter: () => void;
   playFormationLunge: (attackerId: string, targetId: string) => void;
@@ -1997,6 +1991,9 @@ export function createSceneBridge(
       ctx.setObserverPersona('DEFAULT');
       syncCharacterDustState();
       rpgProfile.setCurrentRegion(toRegion);
+      if (isSafeRestBiome(targetId) && rpgProfile.restPartyInSafeTown()) {
+        emitToast('已回到安全城镇，队伍 HP / SP 已休整回满');
+      }
       emitRpgProfile();
 
       activeZone = getZonesForCurrentBiome()[0];
@@ -2185,6 +2182,8 @@ export function createSceneBridge(
     loadRoguelikeNodeScene();
   };
 
+  let encounterEventSeq = 0;
+
   const startForestEncounter = (spawnId: string): boolean => {
     if (
       appMode !== 'RPG' ||
@@ -2200,14 +2199,10 @@ export function createSceneBridge(
     if (!spec) return false;
 
     const profileSnap = rpgProfile.getState();
-    const tuning = getOverworldTuningBonuses(profileSnap);
-    const party = createDefaultOverworldParty();
-    const encounterOpts: OverworldEncounterOptions = {
-      tuningBonuses: tuning,
-      hasBrassPressureCharm: profileSnap.keyItems.includes('brass_pressure_charm'),
-    };
-    const state = createOverworldEncounter(party, spec.encounterEnemyIds, encounterOpts);
-    const activeBuffBadges = buildEncounterOpeningBuffBadges(encounterOpts);
+    const initialBattle = createJrpgBattle(profileSnap, spec.encounterEnemyIds);
+    const opened = advanceToNextAllyTurn(initialBattle);
+    const state = opened.state;
+    const activeBuffBadges = state.openingBuffBadges;
 
     pressedKeys.clear();
     character.stopMovement();
@@ -2235,60 +2230,56 @@ export function createSceneBridge(
     controls.enabled = false;
     preCombatExploreDist = savedExploreDist;
 
+    encounterEventSeq += 1;
     activeEncounter = {
       spawnId: spec.id,
       enemyName: spec.name,
       state,
-      latestEvents: [],
+      latestEvents: opened.events,
       activeBuffBadges,
+      eventSeq: encounterEventSeq,
     };
     syncRoamingEnemyVisuals();
     emitOverworldEncounter();
     return true;
   };
 
-  const submitOverworldClashPairs = (pairs: readonly ClashPair[]) => {
-    if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
-    const previousState = activeEncounter.state;
-    const assigned = assignClashPairs(previousState, pairs);
-    const res = resolveCombatRound(assigned);
-    activeEncounter = {
-      ...activeEncounter,
-      previousState,
-      state: res.state,
-      latestEvents: res.events,
-    };
-    if (res.state.status === 'VICTORY') {
-      markRoamingEnemyDefeated(forestTracker, activeEncounter.spawnId);
-      if (activeEncounter.spawnId === 'dungeon_boss_automaton') {
+  const finalizeJrpgBattleIfEnded = (spawnId: string, nextState: JrpgBattleState) => {
+    if (nextState.status === 'ONGOING') return;
+    rpgProfile.syncAfterJrpgBattle({
+      allies: nextState.allies.map((a) => ({ id: a.id, hp: a.hp, sp: a.sp })),
+      consumables: nextState.consumables,
+      outcome: nextState.status,
+    });
+    if (nextState.status === 'VICTORY') {
+      markRoamingEnemyDefeated(forestTracker, spawnId);
+      if (spawnId === 'dungeon_boss_automaton') {
         rpgProfile.markDungeonBossDefeated();
-        emitRpgProfile();
       }
-    } else if (res.state.status === 'DEFEAT') {
-      markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
+    } else if (nextState.status === 'DEFEAT' || nextState.status === 'RETREATED') {
+      markRoamingEnemyRetreated(forestTracker, spawnId);
     }
-    syncRoamingEnemyVisuals();
-    emitOverworldEncounter();
+    emitRpgProfile();
   };
 
-  const stepOverworldEncounterRound = () => {
+  const submitJrpgCommand = (command: JrpgPlayerCommand) => {
     if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
-    submitOverworldClashPairs(buildDefaultEncounterPairs(activeEncounter.state));
+    const res = executePlayerCommand(activeEncounter.state, command);
+    encounterEventSeq += 1;
+    activeEncounter = {
+      ...activeEncounter,
+      state: res.state,
+      latestEvents: res.events,
+      eventSeq: encounterEventSeq,
+    };
+    finalizeJrpgBattleIfEnded(activeEncounter.spawnId, res.state);
+    syncRoamingEnemyVisuals();
+    emitOverworldEncounter();
   };
 
   const retreatOverworldEncounter = () => {
     if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
-    const previousState = activeEncounter.state;
-    const res = retreatFromEncounter(previousState);
-    activeEncounter = {
-      ...activeEncounter,
-      previousState,
-      state: res.state,
-      latestEvents: res.events,
-    };
-    markRoamingEnemyRetreated(forestTracker, activeEncounter.spawnId);
-    syncRoamingEnemyVisuals();
-    emitOverworldEncounter();
+    submitJrpgCommand({ type: 'RETREAT' });
   };
 
   const closeOverworldEncounter = () => {
@@ -3293,8 +3284,7 @@ export function createSceneBridge(
     exitRoguelikeToRpg,
     getLastDeepSimReward: () => (lastDeepSimReward ? { ...lastDeepSimReward } : null),
     startForestEncounter,
-    submitOverworldClashPairs,
-    stepOverworldEncounterRound,
+    submitJrpgCommand,
     retreatOverworldEncounter,
     closeOverworldEncounter,
     playFormationLunge,
