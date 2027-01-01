@@ -3604,7 +3604,7 @@ canvas {
 
 .rpg-char-subtabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   border-bottom: 1px solid rgba(255, 220, 168, 0.16);
   padding-bottom: 7px;
@@ -4360,6 +4360,282 @@ canvas {
     font-size: 8.5px;
   }
 }
+
+/* --- Stage 20C: Shop 4-slot gear tab, Quest Log, and Victory Loot / Level-up Card --- */
+.rpg-shop-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rpg-shop-slot-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #cbeeff;
+  background: rgba(34, 62, 86, 0.86);
+  border: 1px solid rgba(118, 200, 236, 0.48);
+  white-space: nowrap;
+}
+
+.rpg-shop-price-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffe89e;
+  background: rgba(88, 62, 22, 0.88);
+  border: 1px solid rgba(242, 198, 102, 0.56);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rpg-shop-gear-btn.is-owned {
+  border-color: rgba(112, 224, 178, 0.52);
+  background: rgba(24, 64, 52, 0.9);
+  color: #aef2d4;
+  opacity: 0.86;
+}
+
+.rpg-shop-gear-btn.is-poor {
+  border-color: rgba(164, 152, 148, 0.34);
+  background: rgba(34, 34, 42, 0.86);
+  color: rgba(206, 200, 196, 0.72);
+  opacity: 0.78;
+}
+
+.rpg-quest-summary {
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 214, 138, 0.28);
+  background: rgba(22, 26, 40, 0.92);
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffe6ae;
+  text-align: center;
+}
+
+.rpg-quest-list {
+  gap: 8px;
+}
+
+.rpg-quest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(162, 172, 192, 0.28);
+  background: rgba(20, 24, 38, 0.94);
+}
+
+.rpg-quest-card.is-active {
+  border-color: rgba(255, 206, 112, 0.68);
+  background: rgba(30, 28, 42, 0.96);
+}
+
+.rpg-quest-card.is-undiscovered {
+  border-color: rgba(126, 136, 158, 0.34);
+  background: rgba(18, 22, 34, 0.88);
+}
+
+.rpg-quest-card.is-completed {
+  border-color: rgba(102, 208, 162, 0.45);
+  background: rgba(18, 32, 30, 0.9);
+  opacity: 0.88;
+}
+
+.rpg-quest-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.rpg-quest-cat {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.rpg-quest-cat.is-main {
+  color: #ffe8b0;
+  background: rgba(124, 82, 26, 0.85);
+  border-color: rgba(244, 194, 98, 0.62);
+}
+
+.rpg-quest-cat.is-side {
+  color: #ccefff;
+  background: rgba(36, 76, 108, 0.85);
+  border-color: rgba(118, 198, 238, 0.56);
+}
+
+.rpg-quest-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff3d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpg-quest-progress {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #d6f2ff;
+  background: rgba(34, 48, 70, 0.9);
+  border: 1px solid rgba(132, 196, 232, 0.42);
+}
+
+.rpg-quest-status {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.rpg-quest-status.is-active {
+  color: #fff2b8;
+  background: rgba(146, 98, 22, 0.92);
+  border-color: rgba(255, 212, 104, 0.72);
+}
+
+.rpg-quest-status.is-undiscovered {
+  color: #c6cddb;
+  background: rgba(54, 60, 78, 0.88);
+  border-color: rgba(148, 158, 180, 0.45);
+}
+
+.rpg-quest-status.is-completed {
+  color: #baf8dc;
+  background: rgba(28, 92, 68, 0.9);
+  border-color: rgba(108, 226, 174, 0.65);
+}
+
+.rpg-quest-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(226, 222, 214, 0.84);
+}
+
+.rpg-quest-next {
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.38;
+  color: #ffedc4;
+  background: rgba(46, 40, 28, 0.88);
+  border-left: 2.5px solid rgba(255, 204, 102, 0.76);
+}
+
+.rpg-quest-next.is-completed {
+  color: #b8f2d8;
+  background: rgba(22, 48, 40, 0.86);
+  border-left-color: rgba(108, 226, 174, 0.76);
+}
+
+.rpg-quest-next.is-undiscovered {
+  color: #d6deea;
+  background: rgba(30, 34, 48, 0.86);
+  border-left-color: rgba(146, 162, 188, 0.6);
+}
+
+.rpg-quest-reward {
+  font-size: 10px;
+  color: #b8e2f6;
+}
+
+.jrpg-victory-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.jrpg-victory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jrpg-loot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.jrpg-loot-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.jrpg-loot-chip.is-exp {
+  color: #fff3b8;
+  background: rgba(98, 72, 22, 0.94);
+  border-color: rgba(255, 214, 108, 0.72);
+}
+
+.jrpg-loot-chip.is-gold {
+  color: #ffe8a2;
+  background: rgba(84, 58, 20, 0.94);
+  border-color: rgba(242, 192, 92, 0.68);
+}
+
+.jrpg-loot-chip.is-mat {
+  color: #ccf4ff;
+  background: rgba(24, 58, 78, 0.94);
+  border-color: rgba(120, 214, 240, 0.64);
+}
+
+.jrpg-levelup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jrpg-levelup-banner {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #fff8d4;
+  background: rgba(112, 74, 18, 0.96);
+  border: 1.5px solid #ffd86e;
+}
+
+@media (max-width: 640px) {
+  .rpg-char-subtabs {
+    gap: 5px;
+  }
+
+  .rpg-quest-card {
+    padding: 8px;
+    gap: 4px;
+  }
+
+  .rpg-quest-title {
+    font-size: 11.5px;
+  }
+}
+
 
 
 

@@ -1,4 +1,8 @@
 import {
+  buildQuestLogEntries,
+  type QuestLogStatus,
+} from '../logic/QuestLog';
+import {
   OVERWORLD_GEAR_CATALOG,
   OVERWORLD_GEAR_MAP,
   RPG_CHARACTER_DEFS,
@@ -48,7 +52,13 @@ export interface CharacterPanelHandle {
   dispose: () => void;
 }
 
-type PanelSubTab = 'GEAR' | 'SKILLS';
+type PanelSubTab = 'GEAR' | 'SKILLS' | 'QUESTS';
+
+const QUEST_STATUS_LABELS: Readonly<Record<QuestLogStatus, string>> = {
+  ACTIVE: '进行中',
+  UNDISCOVERED: '未触发',
+  COMPLETED: '已完成',
+};
 
 const STAT_META: ReadonlyArray<{ key: keyof RpgStatBlock; label: string }> = [
   { key: 'maxHp', label: 'HP' },
@@ -60,7 +70,7 @@ const STAT_META: ReadonlyArray<{ key: keyof RpgStatBlock; label: string }> = [
 
 /**
  * Portrait-first (390x844) overworld JRPG character progression, 4-slot gear diff preview,
- * and 4-slot skill loadout panel. Solid opaque pixel panels only.
+ * 4-slot skill loadout, and structured quest log panel. Solid opaque pixel panels only.
  */
 export function mountCharacterPanelUI(
   container: HTMLElement,
@@ -110,12 +120,16 @@ export function mountCharacterPanelUI(
   const tabGear = document.createElement('button');
   tabGear.type = 'button';
   tabGear.className = 'rpg-tab';
-  tabGear.textContent = '装备 (4槽)';
+  tabGear.textContent = '装备';
   const tabSkills = document.createElement('button');
   tabSkills.type = 'button';
   tabSkills.className = 'rpg-tab';
-  tabSkills.textContent = '技能 (4槽)';
-  subTabs.append(tabGear, tabSkills);
+  tabSkills.textContent = '技能';
+  const tabQuests = document.createElement('button');
+  tabQuests.type = 'button';
+  tabQuests.className = 'rpg-tab';
+  tabQuests.textContent = '任务';
+  subTabs.append(tabGear, tabSkills, tabQuests);
 
   const feedbackEl = document.createElement('div');
   feedbackEl.className = 'rpg-modal-feedback';
@@ -497,17 +511,91 @@ export function mountCharacterPanelUI(
     body.appendChild(list);
   };
 
+  const renderQuestsTab = () => {
+    if (!currentProfile) return;
+    const entries = buildQuestLogEntries(currentProfile);
+    const activeCount = entries.filter((e) => e.status === 'ACTIVE').length;
+    const completedCount = entries.filter((e) => e.status === 'COMPLETED').length;
+
+    const summaryBar = document.createElement('div');
+    summaryBar.className = 'rpg-quest-summary';
+    summaryBar.textContent = `进行中 ${activeCount} · 已完成 ${completedCount} / ${entries.length}`;
+    body.appendChild(summaryBar);
+
+    const list = document.createElement('div');
+    list.className = 'rpg-modal-list rpg-quest-list';
+
+    for (const entry of entries) {
+      const card = document.createElement('div');
+      card.className = `rpg-quest-card is-${entry.status.toLowerCase()}`;
+
+      const head = document.createElement('div');
+      head.className = 'rpg-quest-head';
+
+      const catTag = document.createElement('span');
+      catTag.className = `rpg-quest-cat is-${entry.category.toLowerCase()}`;
+      catTag.textContent = entry.category === 'MAIN' ? '主线' : '支线';
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'rpg-quest-title';
+      titleEl.textContent = entry.title;
+
+      const statusTag = document.createElement('span');
+      statusTag.className = `rpg-quest-status is-${entry.status.toLowerCase()}`;
+      statusTag.textContent = QUEST_STATUS_LABELS[entry.status];
+
+      head.append(catTag, titleEl);
+      if (entry.progressLabel) {
+        const progTag = document.createElement('span');
+        progTag.className = 'rpg-quest-progress';
+        progTag.textContent = entry.progressLabel;
+        head.appendChild(progTag);
+      }
+      head.appendChild(statusTag);
+
+      const summaryEl = document.createElement('div');
+      summaryEl.className = 'rpg-quest-desc';
+      summaryEl.textContent = entry.summary;
+
+      const nextEl = document.createElement('div');
+      nextEl.className = `rpg-quest-next is-${entry.status.toLowerCase()}`;
+      nextEl.textContent = `▸ ${entry.nextStepHint}`;
+
+      const rewardEl = document.createElement('div');
+      rewardEl.className = 'rpg-quest-reward';
+      rewardEl.textContent = `奖励：${entry.rewardHint}`;
+
+      card.append(head, summaryEl, nextEl, rewardEl);
+      list.appendChild(card);
+    }
+
+    body.appendChild(list);
+  };
+
   const render = () => {
     if (!currentProfile) return;
-    renderCharSwitcher();
-    renderOverview();
+    const questEntries = buildQuestLogEntries(currentProfile);
+    const activeQuestCount = questEntries.filter((e) => e.status === 'ACTIVE').length;
+    tabQuests.textContent = activeQuestCount > 0 ? `任务 (${activeQuestCount})` : '任务';
+
+    const inQuests = activeSubTab === 'QUESTS';
+    charRow.style.display = inQuests ? 'none' : '';
+    overviewCard.style.display = inQuests ? 'none' : '';
+    if (!inQuests) {
+      renderCharSwitcher();
+      renderOverview();
+    }
+
     tabGear.classList.toggle('is-active', activeSubTab === 'GEAR');
     tabSkills.classList.toggle('is-active', activeSubTab === 'SKILLS');
+    tabQuests.classList.toggle('is-active', inQuests);
     body.innerHTML = '';
     if (activeSubTab === 'GEAR') {
       renderGearTab();
-    } else {
+    } else if (activeSubTab === 'SKILLS') {
       renderSkillsTab();
+    } else {
+      renderQuestsTab();
     }
   };
 
@@ -546,12 +634,18 @@ export function mountCharacterPanelUI(
     activeSubTab = 'SKILLS';
     render();
   };
+  const onTabQuests = () => {
+    callbacks.onUiClick?.();
+    activeSubTab = 'QUESTS';
+    render();
+  };
 
   entryBtn.addEventListener('click', onEntryClick);
   backdrop.addEventListener('click', onBackdropClick);
   closeBtn.addEventListener('click', onClose);
   tabGear.addEventListener('click', onTabGear);
   tabSkills.addEventListener('click', onTabSkills);
+  tabQuests.addEventListener('click', onTabQuests);
 
   return {
     setEntryVisible(visible: boolean) {
@@ -580,6 +674,7 @@ export function mountCharacterPanelUI(
       closeBtn.removeEventListener('click', onClose);
       tabGear.removeEventListener('click', onTabGear);
       tabSkills.removeEventListener('click', onTabSkills);
+      tabQuests.removeEventListener('click', onTabQuests);
       entryBtn.remove();
       backdrop.remove();
     },

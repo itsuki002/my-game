@@ -121,6 +121,7 @@ import {
   getGearEquippedCount,
   getGearWearers,
   getLevelExpProgress,
+  getOwnedGearIds,
   getUnlockedCharacterSkills,
   grantPartyExp,
   isOverworldGearId,
@@ -184,6 +185,7 @@ export {
   getGearEquippedCount,
   getGearWearers,
   getLevelExpProgress,
+  getOwnedGearIds,
   getUnlockedCharacterSkills,
   grantPartyExp,
   isOverworldGearId,
@@ -446,6 +448,24 @@ export const EQUIPMENT_LIST: ReadonlyArray<EquipmentMeta> = [
   },
 ];
 
+export interface ShopGearOffer {
+  gearId: OverworldGearId;
+  price: number;
+}
+
+/** Town shop 4-slot overworld gear catalog (distinct from legacy deep-sim EQUIPMENT_LIST). */
+export const SHOP_GEAR_OFFERS: ReadonlyArray<ShopGearOffer> = [
+  { gearId: 'tempered_gale_blade', price: 85 },
+  { gearId: 'prism_observatory_rod', price: 90 },
+  { gearId: 'river_guard_coat', price: 80 },
+  { gearId: 'brass_plate_vest', price: 110 },
+  { gearId: 'cobble_stride_boots', price: 70 },
+  { gearId: 'sunlit_compass', price: 95 },
+];
+
+export const SHOP_GEAR_OFFER_MAP: Readonly<Partial<Record<OverworldGearId, ShopGearOffer>>> =
+  Object.fromEntries(SHOP_GEAR_OFFERS.map((o) => [o.gearId, o]));
+
 export const CONSUMABLE_MAP: Readonly<Record<ConsumableId, ConsumableMeta>> = Object.fromEntries(
   CONSUMABLES_LIST.map((c) => [c.id, c]),
 ) as Record<ConsumableId, ConsumableMeta>;
@@ -620,6 +640,7 @@ export interface RpgActionResult {
   message: string;
   goldDelta?: number;
   equipmentGained?: EquipmentId;
+  overworldGearGained?: OverworldGearId;
   consumableGained?: ConsumableId;
   keyItemGained?: KeyItemId;
   keyItemConsumed?: KeyItemId;
@@ -689,6 +710,57 @@ export class RpgProfileManager {
     this.state.ownedEquipment.push(id);
     this.persist();
     return { ok: true, message: `已购入装备「${meta.name}」`, goldDelta: -meta.price, equipmentGained: id };
+  }
+
+  public buyOverworldGear(gearId: OverworldGearId): RpgActionResult {
+    const offer = SHOP_GEAR_OFFER_MAP[gearId];
+    const meta = OVERWORLD_GEAR_MAP[gearId];
+    if (!offer || !meta) {
+      return { ok: false, message: '该装备未在商店上架' };
+    }
+    const owned = Math.max(0, Math.floor(this.state.rpgParty.ownedGear[gearId] ?? 0));
+    const cap = meta.unique ? 1 : 9;
+    if (owned >= cap) {
+      return { ok: false, message: `已持有「${meta.name}」` };
+    }
+    if (this.state.gold < offer.price) {
+      return { ok: false, message: `金币不足（需要 ${offer.price} G）` };
+    }
+    this.state.gold -= offer.price;
+    addGearToParty(this.state.rpgParty, gearId, 1);
+    this.persist();
+    return {
+      ok: true,
+      message: `已购入「${meta.name}」，可在「角色」面板穿戴！`,
+      goldDelta: -offer.price,
+      overworldGearGained: gearId,
+    };
+  }
+
+  public addOverworldVictoryResources(
+    coins: number,
+    materials: Partial<MaterialBag>,
+  ): { goldAdded: number; materialsAdded: MaterialBag } {
+    const goldAdded = Math.max(0, Math.floor(Number.isFinite(coins) ? coins : 0));
+    this.state.gold += goldAdded;
+
+    const materialsAdded = createEmptyMaterialBag();
+    let anyMatAdded = false;
+    for (const meta of MATERIALS_LIST) {
+      const raw = materials[meta.id] ?? 0;
+      const gain = Math.max(0, Math.floor(Number.isFinite(raw) ? raw : 0));
+      const before = this.state.materials[meta.id] ?? 0;
+      const after = Math.min(MATERIAL_MAX_STACK, before + gain);
+      this.state.materials[meta.id] = after;
+      const delta = after - before;
+      materialsAdded[meta.id] = delta;
+      if (delta > 0) anyMatAdded = true;
+    }
+
+    if (goldAdded > 0 || anyMatAdded) {
+      this.persist();
+    }
+    return { goldAdded, materialsAdded };
   }
 
   public getEquippedOwner(itemId: EquipmentId): AllyUnitId | null {

@@ -7,6 +7,7 @@ import {
   type JrpgBattleState,
   type JrpgPlayerCommand,
 } from '../logic/OverworldJrpgBattle';
+import type { JrpgVictoryRewardSummary } from '../logic/OverworldJrpgLoot';
 import {
   RPG_ELEMENT_META,
   RPG_TARGET_SCOPE_LABELS,
@@ -21,6 +22,7 @@ export interface OverworldCombatView {
   state: JrpgBattleState;
   latestEvents: JrpgBattleEvent[];
   activeBuffBadges?: string[];
+  victoryReward?: JrpgVictoryRewardSummary | null;
   eventSeq: number;
 }
 
@@ -160,6 +162,7 @@ export function mountOverworldCombatOverlay(
   let playbackTimer: number | null = null;
   let speedMul: 1 | 2 = 1;
   let endSfxPlayed = false;
+  let levelUpSfxPlayed = false;
 
   interface PodRef {
     el: HTMLDivElement;
@@ -534,6 +537,80 @@ export function mountOverworldCombatOverlay(
     bottomDock.innerHTML = '';
 
     if (state.status !== 'ONGOING' && !isPlaying) {
+      if (state.status === 'VICTORY') {
+        const reward = currentView?.victoryReward ?? null;
+        const expGained = reward ? reward.expGained : state.lootPreview.expGained;
+        const goldGained = reward ? reward.goldGained : state.lootPreview.goldGained;
+        const materialLabels =
+          reward && reward.materialLabels.length > 0
+            ? reward.materialLabels
+            : state.lootPreview.items;
+        const levelUps = reward?.levelUps ?? [];
+
+        const strip = document.createElement('div');
+        strip.className = 'ow-settlement-bar is-victory jrpg-victory-card';
+
+        const head = document.createElement('div');
+        head.className = 'jrpg-victory-head';
+        const title = document.createElement('div');
+        title.className = 'ow-settlement-title';
+        title.textContent = '战斗胜利';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'ow-btn is-primary';
+        closeBtn.textContent = '返回探索';
+        closeBtn.addEventListener('click', () => {
+          callbacks.onSfx?.('ui_click');
+          callbacks.onClose();
+        });
+        head.append(title, closeBtn);
+        strip.appendChild(head);
+
+        const lootRow = document.createElement('div');
+        lootRow.className = 'jrpg-loot-row';
+
+        const expChip = document.createElement('span');
+        expChip.className = 'jrpg-loot-chip is-exp';
+        expChip.textContent = `EXP +${expGained}`;
+        lootRow.appendChild(expChip);
+
+        const goldChip = document.createElement('span');
+        goldChip.className = 'jrpg-loot-chip is-gold';
+        goldChip.textContent = `🪙 +${goldGained} G`;
+        lootRow.appendChild(goldChip);
+
+        for (const label of materialLabels) {
+          const matChip = document.createElement('span');
+          matChip.className = 'jrpg-loot-chip is-mat';
+          matChip.textContent = `✦ ${label}`;
+          lootRow.appendChild(matChip);
+        }
+        strip.appendChild(lootRow);
+
+        if (levelUps.length > 0) {
+          const lvList = document.createElement('div');
+          lvList.className = 'jrpg-levelup-list';
+          for (const lv of levelUps) {
+            const banner = document.createElement('div');
+            banner.className = 'jrpg-levelup-banner';
+            banner.textContent =
+              lv.unlockedSkillNames.length > 0
+                ? `🎉 ${lv.charName} Lv.${lv.fromLevel} → Lv.${lv.toLevel}！解锁新技能：${lv.unlockedSkillNames.join('、')}`
+                : `🎉 ${lv.charName} Lv.${lv.fromLevel} → Lv.${lv.toLevel}！属性提升且 HP / SP 已回满`;
+            lvList.appendChild(banner);
+          }
+          strip.appendChild(lvList);
+        }
+
+        const note = document.createElement('div');
+        note.className = 'ow-settlement-desc';
+        note.textContent = '战利品与状态已自动存档（返回晴昼河镇或北旧城自动休整）。';
+        strip.appendChild(note);
+
+        bottomDock.appendChild(strip);
+        return;
+      }
+
       const strip = document.createElement('div');
       strip.className = `ow-settlement-bar is-${state.status.toLowerCase()}`;
 
@@ -541,25 +618,10 @@ export function mountOverworldCombatOverlay(
       col.className = 'ow-settlement-text';
       const title = document.createElement('div');
       title.className = 'ow-settlement-title';
-      title.textContent =
-        state.status === 'VICTORY'
-          ? '战斗胜利'
-          : state.status === 'DEFEAT'
-            ? '暂时受挫'
-            : '已安全撤退';
+      title.textContent = state.status === 'DEFEAT' ? '暂时受挫' : '已安全撤退';
       const desc = document.createElement('div');
       desc.className = 'ow-settlement-desc';
-      if (state.status === 'VICTORY') {
-        const hasLoot =
-          state.lootPreview.expGained > 0 ||
-          state.lootPreview.goldGained > 0 ||
-          state.lootPreview.items.length > 0;
-        desc.textContent = hasLoot
-          ? `EXP +${state.lootPreview.expGained} · ${state.lootPreview.goldGained} G`
-          : '已击退敌方，剩余 HP / SP 已同步（返回河镇或北旧城自动休整）。';
-      } else {
-        desc.textContent = '已以保底 1 HP 脱离战斗（2.5 秒免战保护）。';
-      }
+      desc.textContent = '已以保底 1 HP 脱离战斗（2.5 秒免战保护）。';
       col.append(title, desc);
 
       const closeBtn = document.createElement('button');
@@ -919,6 +981,14 @@ export function mountOverworldCombatOverlay(
       callbacks.onSfx?.(
         currentView.state.status === 'VICTORY' ? 'combat_victory' : 'combat_retreat',
       );
+      if (
+        currentView.state.status === 'VICTORY' &&
+        !levelUpSfxPlayed &&
+        (currentView.victoryReward?.levelUps.length ?? 0) > 0
+      ) {
+        levelUpSfxPlayed = true;
+        callbacks.onSfx?.('chest_open', 260);
+      }
     }
     for (const u of [...currentView.state.allies, ...currentView.state.enemies]) {
       if (u.defeated) {
@@ -967,6 +1037,14 @@ export function mountOverworldCombatOverlay(
     } else if (ev.type === 'BATTLE_END' && !endSfxPlayed) {
       endSfxPlayed = true;
       callbacks.onSfx?.(ev.outcome === 'VICTORY' ? 'combat_victory' : 'combat_retreat');
+      if (
+        ev.outcome === 'VICTORY' &&
+        !levelUpSfxPlayed &&
+        (currentView.victoryReward?.levelUps.length ?? 0) > 0
+      ) {
+        levelUpSfxPlayed = true;
+        callbacks.onSfx?.('chest_open', 260);
+      }
     }
 
     renderAll();
@@ -1002,6 +1080,7 @@ export function mountOverworldCombatOverlay(
       playbackEvents = [];
       playbackIndex = 0;
       endSfxPlayed = false;
+      levelUpSfxPlayed = false;
       lastEventSeq = -1;
       currentView = null;
       dockMode = 'MAIN';
@@ -1030,6 +1109,7 @@ export function mountOverworldCombatOverlay(
       playbackIndex = 0;
       isPlaying = true;
       endSfxPlayed = false;
+      levelUpSfxPlayed = false;
       dockMode = 'MAIN';
       pendingAction = null;
       playCurrentEvent();

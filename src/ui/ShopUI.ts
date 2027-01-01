@@ -1,15 +1,23 @@
+import { JRPG_ITEM_META } from '../logic/OverworldJrpgBattle';
 import {
   CONSUMABLES_LIST,
   CONSUMABLE_MAX_STACK,
-  EQUIPMENT_LIST,
+  OVERWORLD_GEAR_MAP,
+  RPG_GEAR_SLOT_LABELS,
+  SHOP_GEAR_OFFERS,
+  type OverworldGearId,
   type RpgActionResult,
   type RpgProfileState,
+  type RpgStatBlock,
 } from '../logic/RpgInventory';
 import type { ConsumableId, EquipmentId } from '../logic/types';
 
 export interface ShopUICallbacks {
   onBuyConsumable: (id: ConsumableId) => RpgActionResult;
-  onBuyEquipment: (id: EquipmentId) => RpgActionResult;
+  onBuyOverworldGear: (gearId: OverworldGearId) => RpgActionResult;
+  onBuyEquipment?: (id: EquipmentId) => RpgActionResult;
+  onPurchaseSuccess?: () => void;
+  onUiClick?: () => void;
   onVisibilityChange?: (open: boolean) => void;
 }
 
@@ -22,6 +30,14 @@ export interface ShopUIHandle {
 }
 
 type ShopTab = 'CONSUMABLES' | 'EQUIPMENT';
+
+const STAT_META: ReadonlyArray<{ key: keyof RpgStatBlock; label: string }> = [
+  { key: 'maxHp', label: 'HP' },
+  { key: 'maxSp', label: 'SP' },
+  { key: 'atk', label: '攻' },
+  { key: 'def', label: '防' },
+  { key: 'spd', label: '速' },
+];
 
 export function mountShopUI(
   container: HTMLElement,
@@ -53,7 +69,7 @@ export function mountShopUI(
   header.append(titleWrap, closeBtn);
 
   const tabs = document.createElement('div');
-  tabs.className = 'rpg-tabs';
+  tabs.className = 'rpg-tabs rpg-shop-tabs';
   const tabCons = document.createElement('button');
   tabCons.type = 'button';
   tabCons.className = 'rpg-tab';
@@ -90,7 +106,7 @@ export function mountShopUI(
     feedbackTimer = window.setTimeout(() => {
       feedbackEl.style.display = 'none';
       feedbackTimer = null;
-    }, 2000);
+    }, 2100);
   };
 
   const render = () => {
@@ -122,7 +138,7 @@ export function mountShopUI(
         nameRow.append(name, count);
         const desc = document.createElement('div');
         desc.className = 'rpg-item-desc';
-        desc.textContent = item.description;
+        desc.textContent = JRPG_ITEM_META[item.id]?.description ?? item.description;
         info.append(nameRow, desc);
 
         const buyBtn = document.createElement('button');
@@ -132,6 +148,8 @@ export function mountShopUI(
         buyBtn.disabled = maxed || cantAfford;
         buyBtn.addEventListener('click', () => {
           const res = callbacks.onBuyConsumable(item.id);
+          if (res.ok) callbacks.onPurchaseSuccess?.();
+          else callbacks.onUiClick?.();
           showFeedback(res.message, res.ok);
         });
 
@@ -139,43 +157,79 @@ export function mountShopUI(
         body.appendChild(card);
       }
     } else {
-      for (const item of EQUIPMENT_LIST) {
-        if (item.source !== 'SHOP' || item.price === null) continue;
-        const owned = currentProfile.ownedEquipment.includes(item.id);
-        const cantAfford = currentProfile.gold < item.price;
+      for (const offer of SHOP_GEAR_OFFERS) {
+        const meta = OVERWORLD_GEAR_MAP[offer.gearId];
+        if (!meta) continue;
+        const cap = meta.unique ? 1 : 9;
+        const ownedCount = currentProfile.rpgParty.ownedGear[offer.gearId] ?? 0;
+        const owned = ownedCount >= cap;
+        const cantAfford = currentProfile.gold < offer.price;
 
         const card = document.createElement('div');
-        card.className = 'rpg-item-card';
+        card.className = `rpg-item-card rpg-char-gear-card${owned ? ' is-equipped' : ''}`;
 
         const info = document.createElement('div');
         info.className = 'rpg-item-info';
+
         const nameRow = document.createElement('div');
         nameRow.className = 'rpg-item-name-row';
         const name = document.createElement('span');
         name.className = 'rpg-item-name';
-        name.textContent = item.name;
+        name.textContent = meta.name;
+
         const slotTag = document.createElement('span');
-        slotTag.className = 'rpg-item-meta';
-        slotTag.textContent = owned
-          ? `${item.slot === 'FOOTWEAR' ? '鞋履' : '随身物件'} · 已拥有`
-          : item.slot === 'FOOTWEAR'
-            ? '鞋履'
-            : '随身物件';
+        slotTag.className = 'rpg-shop-slot-pill';
+        slotTag.textContent = RPG_GEAR_SLOT_LABELS[meta.slot];
         nameRow.append(name, slotTag);
+
+        if (owned) {
+          const ownedTag = document.createElement('span');
+          ownedTag.className = 'rpg-item-badge is-self';
+          ownedTag.textContent = '已持有';
+          nameRow.appendChild(ownedTag);
+        } else {
+          const priceTag = document.createElement('span');
+          priceTag.className = 'rpg-shop-price-pill';
+          priceTag.textContent = `🪙 ${offer.price} G`;
+          nameRow.appendChild(priceTag);
+        }
+
+        const statRow = document.createElement('div');
+        statRow.className = 'rpg-diff-row';
+        for (const st of STAT_META) {
+          const delta = meta.stats[st.key] ?? 0;
+          if (delta === 0) continue;
+          const chip = document.createElement('span');
+          chip.className = `rpg-diff-chip${delta > 0 ? ' is-pos' : ' is-neg'}`;
+          chip.textContent = `${st.label}${delta > 0 ? `+${delta}` : delta}`;
+          statRow.appendChild(chip);
+        }
+
         const desc = document.createElement('div');
         desc.className = 'rpg-item-desc';
-        desc.textContent = item.description;
-        info.append(nameRow, desc);
+        desc.textContent = meta.description;
+        info.append(nameRow, statRow, desc);
 
         const buyBtn = document.createElement('button');
         buyBtn.type = 'button';
-        buyBtn.className = 'tactical-btn tactical-btn-primary rpg-buy-btn';
-        buyBtn.textContent = owned ? '已购' : `${item.price} G`;
-        buyBtn.disabled = owned || cantAfford;
-        buyBtn.addEventListener('click', () => {
-          const res = callbacks.onBuyEquipment(item.id);
-          showFeedback(res.message, res.ok);
-        });
+        if (owned) {
+          buyBtn.className = 'tactical-btn rpg-buy-btn rpg-shop-gear-btn is-owned';
+          buyBtn.textContent = '已持有';
+          buyBtn.disabled = true;
+        } else if (cantAfford) {
+          buyBtn.className = 'tactical-btn rpg-buy-btn rpg-shop-gear-btn is-poor';
+          buyBtn.textContent = '金币不足';
+          buyBtn.disabled = true;
+        } else {
+          buyBtn.className = 'tactical-btn tactical-btn-primary rpg-buy-btn rpg-shop-gear-btn';
+          buyBtn.textContent = '购买';
+          buyBtn.addEventListener('click', () => {
+            const res = callbacks.onBuyOverworldGear(offer.gearId);
+            if (res.ok) callbacks.onPurchaseSuccess?.();
+            else callbacks.onUiClick?.();
+            showFeedback(res.message, res.ok);
+          });
+        }
 
         card.append(info, buyBtn);
         body.appendChild(card);
@@ -195,14 +249,22 @@ export function mountShopUI(
   };
 
   const onBackdropClick = (e: MouseEvent) => {
-    if (e.target === backdrop) setOpen(false);
+    if (e.target === backdrop) {
+      callbacks.onUiClick?.();
+      setOpen(false);
+    }
   };
-  const onClose = () => setOpen(false);
+  const onClose = () => {
+    callbacks.onUiClick?.();
+    setOpen(false);
+  };
   const onTabCons = () => {
+    callbacks.onUiClick?.();
     activeTab = 'CONSUMABLES';
     render();
   };
   const onTabEquip = () => {
+    callbacks.onUiClick?.();
     activeTab = 'EQUIPMENT';
     render();
   };

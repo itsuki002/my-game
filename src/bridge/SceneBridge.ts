@@ -21,6 +21,10 @@ import {
   type JrpgPlayerCommand,
 } from '../logic/OverworldJrpgBattle';
 import {
+  settleJrpgVictoryRewards,
+  type JrpgVictoryRewardSummary,
+} from '../logic/OverworldJrpgLoot';
+import {
   BIOME_TO_OVERWORLD_ID,
   getOverworldRegion,
   isOverworldBiomeId,
@@ -113,11 +117,13 @@ export type SceneMode = 'EXPLORE' | 'TACTICAL';
 export type AppMode = 'RPG' | 'ROGUELIKE';
 
 export interface OverworldCombatSnapshot {
+  battleId: string;
   spawnId: string;
   enemyName: string;
   state: JrpgBattleState;
   latestEvents: JrpgBattleEvent[];
   activeBuffBadges?: string[];
+  victoryReward?: JrpgVictoryRewardSummary | null;
   eventSeq: number;
 }
 
@@ -164,6 +170,7 @@ export interface SceneBridgeHandle {
   toggleEchoSummon: () => void;
   buyConsumable: (id: ConsumableId) => RpgActionResult;
   buyEquipment: (id: EquipmentId) => RpgActionResult;
+  buyOverworldGear: (gearId: OverworldGearId) => RpgActionResult;
   equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
   unequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
   applyTuningRecipe: (recipeId: TuningRecipeId) => ApplyTuningResult;
@@ -2183,6 +2190,64 @@ export function createSceneBridge(
   };
 
   let encounterEventSeq = 0;
+  let encounterBattleSeq = 0;
+  const settledBattleIds = new Set<string>();
+
+  const rememberSettledBattleId = (battleId: string) => {
+    settledBattleIds.add(battleId);
+    while (settledBattleIds.size > 128) {
+      const oldest = settledBattleIds.values().next().value;
+      if (oldest === undefined) break;
+      settledBattleIds.delete(oldest);
+    }
+  };
+
+  const finalizeJrpgBattleIfEnded = (
+    battleId: string,
+    spawnId: string,
+    nextState: JrpgBattleState,
+  ): JrpgVictoryRewardSummary | null => {
+    if (nextState.status === 'ONGOING') return null;
+    if (settledBattleIds.has(battleId)) {
+      return activeEncounter?.battleId === battleId ? (activeEncounter.victoryReward ?? null) : null;
+    }
+
+    // CRITICAL ORDER: sync post-battle HP/SP and consumables BEFORE granting EXP,
+    // so level-up full HP/SP refills are never overwritten by pre-level-up vitals.
+    rpgProfile.syncAfterJrpgBattle({
+      allies: nextState.allies.map((a) => ({ id: a.id, hp: a.hp, sp: a.sp })),
+      consumables: nextState.consumables,
+      outcome: nextState.status,
+    });
+
+    if (nextState.status === 'VICTORY') {
+      markRoamingEnemyDefeated(forestTracker, spawnId);
+      if (spawnId === 'dungeon_boss_automaton') {
+        rpgProfile.markDungeonBossDefeated();
+      }
+      const defeatedIds = nextState.enemies
+        .filter((e) => e.defeated)
+        .map((e) => e.templateId);
+      const victoryReward = settleJrpgVictoryRewards(rpgProfile, defeatedIds, {
+        battleId,
+        settledBattleIds,
+      });
+      nextState.lootPreview = {
+        expGained: victoryReward.expGained,
+        goldGained: victoryReward.goldGained,
+        items: victoryReward.materialLabels,
+      };
+      emitRpgProfile();
+      return victoryReward;
+    }
+
+    rememberSettledBattleId(battleId);
+    if (nextState.status === 'DEFEAT' || nextState.status === 'RETREATED') {
+      markRoamingEnemyRetreated(forestTracker, spawnId);
+    }
+    emitRpgProfile();
+    return null;
+  };
 
   const startForestEncounter = (spawnId: string): boolean => {
     if (
@@ -2230,13 +2295,19 @@ export function createSceneBridge(
     controls.enabled = false;
     preCombatExploreDist = savedExploreDist;
 
+    encounterBattleSeq += 1;
+    const battleId = `jrpg-${spec.id}-${encounterBattleSeq}`;
+    const victoryReward = finalizeJrpgBattleIfEnded(battleId, spec.id, state);
+
     encounterEventSeq += 1;
     activeEncounter = {
+      battleId,
       spawnId: spec.id,
       enemyName: spec.name,
       state,
       latestEvents: opened.events,
       activeBuffBadges,
+      victoryReward,
       eventSeq: encounterEventSeq,
     };
     syncRoamingEnemyVisuals();
@@ -2244,35 +2315,22 @@ export function createSceneBridge(
     return true;
   };
 
-  const finalizeJrpgBattleIfEnded = (spawnId: string, nextState: JrpgBattleState) => {
-    if (nextState.status === 'ONGOING') return;
-    rpgProfile.syncAfterJrpgBattle({
-      allies: nextState.allies.map((a) => ({ id: a.id, hp: a.hp, sp: a.sp })),
-      consumables: nextState.consumables,
-      outcome: nextState.status,
-    });
-    if (nextState.status === 'VICTORY') {
-      markRoamingEnemyDefeated(forestTracker, spawnId);
-      if (spawnId === 'dungeon_boss_automaton') {
-        rpgProfile.markDungeonBossDefeated();
-      }
-    } else if (nextState.status === 'DEFEAT' || nextState.status === 'RETREATED') {
-      markRoamingEnemyRetreated(forestTracker, spawnId);
-    }
-    emitRpgProfile();
-  };
-
   const submitJrpgCommand = (command: JrpgPlayerCommand) => {
     if (!activeEncounter || activeEncounter.state.status !== 'ONGOING') return;
     const res = executePlayerCommand(activeEncounter.state, command);
+    const victoryReward = finalizeJrpgBattleIfEnded(
+      activeEncounter.battleId,
+      activeEncounter.spawnId,
+      res.state,
+    );
     encounterEventSeq += 1;
     activeEncounter = {
       ...activeEncounter,
       state: res.state,
       latestEvents: res.events,
+      victoryReward: victoryReward ?? activeEncounter.victoryReward ?? null,
       eventSeq: encounterEventSeq,
     };
-    finalizeJrpgBattleIfEnded(activeEncounter.spawnId, res.state);
     syncRoamingEnemyVisuals();
     emitOverworldEncounter();
   };
@@ -3305,6 +3363,13 @@ export function createSceneBridge(
       const res = rpgProfile.buyEquipment(id);
       if (res.ok) {
         rpgProfileDirty = true;
+        emitRpgProfile();
+      }
+      return res;
+    },
+    buyOverworldGear(gearId: OverworldGearId) {
+      const res = rpgProfile.buyOverworldGear(gearId);
+      if (res.ok) {
         emitRpgProfile();
       }
       return res;

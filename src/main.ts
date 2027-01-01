@@ -93,7 +93,10 @@ const dialogueUI = mountDialogueUI(
 );
 const shopUI = mountShopUI(appRoot, {
   onBuyConsumable: (id) => bridge.buyConsumable(id),
+  onBuyOverworldGear: (gearId) => bridge.buyOverworldGear(gearId),
   onBuyEquipment: (id) => bridge.buyEquipment(id),
+  onPurchaseSuccess: () => audio.playSfx('chest_open'),
+  onUiClick: () => audio.playSfx('ui_click'),
   onVisibilityChange: () => syncModalBlocked(),
 });
 let inventoryUI: ReturnType<typeof mountInventoryUI> | null = null;

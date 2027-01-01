@@ -76,7 +76,13 @@ export type OverworldGearId =
   | 'breeze_boots'
   | 'wind_chime_charm'
   | 'amber_brooch'
-  | 'brass_pressure_charm';
+  | 'brass_pressure_charm'
+  | 'tempered_gale_blade'
+  | 'prism_observatory_rod'
+  | 'river_guard_coat'
+  | 'brass_plate_vest'
+  | 'cobble_stride_boots'
+  | 'sunlit_compass';
 
 export interface OverworldGearItem {
   id: OverworldGearId;
@@ -177,6 +183,54 @@ export const OVERWORLD_GEAR_CATALOG: ReadonlyArray<OverworldGearItem> = [
     description: '旧水闸暗渠守关宝箱所得铜徽：全面强化攻防，且表世界开局士气 +5。',
     unique: true,
     linkedKeyItemId: 'brass_pressure_charm',
+  },
+  {
+    id: 'tempered_gale_blade',
+    name: '淬风短刃',
+    slot: 'WEAPON',
+    stats: { atk: 10, spd: 3 },
+    description: '河镇铁匠回火打磨的轻快短刃，兼顾高攻与先手速度，适合行者快速破盾。',
+    unique: true,
+  },
+  {
+    id: 'prism_observatory_rod',
+    name: '棱镜观星杖',
+    slot: 'WEAPON',
+    stats: { atk: 6, maxSp: 12, spd: 1 },
+    description: '杖头镶入清透玻璃棱镜，大幅扩充 SP 上限，适合观测者连续施放星光与疗愈术式。',
+    unique: true,
+  },
+  {
+    id: 'river_guard_coat',
+    name: '河岸巡风大衣',
+    slot: 'ARMOR',
+    stats: { maxHp: 18, def: 7, spd: 1 },
+    description: '防风厚帆布缝制的旅人长衣，防护扎实且不拖慢行动顺位，应对林地与暗渠精英更从容。',
+    unique: true,
+  },
+  {
+    id: 'brass_plate_vest',
+    name: '铜片护胸背心',
+    slot: 'ARMOR',
+    stats: { maxHp: 26, def: 10, spd: -1 },
+    description: '嵌有多层黄铜护片的重型旅人背心，显著提升生命与护甲，稳妥硬扛强敌蓄力。',
+    unique: true,
+  },
+  {
+    id: 'cobble_stride_boots',
+    name: '石板轻踏靴',
+    slot: 'FOOTWEAR',
+    stats: { def: 3, spd: 4 },
+    description: '专为石板街与潮湿暗渠加厚防滑底的精制短靴，提升防御与战斗敏捷。',
+    unique: true,
+  },
+  {
+    id: 'sunlit_compass',
+    name: '晴昼铜罗盘',
+    slot: 'ACCESSORY',
+    stats: { maxSp: 8, atk: 3, spd: 3 },
+    description: '刻着河镇晴昼纹样的袖珍黄铜罗盘，同步提升攻速与 SP 上限。',
+    unique: true,
   },
 ];
 
@@ -725,6 +779,16 @@ export function getGearWearers(
     }
   }
   return wearers;
+}
+
+export function getOwnedGearIds(party: RpgPartyState): OverworldGearId[] {
+  const ids: OverworldGearId[] = [];
+  for (const item of OVERWORLD_GEAR_CATALOG) {
+    if ((party.ownedGear[item.id] ?? 0) > 0) {
+      ids.push(item.id);
+    }
+  }
+  return ids;
 }
 
 export function getGearEquippedCount(
