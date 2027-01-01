@@ -128,10 +128,20 @@ export function getExplorationMemo(
 }
 
 /** Pure overworld movement speed multiplier (never affects tactical battle engine). */
-export function getOverworldSpeedMultiplier(profile: { loadouts: RpgLoadoutMap }): number {
+export function getOverworldSpeedMultiplier(profile: {
+  loadouts: RpgLoadoutMap;
+  rpgParty?: { members: Record<string, { gear: { FOOTWEAR: string | null } }> };
+}): number {
   const obsBoot = profile.loadouts['ally-observer']?.footwear;
   const pushBoot = profile.loadouts['ally-pusher']?.footwear;
-  if (obsBoot === 'breeze_boots' || pushBoot === 'breeze_boots') {
+  const trvPartyBoot = profile.rpgParty?.members?.traveler?.gear?.FOOTWEAR;
+  const obsPartyBoot = profile.rpgParty?.members?.observer?.gear?.FOOTWEAR;
+  if (
+    obsBoot === 'breeze_boots' ||
+    pushBoot === 'breeze_boots' ||
+    trvPartyBoot === 'breeze_boots' ||
+    obsPartyBoot === 'breeze_boots'
+  ) {
     return OVERWORLD_BREEZE_BOOTS_MULTIPLIER;
   }
   return 1.0;

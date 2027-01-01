@@ -49,9 +49,14 @@ import {
   type ApplyTuningResult,
   type DungeonRewardClaimResult,
   type DungeonSideChestClaimResult,
+  type GearActionResult,
   type MaterialBag,
+  type OverworldGearId,
   type RpgActionResult,
+  type RpgCharacterId,
+  type RpgGearSlot,
   type RpgProfileState,
+  type SkillLoadoutActionResult,
   type SluiceValveActionResult,
   type TuningRecipeId,
 } from '../logic/RpgInventory';
@@ -168,6 +173,17 @@ export interface SceneBridgeHandle {
   equipItem: (unitId: AllyUnitId, itemId: EquipmentId) => RpgActionResult;
   unequipSlot: (unitId: AllyUnitId, slot: EquipmentSlot) => RpgActionResult;
   applyTuningRecipe: (recipeId: TuningRecipeId) => ApplyTuningResult;
+  equipPartyGear: (
+    charId: RpgCharacterId,
+    slot: RpgGearSlot,
+    gearId: OverworldGearId,
+  ) => GearActionResult;
+  unequipPartyGear: (charId: RpgCharacterId, slot: RpgGearSlot) => GearActionResult;
+  setPartySkillSlot: (
+    charId: RpgCharacterId,
+    slotIndex: number,
+    skillId: string,
+  ) => SkillLoadoutActionResult;
   openChest: (chestId: string) => RpgActionResult;
   recordNpcTalk: (npcId: string) => number;
   acceptParcelQuest: () => RpgActionResult;
@@ -3411,6 +3427,29 @@ export function createSceneBridge(
     },
     applyTuningRecipe(recipeId: TuningRecipeId) {
       const res = rpgProfile.applyTuningRecipe(recipeId);
+      if (res.ok) {
+        emitRpgProfile();
+      }
+      return res;
+    },
+    equipPartyGear(charId: RpgCharacterId, slot: RpgGearSlot, gearId: OverworldGearId) {
+      const res = rpgProfile.equipPartyGear(charId, slot, gearId);
+      if (res.ok) {
+        syncOverworldWalkSpeed();
+        emitRpgProfile();
+      }
+      return res;
+    },
+    unequipPartyGear(charId: RpgCharacterId, slot: RpgGearSlot) {
+      const res = rpgProfile.unequipPartyGear(charId, slot);
+      if (res.ok) {
+        syncOverworldWalkSpeed();
+        emitRpgProfile();
+      }
+      return res;
+    },
+    setPartySkillSlot(charId: RpgCharacterId, slotIndex: number, skillId: string) {
+      const res = rpgProfile.setPartySkillSlot(charId, slotIndex, skillId);
       if (res.ok) {
         emitRpgProfile();
       }

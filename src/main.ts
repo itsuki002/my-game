@@ -15,6 +15,7 @@ import {
 import { initStationScene } from './render/SceneSetup';
 import { mountAudioToggle } from './ui/AudioToggle';
 import { mountCameraRotateControls } from './ui/CameraRotateControls';
+import { mountCharacterPanelUI } from './ui/CharacterPanelUI';
 import { mountDialogueUI } from './ui/DialogueUI';
 import { mountEnemyInspector } from './ui/EnemyInspector';
 import { mountInventoryUI } from './ui/InventoryUI';
@@ -95,7 +96,24 @@ const shopUI = mountShopUI(appRoot, {
   onBuyEquipment: (id) => bridge.buyEquipment(id),
   onVisibilityChange: () => syncModalBlocked(),
 });
-const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
+let inventoryUI: ReturnType<typeof mountInventoryUI> | null = null;
+const characterPanelUI = mountCharacterPanelUI(appRoot, topRightActions, {
+  onEquipGear: (charId, slot, gearId) => bridge.equipPartyGear(charId, slot, gearId),
+  onUnequipGear: (charId, slot) => bridge.unequipPartyGear(charId, slot),
+  onSetSkillSlot: (charId, slotIndex, skillId) =>
+    bridge.setPartySkillSlot(charId, slotIndex, skillId),
+  onUiClick: () => audio.playSfx('ui_click'),
+  onVisibilityChange: (open) => {
+    if (open) {
+      portalPrompt.hide();
+      dialogueUI.close();
+      shopUI.close();
+      inventoryUI?.close();
+    }
+    syncModalBlocked();
+  },
+});
+inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
   onEquipItem: (unitId, itemId) => bridge.equipItem(unitId, itemId),
   onUnequipSlot: (unitId, slot) => bridge.unequipSlot(unitId, slot),
   onApplyTuning: (recipeId) => {
@@ -104,7 +122,12 @@ const inventoryUI = mountInventoryUI(appRoot, topRightActions, topRightBar, {
     return res;
   },
   onUiClick: () => audio.playSfx('ui_click'),
-  onVisibilityChange: () => syncModalBlocked(),
+  onVisibilityChange: (open) => {
+    if (open) {
+      characterPanelUI.close();
+    }
+    syncModalBlocked();
+  },
 });
 const combatOverlay = mountOverworldCombatOverlay(appRoot, {
   onSubmitPairs: (pairs) => bridge.submitOverworldClashPairs(pairs),
@@ -169,7 +192,11 @@ const virtualJoystick = mountVirtualJoystick(appRoot, (x, z) => {
 
 syncModalBlocked = () => {
   bridge.setModalBlocked(
-    dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen(),
+    dialogueUI.isOpen() ||
+      shopUI.isOpen() ||
+      Boolean(inventoryUI?.isOpen()) ||
+      characterPanelUI.isOpen() ||
+      combatOverlay.isOpen(),
   );
   syncChrome();
 };
@@ -205,12 +232,17 @@ const syncChrome = () => {
   const currentBiome = getBiome(bridge.getBiomeId());
   const showModeToggle = appMode === 'ROGUELIKE' && inRogueBattle;
   const anyModalOpen =
-    dialogueUI.isOpen() || shopUI.isOpen() || inventoryUI.isOpen() || combatOverlay.isOpen();
+    dialogueUI.isOpen() ||
+    shopUI.isOpen() ||
+    Boolean(inventoryUI?.isOpen()) ||
+    characterPanelUI.isOpen() ||
+    combatOverlay.isOpen();
 
   topRightBar.style.display = 'flex';
   topRightBar.classList.toggle('is-audio-only', !showExploreTopRight);
   topRightActions.style.display = showExploreTopRight ? 'flex' : 'none';
-  inventoryUI.setEntryVisible(showExploreTopRight);
+  characterPanelUI.setEntryVisible(showExploreTopRight);
+  inventoryUI?.setEntryVisible(showExploreTopRight);
   rogueUI.setEntryVisible(false);
   weatherToggle.setVisible(showExploreTopRight && currentBiome.id !== 'sluice_dungeon');
   audioToggle.setVisible(true);
@@ -243,12 +275,14 @@ const syncChrome = () => {
     portalPrompt.hide();
     dialogueUI.close();
     shopUI.close();
-    inventoryUI.close();
+    inventoryUI?.close();
+    characterPanelUI.close();
     combatOverlay.close();
   }
   syncAmbience();
 };
 
+characterPanelUI.updateProfile(bridge.getRpgProfile());
 inventoryUI.updateProfile(bridge.getRpgProfile());
 rogueUI.render(bridge.getRoguelikeSnapshot(), bridge.getLastDeepSimReward());
 syncChrome();
@@ -271,7 +305,8 @@ const unsubRogue = bridge.onRoguelikeChange((snap) => {
   syncChrome();
 });
 const unsubRpgProfile = bridge.onRpgProfileChange((profile) => {
-  inventoryUI.updateProfile(profile);
+  characterPanelUI.updateProfile(profile);
+  inventoryUI?.updateProfile(profile);
   shopUI.updateProfile(profile);
 });
 const unsubEncounter = bridge.onOverworldEncounterChange((snap) => {
@@ -279,7 +314,8 @@ const unsubEncounter = bridge.onOverworldEncounterChange((snap) => {
     portalPrompt.hide();
     dialogueUI.close();
     shopUI.close();
-    inventoryUI.close();
+    inventoryUI?.close();
+    characterPanelUI.close();
   }
   combatOverlay.render(snap);
   syncChrome();
@@ -292,7 +328,8 @@ const unsubWorldInteract = bridge.onWorldInteract((item) => {
   if (
     dialogueUI.isOpen() ||
     shopUI.isOpen() ||
-    inventoryUI.isOpen() ||
+    Boolean(inventoryUI?.isOpen()) ||
+    characterPanelUI.isOpen() ||
     combatOverlay.isOpen()
   ) {
     return;
@@ -974,7 +1011,8 @@ const unsubPortal = bridge.onPortalPromptChange((text) => {
     bridge.getMode() === 'EXPLORE' &&
     !dialogueUI.isOpen() &&
     !shopUI.isOpen() &&
-    !inventoryUI.isOpen() &&
+    !inventoryUI?.isOpen() &&
+    !characterPanelUI.isOpen() &&
     !combatOverlay.isOpen()
   ) {
     portalPrompt.show(text);
@@ -1028,7 +1066,8 @@ if (import.meta.hot) {
     virtualJoystick.dispose();
     dialogueUI.dispose();
     shopUI.dispose();
-    inventoryUI.dispose();
+    characterPanelUI.dispose();
+    inventoryUI?.dispose();
     combatOverlay.dispose();
     weatherToggle.dispose();
     audioToggle.dispose();

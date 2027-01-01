@@ -97,6 +97,58 @@ import {
   tryClaimForestHiddenChest,
   type ForestChestClaimResult,
 } from './WildForestState.ts';
+import {
+  ALLY_UNIT_TO_RPG_CHAR,
+  OVERWORLD_GEAR_CATALOG,
+  OVERWORLD_GEAR_MAP,
+  RPG_CHARACTER_DEFS,
+  RPG_CHARACTER_IDS,
+  RPG_ELEMENT_META,
+  RPG_EXP_TABLE,
+  RPG_GEAR_SLOTS,
+  RPG_GEAR_SLOT_LABELS,
+  RPG_MAX_LEVEL,
+  RPG_SKILLS_CATALOG,
+  RPG_SKILL_MAP,
+  RPG_SKILL_SLOT_COUNT,
+  RPG_TARGET_SCOPE_LABELS,
+  addGearToParty,
+  computeCharacterStats,
+  computeLevelForExp,
+  createInitialRpgPartyState,
+  equipGearItem,
+  getCharacterSkillPool,
+  getGearEquippedCount,
+  getGearWearers,
+  getLevelExpProgress,
+  getUnlockedCharacterSkills,
+  grantPartyExp,
+  isOverworldGearId,
+  previewGearStatDiff,
+  sanitizeRpgPartyState,
+  setSkillLoadoutSlot,
+  unequipGearSlot,
+  type CharacterLevelUpEntry,
+  type ComputedCharacterStats,
+  type GearActionResult,
+  type GearStatDiffPreview,
+  type GrantPartyExpResult,
+  type LevelExpProgress,
+  type OverworldGearId,
+  type OverworldGearItem,
+  type RpgActiveSkill,
+  type RpgCharacterDef,
+  type RpgCharacterGearSlots,
+  type RpgCharacterId,
+  type RpgCharacterProgress,
+  type RpgElementTag,
+  type RpgGearSlot,
+  type RpgPartyState,
+  type RpgSkillEffectTag,
+  type RpgSkillTargetScope,
+  type RpgStatBlock,
+  type SkillLoadoutActionResult,
+} from './RpgCharacterSystem.ts';
 import type {
   AllyUnitId,
   ConsumableBag,
@@ -108,7 +160,57 @@ import type {
 } from './types';
 
 export {
+  ALLY_UNIT_TO_RPG_CHAR,
   MATERIALS_LIST,
+  OVERWORLD_GEAR_CATALOG,
+  OVERWORLD_GEAR_MAP,
+  RPG_CHARACTER_DEFS,
+  RPG_CHARACTER_IDS,
+  RPG_ELEMENT_META,
+  RPG_EXP_TABLE,
+  RPG_GEAR_SLOTS,
+  RPG_GEAR_SLOT_LABELS,
+  RPG_MAX_LEVEL,
+  RPG_SKILLS_CATALOG,
+  RPG_SKILL_MAP,
+  RPG_SKILL_SLOT_COUNT,
+  RPG_TARGET_SCOPE_LABELS,
+  addGearToParty,
+  computeCharacterStats,
+  computeLevelForExp,
+  createInitialRpgPartyState,
+  equipGearItem,
+  getCharacterSkillPool,
+  getGearEquippedCount,
+  getGearWearers,
+  getLevelExpProgress,
+  getUnlockedCharacterSkills,
+  grantPartyExp,
+  isOverworldGearId,
+  previewGearStatDiff,
+  sanitizeRpgPartyState,
+  setSkillLoadoutSlot,
+  unequipGearSlot,
+  type CharacterLevelUpEntry,
+  type ComputedCharacterStats,
+  type GearActionResult,
+  type GearStatDiffPreview,
+  type GrantPartyExpResult,
+  type LevelExpProgress,
+  type OverworldGearId,
+  type OverworldGearItem,
+  type RpgActiveSkill,
+  type RpgCharacterDef,
+  type RpgCharacterGearSlots,
+  type RpgCharacterId,
+  type RpgCharacterProgress,
+  type RpgElementTag,
+  type RpgGearSlot,
+  type RpgPartyState,
+  type RpgSkillEffectTag,
+  type RpgSkillTargetScope,
+  type RpgStatBlock,
+  type SkillLoadoutActionResult,
   MATERIAL_MAP,
   MATERIAL_MAX_STACK,
   MAX_CLAIMED_DEEP_SIM_RUN_IDS,
@@ -246,6 +348,7 @@ export interface RpgProfileState {
   claimedDeepSimRunIds: string[];
   appliedTunings: TuningRecipeId[];
   sluiceDungeon: SluiceDungeonProgress;
+  rpgParty: RpgPartyState;
 }
 
 export interface StorageLike {
@@ -388,6 +491,7 @@ export function createInitialRpgProfile(): RpgProfileState {
     claimedDeepSimRunIds: [],
     appliedTunings: [],
     sluiceDungeon: createInitialSluiceDungeonProgress(),
+    rpgParty: createInitialRpgPartyState(),
   };
 }
 
@@ -503,6 +607,11 @@ function sanitizeLoadedProfile(raw: unknown): RpgProfileState {
   } else if (base.sluiceDungeon.dungeonSideChestOpened) {
     base.openedChests.push(SLUICE_DUNGEON_SIDE_CHEST_ID);
   }
+  base.rpgParty = sanitizeRpgPartyState(obj.rpgParty, {
+    ownedEquipment: base.ownedEquipment,
+    keyItems: base.keyItems,
+    loadouts: base.loadouts,
+  });
   return base;
 }
 
@@ -601,10 +710,29 @@ export class RpgProfileManager {
       if (meta.slot === 'FOOTWEAR') this.state.loadouts[previousOwner].footwear = null;
       else this.state.loadouts[previousOwner].keepsake = null;
     }
+    const replacedItem =
+      meta.slot === 'FOOTWEAR'
+        ? this.state.loadouts[unitId].footwear
+        : this.state.loadouts[unitId].keepsake;
     if (meta.slot === 'FOOTWEAR') {
       this.state.loadouts[unitId].footwear = itemId;
     } else {
       this.state.loadouts[unitId].keepsake = itemId;
+    }
+    if (itemId === 'breeze_boots') {
+      addGearToParty(this.state.rpgParty, 'breeze_boots', 1);
+      equipGearItem(
+        this.state.rpgParty,
+        ALLY_UNIT_TO_RPG_CHAR[unitId],
+        'FOOTWEAR',
+        'breeze_boots',
+        this.state,
+      );
+    } else if (replacedItem === 'breeze_boots') {
+      const charId = ALLY_UNIT_TO_RPG_CHAR[unitId];
+      if (this.state.rpgParty.members[charId].gear.FOOTWEAR === 'breeze_boots') {
+        unequipGearSlot(this.state.rpgParty, charId, 'FOOTWEAR', this.state);
+      }
     }
     this.persist();
     const transferred = previousOwner && previousOwner !== unitId;
@@ -615,10 +743,17 @@ export class RpgProfileManager {
   }
 
   public unequipSlot(unitId: AllyUnitId, slot: EquipmentSlot): RpgActionResult {
+    const prevItem = slot === 'FOOTWEAR' ? this.state.loadouts[unitId].footwear : this.state.loadouts[unitId].keepsake;
     if (slot === 'FOOTWEAR') {
       this.state.loadouts[unitId].footwear = null;
     } else {
       this.state.loadouts[unitId].keepsake = null;
+    }
+    if (prevItem === 'breeze_boots') {
+      const charId = ALLY_UNIT_TO_RPG_CHAR[unitId];
+      if (this.state.rpgParty.members[charId].gear.FOOTWEAR === 'breeze_boots') {
+        unequipGearSlot(this.state.rpgParty, charId, 'FOOTWEAR', this.state);
+      }
     }
     this.persist();
     return { ok: true, message: '已卸下装备' };
@@ -949,6 +1084,7 @@ export class RpgProfileManager {
     if (!this.state.ownedEquipment.includes(RUSTY_BOX_REWARD_EQUIPMENT)) {
       this.state.ownedEquipment.push(RUSTY_BOX_REWARD_EQUIPMENT);
     }
+    addGearToParty(this.state.rpgParty, 'breeze_boots', 1);
     // Retain 'brass_wrench' permanently in keyItems
     this.persist();
     return {
@@ -1009,6 +1145,61 @@ export class RpgProfileManager {
 
   public claimDungeonBossReward(): DungeonRewardClaimResult {
     const res = tryClaimDungeonBossReward(this.state);
+    if (res.ok) {
+      addGearToParty(this.state.rpgParty, 'brass_pressure_charm', 1);
+      this.persist();
+    }
+    return res;
+  }
+
+  public grantPartyExp(exp: number): GrantPartyExpResult {
+    const res = grantPartyExp(this.state.rpgParty, exp, this.state);
+    if (res.expGranted > 0) {
+      this.persist();
+    }
+    return res;
+  }
+
+  public equipPartyGear(
+    charId: RpgCharacterId,
+    slot: RpgGearSlot,
+    gearId: OverworldGearId,
+  ): GearActionResult {
+    const res = equipGearItem(this.state.rpgParty, charId, slot, gearId, this.state);
+    if (res.ok) {
+      if (gearId === 'breeze_boots' && slot === 'FOOTWEAR') {
+        const targetAlly: AllyUnitId = charId === 'traveler' ? 'ally-pusher' : 'ally-observer';
+        const otherAlly: AllyUnitId = charId === 'traveler' ? 'ally-observer' : 'ally-pusher';
+        if (this.state.loadouts[otherAlly].footwear === 'breeze_boots') {
+          this.state.loadouts[otherAlly].footwear = null;
+        }
+        this.state.loadouts[targetAlly].footwear = 'breeze_boots';
+      }
+      this.persist();
+    }
+    return res;
+  }
+
+  public unequipPartyGear(charId: RpgCharacterId, slot: RpgGearSlot): GearActionResult {
+    const res = unequipGearSlot(this.state.rpgParty, charId, slot, this.state);
+    if (res.ok) {
+      if (res.removedGearId === 'breeze_boots' && slot === 'FOOTWEAR') {
+        const targetAlly: AllyUnitId = charId === 'traveler' ? 'ally-pusher' : 'ally-observer';
+        if (this.state.loadouts[targetAlly].footwear === 'breeze_boots') {
+          this.state.loadouts[targetAlly].footwear = null;
+        }
+      }
+      this.persist();
+    }
+    return res;
+  }
+
+  public setPartySkillSlot(
+    charId: RpgCharacterId,
+    slotIndex: number,
+    skillId: string,
+  ): SkillLoadoutActionResult {
+    const res = setSkillLoadoutSlot(this.state.rpgParty, charId, slotIndex, skillId);
     if (res.ok) {
       this.persist();
     }

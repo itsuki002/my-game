@@ -3478,3 +3478,318 @@ canvas {
   }
 }
 
+/* --- Stage 20A: Overworld JRPG Character Progression, 4-Slot Gear & Skill Loadout Panel --- */
+.rpg-char-entry-btn {
+  border-color: rgba(138, 212, 236, 0.44);
+  color: #e4f6ff;
+}
+
+.rpg-char-entry-btn:hover {
+  border-color: rgba(154, 226, 248, 0.72);
+}
+
+.rpg-char-modal {
+  max-height: min(86vh, 720px);
+}
+
+.rpg-char-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 214, 146, 0.28);
+  background: rgba(16, 21, 34, 0.94);
+}
+
+.rpg-char-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rpg-char-name-group {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rpg-char-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff2d4;
+}
+
+.rpg-char-role-title {
+  font-size: 11px;
+  color: rgba(206, 224, 236, 0.8);
+}
+
+.rpg-char-lv-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe9ad;
+  background: rgba(255, 196, 98, 0.2);
+  border: 1px solid rgba(255, 208, 122, 0.56);
+  white-space: nowrap;
+}
+
+.rpg-exp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpg-exp-label {
+  font-size: 10.5px;
+  color: rgba(214, 224, 238, 0.86);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rpg-exp-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.92);
+  border: 1px solid rgba(132, 186, 220, 0.3);
+  overflow: hidden;
+}
+
+.rpg-exp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #67c9e6;
+}
+
+.rpg-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.rpg-stat-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 214, 146, 0.16);
+  background: rgba(26, 32, 48, 0.88);
+}
+
+.rpg-stat-label {
+  font-size: 10px;
+  color: rgba(214, 208, 196, 0.72);
+}
+
+.rpg-stat-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff3da;
+  font-variant-numeric: tabular-nums;
+}
+
+.rpg-char-tuning-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rpg-char-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  border-bottom: 1px solid rgba(255, 220, 168, 0.16);
+  padding-bottom: 7px;
+}
+
+.rpg-char-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #ffe3a8;
+}
+
+.rpg-gear-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rpg-char-gear-card {
+  align-items: flex-start;
+}
+
+.rpg-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.rpg-diff-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(170, 174, 186, 0.3);
+  background: rgba(30, 34, 48, 0.86);
+}
+
+.rpg-diff-chip.is-pos {
+  color: #82f0be;
+  border-color: rgba(108, 230, 168, 0.56);
+  background: rgba(30, 74, 58, 0.66);
+}
+
+.rpg-diff-chip.is-neg {
+  color: #ffaaa2;
+  border-color: rgba(244, 128, 118, 0.56);
+  background: rgba(78, 32, 34, 0.68);
+}
+
+.rpg-diff-chip.is-zero {
+  color: rgba(206, 206, 212, 0.72);
+}
+
+.rpg-skill-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rpg-skill-slot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 210, 138, 0.24);
+  background: rgba(24, 28, 44, 0.9);
+  color: #f4eee0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rpg-skill-slot-card.is-selected {
+  border-color: rgba(126, 224, 248, 0.85);
+  background: rgba(36, 60, 82, 0.82);
+}
+
+.rpg-skill-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+}
+
+.rpg-skill-slot-idx {
+  font-size: 10px;
+  color: rgba(214, 208, 196, 0.72);
+}
+
+.rpg-skill-slot-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff2d4;
+}
+
+.rpg-skill-slot-meta {
+  font-size: 10px;
+  color: rgba(196, 220, 236, 0.82);
+}
+
+.rpg-elem-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+
+.rpg-elem-badge.is-slash {
+  color: #ffe8d2;
+  background: rgba(146, 72, 46, 0.72);
+  border-color: rgba(240, 152, 112, 0.65);
+}
+
+.rpg-elem-badge.is-strike {
+  color: #fff0cc;
+  background: rgba(130, 96, 38, 0.74);
+  border-color: rgba(232, 190, 98, 0.65);
+}
+
+.rpg-elem-badge.is-wind {
+  color: #d6ffea;
+  background: rgba(38, 108, 84, 0.74);
+  border-color: rgba(108, 228, 178, 0.65);
+}
+
+.rpg-elem-badge.is-star {
+  color: #e6f4ff;
+  background: rgba(54, 86, 150, 0.76);
+  border-color: rgba(138, 192, 250, 0.68);
+}
+
+.rpg-elem-badge.is-support {
+  color: #f6e4ff;
+  background: rgba(104, 68, 134, 0.74);
+  border-color: rgba(206, 162, 240, 0.65);
+}
+
+.rpg-skill-card {
+  align-items: flex-start;
+}
+
+.rpg-skill-card.is-locked {
+  opacity: 0.66;
+  background: rgba(22, 24, 34, 0.8);
+}
+
+.rpg-lock-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  color: #d4cedc;
+  background: rgba(68, 66, 86, 0.56);
+  border: 1px solid rgba(176, 172, 196, 0.36);
+}
+
+@media (max-width: 640px) {
+  .rpg-char-overview {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .rpg-stat-value {
+    font-size: 12px;
+  }
+
+  .rpg-skill-slot-card {
+    padding: 6px 7px;
+  }
+
+  .rpg-skill-slot-name {
+    font-size: 12px;
+  }
+}
+
+
